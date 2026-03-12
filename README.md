@@ -125,11 +125,8 @@ develop → main
 ### ✅ 좋은 예시
 
 
-- `feat(backend): 데이터소스 타임존 업로드`  
-- `feat(frontend): 검색 UI 구현`  
-- `fix(ai): ai 챗봇 응답 형태 수정`  
-- `chore(infra): 깃랩 ci 파이프라인 수정`  
-- `docs(data): 크롤러 코드 사용법 수정`  
+- `feat(backend): upload datazone`  
+- `feat(frontend): implement searach UI`  
 
 
 ### ❌ 나쁜 예시
@@ -138,6 +135,7 @@ develop → main
 - update
 - fix bug
 - final commit
+- 한글 커밋
 ```
 
 ---
