@@ -1,0 +1,118 @@
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --font-size: 16px;
+  --background-color: #white;
+  --background-image: url('../app/assets/paper_texture.png');
+  --background: var(--background-color);
+  --foreground: #4a3728;
+  --card: rgba(255, 255, 255, 0.4);
+  --card-foreground: #4a3728;
+  --popover: #white;
+  --popover-foreground: #4a3728;
+  --primary: #8b5e3c;
+  --primary-foreground: #ffffff;
+  --secondary: #d2b48c;
+  --secondary-foreground: #4a3728;
+  --muted: #f5f5f5;
+  --muted-foreground: #8b735b;
+  --accent: #e6ccb2;
+  --accent-foreground: #4a3728;
+  --destructive: #d4183d;
+  --destructive-foreground: #ffffff;
+  --border: #8b5e3c;
+  --input: transparent;
+  --input-background: rgba(255, 255, 255, 0.5);
+  --switch-background: #d2b48c;
+  --font-weight-medium: 500;
+  --font-weight-normal: 400;
+  --ring: #8b5e3c;
+  --radius: 12px;
+}
+
+@layer base {
+
+  /* [변경 1] body 필터 제거 및 relative 추가 (모달 잘림 방지용) */
+  body {
+    font-family: 'Montserrat', sans-serif;
+    background-color: var(--background-color);
+    position: relative;
+    min-height: 100vh;
+    margin: 0;
+  }
+
+  /* [변경 2] 필터와 배경 이미지를 이리로 이동 (색감 보존의 핵심) */
+  body::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -1;
+    background-image: var(--background-image);
+    background-attachment: fixed;
+    background-size: 400px;
+    background-repeat: repeat;
+    /* 사용자님의 원래 필터값 그대로 복구 */
+    filter: brightness(1.05) grayscale(0.3) contrast(0.95);
+    pointer-events: none;
+  }
+
+  /* [변경 3] 에러 나던 border 부분만 표준 CSS로 교체 */
+  * {
+    border-color: var(--border);
+    outline-color: var(--ring);
+  }
+
+  /* 스크롤바 숨김 설정 (기존과 동일) */
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  *::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* [변경 4] 색감을 누렇게 만들던 불필요한 @apply bg-background 등은 삭제 */
+  body {
+    color: var(--foreground);
+  }
+
+  html {
+    font-size: var(--font-size);
+  }
+
+  /* 타이포그래피 (기존 스타일 유지) */
+  h1 {
+    font-size: 1.5rem;
+    font-weight: 500;
+  }
+
+  h2 {
+    font-size: 1.25rem;
+    font-weight: 500;
+  }
+
+  h3 {
+    font-size: 1.125rem;
+    font-weight: 500;
+  }
+
+  p,
+  label,
+  button,
+  input {
+    font-size: 1rem;
+  }
+}
+
+/* @theme inline 설정 */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+}
