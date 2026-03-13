@@ -1,0 +1,23 @@
+package com.evenoven.api.chat.dto.response;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+
+import java.time.LocalDateTime;
+import java.util.UUID;
+
+@Schema(description = "채팅 세션 응답")
+public record ChatSessionResponse(
+
+        @Schema(
+                description = "채팅 세션 ID(UUID)",
+                example = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+        )
+        UUID sessionId,
+
+        @Schema(
+                description = "세션 생성 시간",
+                example = "2026-03-09T14:20:00"
+        )
+        LocalDateTime createdAt
+
+) {}
