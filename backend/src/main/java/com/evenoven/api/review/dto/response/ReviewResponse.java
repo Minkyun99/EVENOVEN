@@ -1,0 +1,88 @@
+package com.evenoven.api.review.dto.response;
+
+import com.evenoven.api.review.domain.WaitingTime;
+import com.evenoven.api.review.dto.request.PurchaseRequest;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Schema;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+
+@Schema(description = "리뷰 응답")
+public record ReviewResponse(
+
+        @Schema(
+                description = "리뷰 ID",
+                example = "101"
+        )
+        Long reviewId,
+
+        @Schema(
+                description = "빵집 ID(UUID)",
+                example = "550e8400-e29b-41d4-a716-446655440000"
+        )
+        UUID bakeryId,
+
+        @Schema(
+                description = "작성자 유저 ID",
+                example = "12"
+        )
+        Long userId,
+
+        @Schema(
+                description = "평점(0~5)",
+                example = "5"
+        )
+        Integer rating,
+
+        @Schema(
+                description = "리뷰 내용",
+                example = "소금빵이 정말 바삭하고 버터 풍미가 좋아요."
+        )
+        String content,
+
+        @Schema(
+                description = "방문일",
+                example = "2026-03-08",
+                type = "string",
+                format = "date"
+        )
+        LocalDate visitDate,
+
+        @Schema(
+                description = "대기시간 구간",
+                example = "UNDER_10_MIN",
+                implementation = WaitingTime.class
+        )
+        WaitingTime waitingTime,
+
+        @ArraySchema(
+                schema = @Schema(implementation = PurchaseRequest.class),
+                arraySchema = @Schema(description = "구매 항목/가격 목록")
+        )
+        List<PurchaseRequest> purchases,
+
+        @ArraySchema(
+                schema = @Schema(
+                        description = "리뷰 이미지 URL",
+                        example = "https://cdn.evenoven.com/review/101-1.jpg"
+                ),
+                arraySchema = @Schema(description = "리뷰 이미지 URL 목록")
+        )
+        List<String> imageUrls,
+
+        @Schema(
+                description = "작성 시간",
+                example = "2026-03-06T10:15:30"
+        )
+        LocalDateTime createdAt,
+
+        @Schema(
+                description = "수정 시간",
+                example = "2026-03-06T10:20:00"
+        )
+        LocalDateTime updatedAt
+) {
+}
