@@ -7,6 +7,7 @@ import MyMapPage from "./pages/MyMapPage";
 import SharePage from "./pages/SharePage";
 import KeywordSelectionPage from "./pages/KeywordSelectionPage";
 import LoginPage from "./pages/LoginPage";
+import KakaoCallback from "./pages/KakaoCallback";
 
 const router = createBrowserRouter([
   {
@@ -32,6 +33,10 @@ const router = createBrowserRouter([
   {
     path: "/share",
     element: <SharePage />,
+  },
+  {
+    path: "/auth/kakao/callback",
+    element: <KakaoCallback />,
   },
   {
     path: "/login",
