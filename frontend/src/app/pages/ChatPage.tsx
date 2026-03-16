@@ -90,6 +90,33 @@ export default function ChatPage() {
 
     return null;
   };
+  const refreshSessionId = async (): Promise<string | null> => {
+  try {
+    const response = await fetch("/api/v1/sessions", {
+      method: "POST",
+      headers: buildAuthHeaders(),
+    });
+
+    if (!response.ok) {
+      throw new Error("세션 재발급 실패");
+    }
+
+    const data = await response.json();
+    const newSessionId = data?.session_id ?? data?.id ?? null;
+
+    if (!newSessionId) {
+      throw new Error("새 session_id가 없습니다.");
+    }
+
+    localStorage.setItem("session_id", newSessionId);
+    setSessionId(newSessionId);
+
+    return newSessionId;
+  } catch (error) {
+    console.error("session_id 재발급 실패:", error);
+    return null;
+  }
+};
 
   const buildAuthHeaders = (withJson = true): HeadersInit => {
     const token = getCookie("access_token");
@@ -213,7 +240,7 @@ export default function ChatPage() {
         setIsLoading(true);
 
         const sessions_id = localStorage.getItem("session_id");
-        const response = await fetch(`/api/v1/chat/sessions/${sessions_id}history`, {
+        const response = await fetch(`/api/v1/chat/sessions/${sessions_id}/history`, {
           method: "GET",
           headers: buildAuthHeaders(),
         });
@@ -302,80 +329,105 @@ export default function ChatPage() {
     });
   };
 
-  const handleSendMessage = async (textOverride?: string) => {
-    const messageText = textOverride || inputValue;
-    const currentSessionId = localStorage.getItem("session_id") || sessionId;
+ const handleSendMessage = async (textOverride?: string) => {
+  const messageText = textOverride || inputValue;
+  let currentSessionId = localStorage.getItem("session_id") || sessionId;
 
-    if (!messageText.trim()) return;
-    if (!currentSessionId) {
-      console.error("session_id가 없습니다.");
-      return;
-    }
+  if (!messageText.trim()) return;
 
-    const finalKeywords = buildDefaultKeywords();
-    setSearchKeywords(finalKeywords);
+  if (!currentSessionId) {
+    console.error("session_id가 없습니다.");
+    return;
+  }
 
-    const userMessage: Message = {
-      id: Date.now(),
-      session_id: currentSessionId || undefined,
-      text: messageText,
-      role: "user",
-      timestamp: new Date(),
-    };
+  const finalKeywords = buildDefaultKeywords();
+  setSearchKeywords(finalKeywords);
 
-    addMessage(userMessage);
-    if (!textOverride) {
-      setInputValue("");
-    }
+  const userMessage: Message = {
+    id: Date.now(),
+    session_id: currentSessionId || undefined,
+    text: messageText,
+    role: "user",
+    timestamp: new Date(),
+  };
 
-    try {
-      setIsLoading(true);
+  addMessage(userMessage);
 
-      const response = await fetch(`/api/v1/chat/sessions/${currentSessionId}/message`, {
+  if (!textOverride) {
+    setInputValue("");
+  }
+
+  try {
+    setIsLoading(true);
+
+    let response = await fetch(`/api/v1/chat/sessions/${currentSessionId}/message`, {
+      method: "POST",
+      headers: buildAuthHeaders(),
+      body: JSON.stringify({
+        content: userMessage.text,
+        role: userMessage.role,
+        keywords: finalKeywords,
+        timestamp: new Date(),
+      }),
+    });
+
+    // 401이면 session_id 재발급 후 재요청
+    if (response.status === 401) {
+      const newSessionId = await refreshSessionId();
+
+      if (!newSessionId) {
+        throw new Error("session_id 재발급 실패");
+      }
+
+      currentSessionId = newSessionId;
+
+      response = await fetch(`/api/v1/chat/sessions/${currentSessionId}/message`, {
         method: "POST",
         headers: buildAuthHeaders(),
         body: JSON.stringify({
           content: userMessage.text,
           role: userMessage.role,
           keywords: finalKeywords,
+          timestamp: new Date(),
         }),
       });
-
-      if (!response.ok) {
-        throw new Error("메시지 전송 실패");
-      }
-
-      const data = await response.json();
-
-      const botMessage: Message = {
-        id: Date.now() + 1,
-        session_id: currentSessionId || undefined,
-        text: data?.content ?? data?.message ?? "응답이 없습니다.",
-        role: "bot",
-        timestamp: new Date(),
-        recommendations: Array.isArray(data?.recommendations)
-          ? data.recommendations
-          : undefined,
-        isSaved: false,
-      };
-
-      addMessage(botMessage);
-    } catch (error) {
-      console.error(error);
-
-      const errorMessage: Message = {
-        id: Date.now() + 2,
-        session_id: currentSessionId || undefined,
-        text: "메시지 전송 중 오류가 발생했어요. 다시 시도해주세요.",
-        role: "bot",
-        timestamp: new Date(),
-      };
-
-      addMessage(errorMessage);
-    } finally {
-      setIsLoading(false);
     }
-  };
+
+    if (!response.ok) {
+      throw new Error(`메시지 전송 실패: ${response.status}`);
+    }
+
+    const data = await response.json();
+
+    const botMessage: Message = {
+      id: Date.now() + 1,
+      session_id: currentSessionId || undefined,
+      text: data?.content ?? data?.message ?? "응답이 없습니다.",
+      role: "bot",
+      timestamp: new Date(),
+      recommendations: Array.isArray(data?.recommendations)
+        ? data.recommendations
+        : undefined,
+      isSaved: false,
+    };
+
+    addMessage(botMessage);
+  } catch (error) {
+    console.error(error);
+
+    const errorMessage: Message = {
+      id: Date.now() + 2,
+      session_id: currentSessionId || undefined,
+      text: "메시지 전송 중 오류가 발생했어요. 다시 시도해주세요.",
+      role: "bot",
+      timestamp: new Date(),
+    };
+
+    addMessage(errorMessage);
+  } finally {
+    setIsLoading(false);
+  }
+};
 
   const handleSaveRoute = (messageId: number) => {
     if (!user) {
