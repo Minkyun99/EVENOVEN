@@ -1,6 +1,6 @@
 // src/app/pages/ChatPage.tsx
 
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { motion, AnimatePresence } from "motion/react";
 import { useRef, useEffect } from "react";
 import Header from "../components/Header";
@@ -391,11 +391,6 @@ export default function ChatPage() {
     }
   };
 
-  const handleBakeryClick = (bakery: any) => {
-    setSelectedBakery(bakery);
-    setIsBakeryModalOpen(true);
-  };
-
   const menuItems = [
     {
       id: "region",
@@ -548,10 +543,10 @@ export default function ChatPage() {
 
                         <div className="space-y-3 relative border-b-2 border-dashed border-primary/30 pb-3 mb-3">
                           {message.recommendations.map((bakery: any, index: number) => (
-                            <div
-                              key={index}
+                            <Link
+                              key={bakery.id ?? index}
+                              to={`/bakeries/${bakery.id}`}
                               className="flex flex-col gap-1 cursor-pointer hover:bg-black/5 p-1.5 -mx-1.5 rounded-full transition-colors group/item relative z-20"
-                              onClick={() => handleBakeryClick(bakery)}
                             >
                               <div className="flex justify-between items-start">
                                 <h4 className="text-xs font-bold text-primary line-clamp-1 w-[75%]">
@@ -561,7 +556,7 @@ export default function ChatPage() {
                                   ★ {bakery.rating}
                                 </span>
                               </div>
-                            </div>
+                            </Link>
                           ))}
                         </div>
 

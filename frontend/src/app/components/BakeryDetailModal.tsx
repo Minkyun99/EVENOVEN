@@ -1,3 +1,5 @@
+// components/BakeryDetailModal.tsx
+
 "use client";
 
 import { motion, AnimatePresence } from "motion/react";
