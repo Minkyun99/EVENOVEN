@@ -32,6 +32,9 @@ import type {
   SendChatMessageRequest,
 } from "../types/Chat";
 import type { UserInfo } from "../types/Auth";
+import { getCookie } from "../api/Common";
+
+import { saveRoute } from "../api/Route";
 
 export default function ChatPage() {
   const navigate = useNavigate();
@@ -332,7 +335,7 @@ export default function ChatPage() {
     }
   };
 
-  const handleSaveRoute = (messageId: number) => {
+  const handleSaveRoute = async (messageId: number) => {
     if (!user) {
       setIsLoginModalOpen(true);
       return;
@@ -349,54 +352,43 @@ export default function ChatPage() {
     setIsModalOpen(true);
   };
 
-  const confirmSaveRoute = () => {
+  const confirmSaveRoute = async () => {
     const targetMessage = messages.find((m) => m.id === savingMessageId);
     if (!targetMessage || !targetMessage.recommendations) return;
 
-    const newRoute = {
-      id: Date.now(),
+    const payload = {
       title:
         routeName ||
-        `${searchKeywords?.region || "서울"} ${
-          searchKeywords?.district || ""
-        } 빵집 투어`,
+        `${searchKeywords?.region || "서울"} ${searchKeywords?.district || ""} 빵집 투어`,
       description: `챗봇이 추천해준 ${
         searchKeywords?.keywords?.join(", ") || "맛있는"
       } 빵집 루트입니다.`,
-      date: new Date().toLocaleDateString(),
       bakeries: targetMessage.recommendations,
     };
 
     try {
-      const existingRoutes = JSON.parse(
-        localStorage.getItem("saved_routes") || "[]"
-      );
-      localStorage.setItem(
-        "saved_routes",
-        JSON.stringify([newRoute, ...existingRoutes])
-      );
+      await saveRoute(payload);
+
+      if (savingMessageId !== null) {
+        markMessageSaved(savingMessageId);
+      }
+
+      setSavingMessageId(null);
+      setIsModalOpen(false);
+
+      const responseMessage: Message = {
+        id: Date.now(),
+        session_id: sessionId || undefined,
+        text: `'${payload.title}'를 '나의 지도'에 저장했습니다!\n추가로 궁금한 점이 있거나 새로운 추천을 원하시면 말씀해주세요!`,
+        role: "bot",
+        timestamp: new Date(),
+      };
+
+      addMessage(responseMessage);
     } catch (error) {
-      console.error("Failed to save route", error);
+      console.error("루트 저장 실패:", error);
       alert("루트 저장 중 오류가 발생했습니다.");
-      return;
     }
-
-    if (savingMessageId !== null) {
-      markMessageSaved(savingMessageId);
-    }
-
-    setSavingMessageId(null);
-    setIsModalOpen(false);
-
-    const responseMessage: Message = {
-      id: Date.now(),
-      session_id: sessionId || undefined,
-      text: `'${newRoute.title}'를 '나의 지도'에 저장했습니다!\n추가로 궁금한 점이 있거나 새로운 추천을 원하시면 말씀해주세요!`,
-      role: "bot",
-      timestamp: new Date(),
-    };
-
-    addMessage(responseMessage);
   };
 
   const handleBakeryClick = (bakery: any) => {
