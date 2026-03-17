@@ -5,6 +5,7 @@ import com.evenoven.api.auth.dto.request.OAuthLoginRequest;
 import com.evenoven.api.auth.dto.request.TokenRefreshRequest;
 import com.evenoven.api.auth.dto.response.TokenPairResponse;
 import com.evenoven.api.auth.service.AuthService;
+import com.evenoven.api.auth.service.TokenService;
 import com.evenoven.api.global.response.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -113,7 +114,6 @@ public class AuthController {
     public ResponseEntity<ApiResponse<Void>> logout(
             @RequestAttribute("userId") Long userId
     ) {
-
         authService.logout(userId);
 
         return ResponseEntity.ok(
