@@ -4,19 +4,25 @@ import com.evenoven.api.auth.entity.OAuthProvider;
 import com.evenoven.api.auth.dto.request.OAuthLoginRequest;
 import com.evenoven.api.auth.dto.request.TokenRefreshRequest;
 import com.evenoven.api.auth.dto.response.TokenPairResponse;
+import com.evenoven.api.auth.service.AuthService;
 import com.evenoven.api.global.response.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @Tag(name = "Auth", description = "인증 API")
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api/v1/auth")
 public class AuthController {
+
+    private final AuthService authService;
+
     @Operation(
             summary = "소셜 로그인", description = """
             OAuth provider(예: Kakao)를 이용해 로그인 또는 회원가입을 진행합니다.
@@ -24,7 +30,7 @@ public class AuthController {
             ### 제약사항
             - provider는 지원되는 OAuth provider여야 합니다.
             - OAuth 인가 코드(code)가 필요합니다.
-            - redirectUri는 OAuth 인증 과정에서 사용된 URI와 동일해야 합니다.
+            - redirectUri는 서버에 설정된 값을 사용합니다.
                         
             ### 동작 정책
             - 로그인 성공 시 Access Token / Refresh Token을 발급합니다.
@@ -41,13 +47,18 @@ public class AuthController {
     )
     @PostMapping("/oauth/{provider}")
     public ResponseEntity<ApiResponse<TokenPairResponse>> loginWithOAuthProvider(
-            @Parameter(description = "OAuth 제공자", example = "KAKAO")
-            @PathVariable OAuthProvider provider,
-
+            @Parameter(description = "OAuth 제공자", example = "kakao")
+            @PathVariable String provider,
             @Valid @RequestBody OAuthLoginRequest request
     ) {
-        // 예) /oauth/kakao, /oauth/google, /oauth/naver
-        return ResponseEntity.ok().build();
+
+        OAuthProvider oAuthProvider = OAuthProvider.valueOf(provider.toUpperCase());
+
+        TokenPairResponse response = authService.login(oAuthProvider, request);
+
+        return ResponseEntity.ok(
+                ApiResponse.success("로그인에 성공했습니다.", response)
+        );
     }
 
     @Operation(summary = "AccessToken 재발급", description = """
@@ -72,7 +83,12 @@ public class AuthController {
     public ResponseEntity<ApiResponse<TokenPairResponse>> refreshAccessToken(
             @RequestBody TokenRefreshRequest request
     ) {
-        return ResponseEntity.ok().build();
+
+        TokenPairResponse response = authService.refresh(request);
+
+        return ResponseEntity.ok(
+                ApiResponse.success("Access Token 재발급에 성공했습니다.", response)
+        );
     }
 
     @SecurityRequirement(name = "bearerAuth")
@@ -92,8 +108,16 @@ public class AuthController {
             | 401 | AUTH_UNAUTHORIZED | 인증이 필요합니다. |
             | 500 | COMMON_INTERNAL_SERVER_ERROR | 서버 내부 오류 |
             """)
+    @SecurityRequirement(name = "bearerAuth")
     @PostMapping("/logout")
-    public ResponseEntity<ApiResponse<Void>> logout() {
-        return ResponseEntity.ok().build();
+    public ResponseEntity<ApiResponse<Void>> logout(
+            @RequestAttribute("userId") Long userId
+    ) {
+
+        authService.logout(userId);
+
+        return ResponseEntity.ok(
+                ApiResponse.success("로그아웃에 성공했습니다.", (Void) null)
+        );
     }
 }

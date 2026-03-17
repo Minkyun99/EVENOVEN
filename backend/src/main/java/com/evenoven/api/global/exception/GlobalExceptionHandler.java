@@ -1,5 +1,6 @@
 package com.evenoven.api.global.exception;
 
+import com.evenoven.api.auth.exception.AuthException;
 import com.evenoven.api.global.error.ErrorCode;
 import com.evenoven.api.global.response.ApiResponse;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +18,13 @@ public class GlobalExceptionHandler {
         return ResponseEntity
                 .status(errorCode.getStatus())
                 .body(ApiResponse.error(errorCode.getCode(), errorCode.getMessage()));
+    }
+
+    @ExceptionHandler(AuthException.class)
+    public ResponseEntity<String> handleAuthException(AuthException e) {
+        return ResponseEntity
+                .status(e.getErrorCode().getStatus())
+                .body(e.getMessage());
     }
 
 
