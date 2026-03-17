@@ -81,10 +81,8 @@ public class TokenService {
                 .compact();
     }
 
-
-    // Long userId = tokenService.getUserIdFromRefreshToken(refreshToken);
     public Long getUserIdFromRefreshToken(String refreshToken) {
-        Claims claims = parseClaims(refreshToken);
+        Claims claims = parseRefreshClaims(refreshToken);
 
         String tokenType = claims.get("type", String.class);
         if (!"refresh".equals(tokenType)) {
@@ -98,27 +96,27 @@ public class TokenService {
         }
     }
 
-    public void validateAccessToken(String accessToken) {
-        Claims claims = parseClaims(accessToken);
+    public Long getUserIdFromAccessToken(String accessToken) {
+        Claims claims = parseAccessClaims(accessToken);
 
         String tokenType = claims.get("type", String.class);
-        if (!"refresh".equals(tokenType)) {
+        if (!"access".equals(tokenType)) {
+            throw new AuthException(AuthErrorCode.AUTH_INVALID_ACCESS_TOKEN);
+        }
+
+        try {
+            return Long.valueOf(claims.getSubject());
+        } catch (NumberFormatException e) {
             throw new AuthException(AuthErrorCode.AUTH_INVALID_ACCESS_TOKEN);
         }
     }
 
-    private Claims parseClaims(String token) {
-        // JWT를 해석해서 payload 꺼내는 핵심 함수
-        try {
-            return Jwts.parser()
-                    .verifyWith((javax.crypto.SecretKey) signingKey)
-                    .build()
-                    .parseSignedClaims(token)
-                    .getPayload();
-        } catch (ExpiredJwtException e) {
-            throw new AuthException(AuthErrorCode.AUTH_EXPIRED_REFRESH_TOKEN);
-        } catch (JwtException | IllegalArgumentException e) {
-            throw new AuthException(AuthErrorCode.AUTH_INVALID_REFRESH_TOKEN);
+    public void validateAccessToken(String accessToken) {
+        Claims claims = parseAccessClaims(accessToken);
+
+        String tokenType = claims.get("type", String.class);
+        if (!"access".equals(tokenType)) {
+            throw new AuthException(AuthErrorCode.AUTH_INVALID_ACCESS_TOKEN);
         }
     }
 
@@ -133,6 +131,20 @@ public class TokenService {
             throw new AuthException(AuthErrorCode.AUTH_EXPIRED_REFRESH_TOKEN);
         } catch (JwtException | IllegalArgumentException e) {
             throw new AuthException(AuthErrorCode.AUTH_INVALID_REFRESH_TOKEN);
+        }
+    }
+
+    private Claims parseAccessClaims(String token) {
+        try {
+            return Jwts.parser()
+                    .verifyWith((javax.crypto.SecretKey) signingKey)
+                    .build()
+                    .parseSignedClaims(token)
+                    .getPayload();
+        } catch (ExpiredJwtException e) {
+            throw new AuthException(AuthErrorCode.AUTH_EXPIRED_ACCESS_TOKEN);
+        } catch (JwtException | IllegalArgumentException e) {
+            throw new AuthException(AuthErrorCode.AUTH_INVALID_ACCESS_TOKEN);
         }
     }
 }
