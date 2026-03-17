@@ -45,7 +45,7 @@ export default function KakaoCallback() {
             // 2. 백엔드 개발자와 약속한 API 엔드포인트로 POST 요청
             // 요청 본문(Body)에 인가 코드(code)를 실어 보냅니다.
             const response = await axios.post<KakaoLoginResponse>(
-                "/api/v1/auth/kakao",
+                "/api/v1/auth/oauth/kakao",
                 { code },
                 {
                     // 쿠키 기반의 RefreshToken을 받기 위해 필수적인 설정입니다.
