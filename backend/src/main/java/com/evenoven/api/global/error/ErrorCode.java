@@ -29,6 +29,7 @@ public enum ErrorCode {
     AUTH_INVALID_REQUEST(HttpStatus.BAD_REQUEST, "AUTH_INVALID_REQUEST", "OAuth 요청 파라미터가 올바르지 않습니다."),
     AUTH_INVALID_OAUTH_TOKEN(HttpStatus.UNAUTHORIZED, "AUTH_INVALID_OAUTH_TOKEN", "OAuth 토큰 검증에 실패했습니다."),
     AUTH_PROVIDER_NOT_SUPPORTED(HttpStatus.NOT_FOUND, "AUTH_PROVIDER_NOT_SUPPORTED", "지원하지 않는 OAuth 제공자입니다."),
+    AUTH_FORBIDDEN(HttpStatus.FORBIDDEN, "AUTH_FORBIDDEN", "접근 권한이 없습니다."),
 
     /* =========================
      * USER

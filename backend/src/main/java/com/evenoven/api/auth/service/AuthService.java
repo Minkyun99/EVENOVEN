@@ -17,6 +17,7 @@ public class AuthService {
     private final TokenService tokenService;
     private final RefreshTokenService refreshTokenService;
 
+    @Transactional
     public TokenPairResponse login(OAuthProvider provider, OAuthLoginRequest request) {
         return switch (provider) {
             case KAKAO -> kakaoAuthService.login(request.code());
@@ -45,6 +46,7 @@ public class AuthService {
         return TokenPairResponse.of(newAccessToken, newRefreshToken);
     }
 
+    @Transactional
     public void logout(Long userId) {
         // Redis에서 refresh token 삭제
         refreshTokenService.delete(userId);
