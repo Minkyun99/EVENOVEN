@@ -24,11 +24,15 @@ public class ChatMessage {
     @JoinColumn(name = "session_id", nullable = false)
     private ChatSession chatSession;
 
-    @Column(name = "user_message", columnDefinition = "TEXT")
-    private String userMessage;
+    @Column(name = "content", columnDefinition = "TEXT", nullable = false)
+    private String content;
 
-    @Column(name = "assistant_message", columnDefinition = "TEXT")
-    private String assistantMessage;
+    // 이거 role enum으로 바꾸기
+    @Column(name = "role", columnDefinition = "TEXT", nullable = false)
+    private String role;
+
+    @Column(name = "keywords", columnDefinition = "TEXT")
+    private String keywords;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     @CreatedDate

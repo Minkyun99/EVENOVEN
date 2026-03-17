@@ -11,4 +11,8 @@ public record TokenPairResponse(
         @Schema(description = "리프레시 토큰", example = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.refresh")
         String refreshToken
 
-) {}
+) {
+        public static TokenPairResponse of(String accessToken, String  refreshToken) {
+                return new TokenPairResponse(accessToken, refreshToken);
+        }
+}
