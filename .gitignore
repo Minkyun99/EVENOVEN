@@ -10,6 +10,15 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+*.env
+*.env.local
+*.env.production.local
+*.pem
+backend/backend.env
+frontend/frontend.env
+frontend/bakery-detail-web/bakery-detail-web.env
+frontend/bakery-detail-web/bakery-detail-web.env.local
+ai/chatbot/ai.chatbot.env
 
 ##################################
 # Logs
