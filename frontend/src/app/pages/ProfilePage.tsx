@@ -2,6 +2,7 @@ import { Link, useNavigate } from "react-router";
 // Lucide icons removed
 import { motion } from "motion/react";
 import { useState, useEffect } from "react";
+import { useUserStore } from "../../store/User";
 import Header from "../components/Header";
 
 interface RecentBakery {
@@ -14,6 +15,7 @@ interface RecentBakery {
 
 export default function ProfilePage() {
   const navigate = useNavigate();
+  const clearUser = useUserStore((state) => state.clearUser);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [nickname, setNickname] = useState("달달한 단팥빵");
   const [isEditingNickname, setIsEditingNickname] = useState(false);
@@ -25,7 +27,7 @@ export default function ProfilePage() {
   }, []);
 
   const handleLogout = () => {
-    localStorage.removeItem("isLoggedIn");
+    clearUser();
     setIsLoggedIn(false);
     alert("로그아웃 되었습니다.");
     navigate("/login");
