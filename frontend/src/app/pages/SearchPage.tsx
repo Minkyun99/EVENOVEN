@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { useEffect, useMemo } from "react";
 import Header from "../components/Header";
 import BakeryDetailModal from "../components/BakeryDetailModal";
-import { getBakeryEmoji } from "./MainPage";
+import { getBakeryEmoji } from "../../utils/bakeries";
 import { useSearchStore } from "../../store/SearchPage";
 
 export default function SearchPage() {
