@@ -3,7 +3,7 @@ import { useNavigate } from "react-router";
 import { motion } from "motion/react";
 import { useState } from "react";
 import Header from "../components/Header";
-import { getBakeryEmoji } from "./MainPage";
+import { getBakeryEmoji } from "../../utils/bakeries";
 
 export default function SharePage() {
   const navigate = useNavigate();
