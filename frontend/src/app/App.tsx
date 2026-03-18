@@ -48,6 +48,15 @@ const router = createBrowserRouter([
   },
 ]);
 
+import { useEffect } from "react";
+import { useUserStore } from "../store/User";
+
 export default function App() {
+  const syncAuth = useUserStore((state) => state.syncAuth);
+
+  useEffect(() => {
+    syncAuth();
+  }, [syncAuth]);
+
   return <RouterProvider router={router} />;
 }

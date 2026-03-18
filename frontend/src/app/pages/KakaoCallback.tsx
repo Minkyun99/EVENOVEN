@@ -5,18 +5,12 @@ import axios from "axios";
 /** * 백엔드 API 응답 구조 정의 (TSX의 강점인 타입 안정성 확보) 
  */
 interface KakaoLoginResponse {
+    success: boolean;
+    code: string;
     message: string;
     data: {
-        user: {
-            userId: number;
-            email: string;
-            nickname: string;
-            // 필요한 다른 필드들 추가 (age, point 등)
-        };
-        token: {
-            accessToken: string;
-            tokenType: string;
-        };
+        accessToken: string;
+        refreshToken: string;
     };
 }
 
@@ -56,14 +50,17 @@ export default function KakaoCallback() {
             // 3. 백엔드에서 성공(200 OK) 응답을 주었을 때
             if (response.status === 200) {
                 // 백엔드가 생성해준 서비스 전용 AccessToken을 추출합니다.
-                const { accessToken } = response.data.data.token;
+                const { accessToken, refreshToken } = response.data.data;
 
-                // 4. 로컬 스토리지에 토큰을 저장하여 로그인 상태를 유지합니다.
-                localStorage.setItem("accessToken", accessToken);
-
-                // 성공 메시지를 띄우고 메인 페이지로 이동합니다.
-                alert(response.data.message);
-                navigate("/", { replace: true });
+                if (accessToken) {
+                    // 4. 로컬 스토리지에 토큰을 저장하여 로그인 상태를 유지합니다.
+                    localStorage.setItem("accessToken", accessToken);
+                    localStorage.setItem("isLoggedIn", "true");
+    
+                    // 성공 메시지를 띄우고 메인 페이지로 이동합니다.
+                    alert(response.data.message || "로그인에 성공했습니다");
+                    navigate("/", { replace: true });
+                }
             }
         } catch (error: any) {
             // 에러 발생 시 처리 (예: 인가 코드가 만료되었거나 서버 에러 등)

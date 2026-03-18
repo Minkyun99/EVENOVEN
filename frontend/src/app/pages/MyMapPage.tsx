@@ -3,6 +3,7 @@
 import { useNavigate } from "react-router";
 import { motion, AnimatePresence, useAnimation, useMotionValue, useTransform } from "motion/react";
 import { useState, useEffect, useRef, useCallback } from "react";
+import { useUserStore } from "../../store/User";
 import Header from "../components/Header";
 import BakeryDetailModal from "../components/BakeryDetailModal";
 import { getBakeryEmoji } from "./MainPage";
@@ -285,6 +286,7 @@ function MapThumbnail({ bakeries }: { bakeries: Bakery[] }) {
 // ─── 메인 페이지 ──────────────────────────────────────────────────────────────
 export default function MyMapPage() {
     const navigate = useNavigate();
+    const clearUser = useUserStore((state) => state.clearUser);
     const mapContainer = useRef<HTMLDivElement>(null);
     const searchRef = useRef<HTMLDivElement>(null);
     const bakeryListRef = useRef<HTMLDivElement>(null);
@@ -386,7 +388,7 @@ export default function MyMapPage() {
     };
 
     const handleLogout = () => {
-        localStorage.removeItem("isLoggedIn");
+        clearUser();
         navigate("/");
     };
 
