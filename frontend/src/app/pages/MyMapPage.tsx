@@ -9,6 +9,7 @@ import BakeryDetailModal from "../components/BakeryDetailModal";
 import { getBakeryEmoji } from "../../utils/bakeries";
 import KakaoMap from "../components/KakaoMap";
 
+
 interface Bakery {
     id: number;
     name: string;

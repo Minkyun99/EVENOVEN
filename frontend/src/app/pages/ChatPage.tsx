@@ -17,7 +17,7 @@ import { useUserStore } from "../../store/User";
 import { useUIStore } from "../../store/UI";
 
 import { createSession, refreshSession } from "../api/session";
-import { fetchMe } from "../api/auth";
+import { fetchMe } from "../api/Auth";
 import {
   fetchChatHistory,
   sendChatMessage,
@@ -33,6 +33,7 @@ import type {
 import type { UserInfo } from "../types/Auth";
 
 import { saveRoute } from "../api/Route";
+import { buildBakeryDetailUrl } from "../../utils/bakeries";
 
 export default function ChatPage() {
   const navigate = useNavigate();
@@ -104,16 +105,17 @@ export default function ChatPage() {
     };
   };
 
-  const buildBakeryDetailUrl = (slug: string, id: string | number) => {
-    const currentPath =
-      window.location.pathname +
-      window.location.search +
-      window.location.hash;
+  const getRecommendationDetailUrl = (bakery: any, index: number) => {
+    const safeBakery = {
+      id: bakery?.id ?? index + 1,
+      name: bakery?.name ?? "bakery",
+      slug_en:
+        bakery?.slug ??
+        bakery?.slug_en ??
+        encodeURIComponent(bakery?.name ?? `bakery-${index + 1}`),
+    };
 
-    const normalizedBaseUrl = BAKERY_DETAIL_BASE_URL.replace(/\/$/, "");
-    const encodedReturnTo = encodeURIComponent(currentPath);
-
-    return `${normalizedBaseUrl}/bakeries/${slug}/${id}?returnTo=${encodedReturnTo}`;
+    return buildBakeryDetailUrl(BAKERY_DETAIL_BASE_URL, safeBakery, index);
   };
 
   // 세션 생성 또는 복원
@@ -352,7 +354,8 @@ export default function ChatPage() {
 
     setSavingMessageId(messageId);
     setRouteName(
-      `${searchKeywords.region || "서울"} ${searchKeywords.district || ""
+      `${searchKeywords.region || "서울"} ${
+        searchKeywords.district || ""
       } 빵집 투어`
     );
     setIsModalOpen(true);
@@ -371,7 +374,6 @@ export default function ChatPage() {
       description: `챗봇이 추천해준 ${
         searchKeywords?.keywords?.join(", ") || "맛있는"
       } 빵집 루트입니다.`,
-
       bakeries: targetMessage.recommendations,
     };
 
@@ -570,12 +572,14 @@ export default function ChatPage() {
               key={message.id}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              className={`flex ${message.role === "bot" ? "justify-start" : "justify-end"
-                }`}
+              className={`flex ${
+                message.role === "bot" ? "justify-start" : "justify-end"
+              }`}
             >
               <div
-                className={`flex items-end gap-2 w-full ${message.role === "bot" ? "" : "flex-row-reverse"
-                  }`}
+                className={`flex items-end gap-2 w-full ${
+                  message.role === "bot" ? "" : "flex-row-reverse"
+                }`}
               >
                 {message.role === "bot" && (
                   <div className="w-8 h-8 bg-white rounded-xl flex items-center justify-center overflow-hidden shrink-0 border border-primary/50 self-start mt-2">
@@ -588,14 +592,16 @@ export default function ChatPage() {
                 )}
 
                 <div
-                  className={`flex flex-col gap-3 max-w-[85%] ${message.role === "bot" ? "items-start" : "items-end"
-                    }`}
+                  className={`flex flex-col gap-3 max-w-[85%] ${
+                    message.role === "bot" ? "items-start" : "items-end"
+                  }`}
                 >
                   <div
-                    className={`px-4 py-1.5 border-2 inline-block ${message.role === "bot"
+                    className={`px-4 py-1.5 border-2 inline-block ${
+                      message.role === "bot"
                         ? "bg-white border-primary/20 text-primary rounded-lg shadow-xs"
                         : "bg-white border-primary text-primary rounded-lg shadow-xs"
-                      }`}
+                    }`}
                   >
                     <p className="text-primary whitespace-pre-wrap word-break text-sm">
                       {message.text}
@@ -648,9 +654,9 @@ export default function ChatPage() {
                             (bakery: any, index: number) => (
                               <a
                                 key={bakery.id ?? index}
-                                href={buildBakeryDetailUrl(
-                                  bakery.slug,
-                                  bakery.id
+                                href={getRecommendationDetailUrl(
+                                  bakery,
+                                  index
                                 )}
                                 className="flex flex-col gap-1 cursor-pointer hover:bg-black/5 p-1.5 -mx-1.5 rounded-full transition-colors group/item relative z-20"
                               >
@@ -677,10 +683,11 @@ export default function ChatPage() {
                                 : undefined
                             }
                             disabled={message.isSaved}
-                            className={`w-full py-2.5 rounded-none font-bold transition-all border-2 border-primary text-[10px] font-mono tracking-widest flex items-center justify-center gap-2 ${message.isSaved
+                            className={`w-full py-2.5 rounded-none font-bold transition-all border-2 border-primary text-[10px] font-mono tracking-widest flex items-center justify-center gap-2 ${
+                              message.isSaved
                                 ? "bg-black/5 text-primary cursor-default border-dashed"
                                 : "bg-transparent text-primary hover:bg-black/5 uppercase"
-                              }`}
+                            }`}
                           >
                             {message.isSaved ? "ROUTE KEPT" : "KEEP THIS ROUTE"}
                           </motion.button>
@@ -769,8 +776,9 @@ export default function ChatPage() {
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            className={`bg-white border-t-2 border-primary/10 relative z-40 ${isDistrictDropdownOpen ? "" : "overflow-hidden"
-              }`}
+            className={`bg-white border-t-2 border-primary/10 relative z-40 ${
+              isDistrictDropdownOpen ? "" : "overflow-hidden"
+            }`}
           >
             <div className="max-w-4xl mx-auto p-4 space-y-4">
               {activeMenu === "region" && (
@@ -796,10 +804,11 @@ export default function ChatPage() {
                           }));
                           setIsDistrictDropdownOpen(false);
                         }}
-                        className={`px-1 py-2 rounded-md text-sm transition-all border ${searchKeywords?.region === r
+                        className={`px-1 py-2 rounded-md text-sm transition-all border ${
+                          searchKeywords?.region === r
                             ? "bg-primary/80 text-white border-primary/80"
                             : "bg-transparent text-primary/70 border-primary/70"
-                          }`}
+                        }`}
                       >
                         {r}
                       </button>
@@ -819,7 +828,7 @@ export default function ChatPage() {
                             <div className="p-1">
                               {(
                                 districts[
-                                searchKeywords.region as keyof typeof districts
+                                  searchKeywords.region as keyof typeof districts
                                 ] || []
                               ).map((d) => (
                                 <button
@@ -831,10 +840,11 @@ export default function ChatPage() {
                                     }));
                                     setIsDistrictDropdownOpen(false);
                                   }}
-                                  className={`w-full text-left px-4 py-2.5 text-sm rounded-md transition-colors ${searchKeywords?.district === d
+                                  className={`w-full text-left px-4 py-2.5 text-sm rounded-md transition-colors ${
+                                    searchKeywords?.district === d
                                       ? "bg-primary/80 text-white"
                                       : "text-primary/70 hover:bg-gray-50"
-                                    }`}
+                                  }`}
                                 >
                                   {d}
                                 </button>
@@ -921,10 +931,10 @@ export default function ChatPage() {
                       max={
                         searchKeywords?.startDate
                           ? (() => {
-                            const d = new Date(searchKeywords.startDate);
-                            d.setDate(d.getDate() + 2);
-                            return d.toISOString().split("T")[0];
-                          })()
+                              const d = new Date(searchKeywords.startDate);
+                              d.setDate(d.getDate() + 2);
+                              return d.toISOString().split("T")[0];
+                            })()
                           : ""
                       }
                       onChange={(e) =>
@@ -954,10 +964,11 @@ export default function ChatPage() {
                     <button
                       key={k}
                       onClick={() => handleKeywordToggle(k)}
-                      className={`px-1 py-2 rounded-md text-sm transition-all border ${searchKeywords?.keywords?.includes(k)
+                      className={`px-1 py-2 rounded-md text-sm transition-all border ${
+                        searchKeywords?.keywords?.includes(k)
                           ? "bg-primary/80 text-white border-primary/80"
                           : "bg-transparent text-primary/70 border-primary/70"
-                        }`}
+                      }`}
                     >
                       {k}
                     </button>
@@ -976,10 +987,11 @@ export default function ChatPage() {
                           transport: t,
                         }))
                       }
-                      className={`px-1 py-2 rounded-md text-sm transition-all border ${searchKeywords?.transport === t
+                      className={`px-1 py-2 rounded-md text-sm transition-all border ${
+                        searchKeywords?.transport === t
                           ? "bg-primary/80 text-white border-primary/80"
                           : "bg-transparent text-primary/70 border-primary/70"
-                        }`}
+                      }`}
                     >
                       {t}
                     </button>
