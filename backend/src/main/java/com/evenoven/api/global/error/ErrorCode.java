@@ -41,6 +41,7 @@ public enum ErrorCode {
      * BAKERY
      * ========================= */
     BAKERY_NOT_FOUND(HttpStatus.NOT_FOUND, "BAKERY_NOT_FOUND", "존재하지 않는 빵집입니다."),
+    BAKERY_RATING_NOT_FOUND(HttpStatus.NOT_FOUND, "BAKERY_RATING_NOT_FOUND", "빵집 별점이 존재하지 않습니다."),
 
     /* =========================
      * ROUTE
