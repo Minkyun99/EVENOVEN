@@ -6,8 +6,8 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useUserStore } from "../../store/User";
 import Header from "../components/Header";
 import BakeryDetailModal from "../components/BakeryDetailModal";
+import { getBakeryEmoji } from "../../utils/bakeries";
 import KakaoMap from "../components/KakaoMap";
-import { getBakeryEmoji } from "./MainPage";
 
 interface Bakery {
     id: number;
