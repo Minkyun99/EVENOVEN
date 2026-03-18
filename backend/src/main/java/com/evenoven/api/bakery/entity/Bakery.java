@@ -44,8 +44,8 @@ public class Bakery {
     @Column(name = "url", columnDefinition = "TEXT")
     private String url;
 
-    @Column(name = "slug_en", length = 255)
-    private String slugEn;
+    @Column(name = "slug", length = 255)
+    private String slug;
 
     @Column(name = "latitude", nullable = false)
     private Double latitude;
