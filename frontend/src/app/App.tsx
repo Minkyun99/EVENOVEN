@@ -5,7 +5,6 @@ import SearchPage from "./pages/SearchPage";
 import ProfilePage from "./pages/ProfilePage";
 import MyMapPage from "./pages/MyMapPage";
 import SharePage from "./pages/SharePage";
-import KeywordSelectionPage from "./pages/KeywordSelectionPage";
 import LoginPage from "./pages/LoginPage";
 import KakaoCallback from "./pages/KakaoCallback";
 

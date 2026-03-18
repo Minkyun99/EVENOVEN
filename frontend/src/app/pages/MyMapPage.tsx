@@ -620,10 +620,10 @@ export default function MyMapPage() {
                                                     className={`flex ${!isEven ? "flex-row-reverse text-right" : ""} items-start gap-8 group cursor-pointer px-2`}
                                                 >
                                                     <div className="relative w-40 h-40 bg-gray-100 rounded-sm overflow-hidden border border-gray-200 mb-2">
-                                                        <div className="absolute inset-0 flex items-center justify-center">
-                                                            <span className="text-gray-400 text-xs font-medium">Kakao Map Loading...</span>
-                                                        </div>
-                                                        <div id="modal-map" className="w-full h-full"></div>
+                                                        <KakaoMap
+                                                            bakeries={route.bakeries}
+                                                            className="w-full h-full"
+                                                        />
                                                     </div>
 
                                                     {/* 오른쪽 정보 영역 */}
@@ -725,7 +725,7 @@ export default function MyMapPage() {
                         <div className="flex-1 relative overflow-hidden bg-primary/5">
                             <KakaoMap
                                 bakeries={selectedRoute.bakeries}
-                                className="w-full h-full relative z-10"
+                                className="absolute inset-0 z-10"
                                 onMarkerClick={setSelectedBakery}
                             />
 
