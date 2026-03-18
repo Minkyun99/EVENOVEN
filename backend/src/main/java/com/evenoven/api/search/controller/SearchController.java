@@ -2,7 +2,9 @@ package com.evenoven.api.search.controller;
 
 import com.evenoven.api.bakery.dto.response.BakerySummaryPageResponse;
 import com.evenoven.api.bakery.dto.response.BakerySummaryResponse;
+import com.evenoven.api.bakery.repository.BakeryRepository;
 import com.evenoven.api.global.response.ApiResponse;
+import com.evenoven.api.search.service.SearchService;
 import com.evenoven.api.user.dto.response.UserSummaryPageResponse;
 import com.evenoven.api.user.dto.response.UserSummaryResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -11,6 +13,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,8 +26,12 @@ import java.util.List;
 @Validated
 @Tag(name = "Search", description = "검색 API")
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api/v1/search")
 public class SearchController {
+
+    private final SearchService searchService;
+
     @Operation(summary = "빵집 검색(유사도/Top5)", description = """
             검색어 기반으로 빵집을 검색합니다.
                         
@@ -54,7 +61,8 @@ public class SearchController {
             @Parameter(description = "페이지당 조회 개수", example = "5")
             @RequestParam(defaultValue = "5") int size
     ) {
-        return ResponseEntity.ok().build();
+        BakerySummaryPageResponse response = searchService.searchBakeries(keyword, page, size);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @Operation(summary = "사용자 검색", description = """
