@@ -1,10 +1,9 @@
 // src/app/pages/ChatPage.tsx
 
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { motion, AnimatePresence } from "motion/react";
 import { useRef, useEffect } from "react";
 import Header from "../components/Header";
-import BakeryDetailModal from "../components/BakeryDetailModal";
 import cake from "../assets/cake.png";
 import pretzel from "../assets/pretzel.png";
 import RollCake from "../assets/rollcake.png";
@@ -32,12 +31,14 @@ import type {
   SendChatMessageRequest,
 } from "../types/Chat";
 import type { UserInfo } from "../types/Auth";
-import { getCookie } from "../api/Common";
 
 import { saveRoute } from "../api/Route";
 
 export default function ChatPage() {
   const navigate = useNavigate();
+
+  const BAKERY_DETAIL_BASE_URL =
+    import.meta.env.VITE_BAKERY_DETAIL_BASE_URL || "http://localhost:3000";
 
   // chat store
   const sessionId = useChatStore((state) => state.sessionId);
@@ -83,12 +84,6 @@ export default function ChatPage() {
     (state) => state.setIsDistrictDropdownOpen
   );
 
-  const selectedBakery = useUIStore((state) => state.selectedBakery);
-  const setSelectedBakery = useUIStore((state) => state.setSelectedBakery);
-
-  const isBakeryModalOpen = useUIStore((state) => state.isBakeryModalOpen);
-  const setIsBakeryModalOpen = useUIStore((state) => state.setIsBakeryModalOpen);
-
   const activeMenu = useUIStore((state) => state.activeMenu);
   const setActiveMenu = useUIStore((state) => state.setActiveMenu);
 
@@ -107,6 +102,18 @@ export default function ChatPage() {
       keywords: searchKeywords?.keywords || [],
       transport: searchKeywords?.transport || "대중교통",
     };
+  };
+
+  const buildBakeryDetailUrl = (slug: string, id: string | number) => {
+    const currentPath =
+      window.location.pathname +
+      window.location.search +
+      window.location.hash;
+
+    const normalizedBaseUrl = BAKERY_DETAIL_BASE_URL.replace(/\/$/, "");
+    const encodedReturnTo = encodeURIComponent(currentPath);
+
+    return `${normalizedBaseUrl}/bakeries/${slug}/${id}?returnTo=${encodedReturnTo}`;
   };
 
   // 세션 생성 또는 복원
@@ -359,7 +366,9 @@ export default function ChatPage() {
     const payload = {
       title:
         routeName ||
-        `${searchKeywords?.region || "서울"} ${searchKeywords?.district || ""} 빵집 투어`,
+        `${searchKeywords?.region || "서울"} ${
+          searchKeywords?.district || ""
+        } 빵집 투어`,
       description: `챗봇이 추천해준 ${
         searchKeywords?.keywords?.join(", ") || "맛있는"
       } 빵집 루트입니다.`,
@@ -435,14 +444,111 @@ export default function ChatPage() {
   ];
 
   const districts: { [key: string]: string[] } = {
-    서울: ["강남구", "강동구", "강북구", "강서구", "관악구", "광진구", "구로구", "금천구", "노원구", "도봉구", "동대문구", "동작구", "마포구", "서대문구", "서초구", "성동구", "성북구", "송파구", "양천구", "영등포구", "용산구", "은평구", "종로구", "중구", "중랑구"],
-    경기: ["수원시", "용인시", "성남시", "고양시", "화성시", "부천시", "남양주시", "안산시", "안양시", "평택시", "의정부시", "시흥시", "파주시", "김포시", "광명시", "군포시", "하남시", "오산시", "이천시", "안성시", "양주시", "포천시", "의왕시", "여주시", "동두천시", "과천시", "가평군", "양평군", "연천군"],
+    서울: [
+      "강남구",
+      "강동구",
+      "강북구",
+      "강서구",
+      "관악구",
+      "광진구",
+      "구로구",
+      "금천구",
+      "노원구",
+      "도봉구",
+      "동대문구",
+      "동작구",
+      "마포구",
+      "서대문구",
+      "서초구",
+      "성동구",
+      "성북구",
+      "송파구",
+      "양천구",
+      "영등포구",
+      "용산구",
+      "은평구",
+      "종로구",
+      "중구",
+      "중랑구",
+    ],
+    경기: [
+      "수원시",
+      "용인시",
+      "성남시",
+      "고양시",
+      "화성시",
+      "부천시",
+      "남양주시",
+      "안산시",
+      "안양시",
+      "평택시",
+      "의정부시",
+      "시흥시",
+      "파주시",
+      "김포시",
+      "광명시",
+      "군포시",
+      "하남시",
+      "오산시",
+      "이천시",
+      "안성시",
+      "양주시",
+      "포천시",
+      "의왕시",
+      "여주시",
+      "동두천시",
+      "과천시",
+      "가평군",
+      "양평군",
+      "연천군",
+    ],
     대전: ["대덕구", "동구", "서구", "유성구", "중구"],
-    인천: ["강화군", "계양구", "남동구", "동구", "미추홀구", "부평구", "서구", "연수구", "옹진군", "중구"],
+    인천: [
+      "강화군",
+      "계양구",
+      "남동구",
+      "동구",
+      "미추홀구",
+      "부평구",
+      "서구",
+      "연수구",
+      "옹진군",
+      "중구",
+    ],
     대구: ["남구", "달서구", "달성군", "동구", "북구", "서구", "수성구", "중구"],
-    부산: ["강서구", "금정구", "기장군", "남구", "동구", "동래구", "부산진구", "북구", "사상구", "사하구", "서구", "수영구", "연제구", "영도구", "중구", "해운대구"],
+    부산: [
+      "강서구",
+      "금정구",
+      "기장군",
+      "남구",
+      "동구",
+      "동래구",
+      "부산진구",
+      "북구",
+      "사상구",
+      "사하구",
+      "서구",
+      "수영구",
+      "연제구",
+      "영도구",
+      "중구",
+      "해운대구",
+    ],
     광주: ["광산구", "남구", "동구", "북구", "서구"],
-    제주: ["한경면", "한림읍", "애월읍", "제주시", "조천읍", "구좌읍", "대정읍", "안덕면", "서귀포시", "남원읍", "표선면", "성산읍"],
+    제주: [
+      "한경면",
+      "한림읍",
+      "애월읍",
+      "제주시",
+      "조천읍",
+      "구좌읍",
+      "대정읍",
+      "안덕면",
+      "서귀포시",
+      "남원읍",
+      "표선면",
+      "성산읍",
+    ],
   };
 
   if (isAuthLoading) {
@@ -542,22 +648,27 @@ export default function ChatPage() {
                         </div>
 
                         <div className="space-y-3 relative border-b-2 border-dashed border-primary/30 pb-3 mb-3">
-                          {message.recommendations.map((bakery: any, index: number) => (
-                            <Link
-                              key={bakery.id ?? index}
-                              to={`/bakeries/${bakery.id}`}
-                              className="flex flex-col gap-1 cursor-pointer hover:bg-black/5 p-1.5 -mx-1.5 rounded-full transition-colors group/item relative z-20"
-                            >
-                              <div className="flex justify-between items-start">
-                                <h4 className="text-xs font-bold text-primary line-clamp-1 w-[75%]">
-                                  {bakery.name}
-                                </h4>
-                                <span className="text-[10px] text-primary w-[25%] text-right font-mono">
-                                  ★ {bakery.rating}
-                                </span>
-                              </div>
-                            </Link>
-                          ))}
+                          {message.recommendations.map(
+                            (bakery: any, index: number) => (
+                              <a
+                                key={bakery.id ?? index}
+                                href={buildBakeryDetailUrl(
+                                  bakery.slug,
+                                  bakery.id
+                                )}
+                                className="flex flex-col gap-1 cursor-pointer hover:bg-black/5 p-1.5 -mx-1.5 rounded-full transition-colors group/item relative z-20"
+                              >
+                                <div className="flex justify-between items-start">
+                                  <h4 className="text-xs font-bold text-primary line-clamp-1 w-[75%]">
+                                    {bakery.name}
+                                  </h4>
+                                  <span className="text-[10px] text-primary w-[25%] text-right font-mono">
+                                    ★ {bakery.rating}
+                                  </span>
+                                </div>
+                              </a>
+                            )
+                          )}
                         </div>
 
                         <div className="flex justify-center mb-4 mt-4">
@@ -642,7 +753,9 @@ export default function ChatPage() {
             <motion.button
               key={item.id}
               whileTap={{ scale: 0.98 }}
-              onClick={() => setActiveMenu(activeMenu === item.id ? null : item.id)}
+              onClick={() =>
+                setActiveMenu(activeMenu === item.id ? null : item.id)
+              }
               className={`flex flex-col items-center justify-center p-4 transition-colors ${
                 activeMenu === item.id ? "bg-primary/90" : "bg-primary/70"
               } text-white`}
@@ -987,12 +1100,6 @@ export default function ChatPage() {
       <LoginRequiredModal
         isOpen={isLoginModalOpen}
         onClose={() => setIsLoginModalOpen(false)}
-      />
-
-      <BakeryDetailModal
-        isOpen={isBakeryModalOpen}
-        onClose={() => setIsBakeryModalOpen(false)}
-        bakery={selectedBakery}
       />
     </div>
   );
