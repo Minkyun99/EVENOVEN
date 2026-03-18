@@ -6,6 +6,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useUserStore } from "../../store/User";
 import Header from "../components/Header";
 import BakeryDetailModal from "../components/BakeryDetailModal";
+import KakaoMap from "../components/KakaoMap";
 import { getBakeryEmoji } from "./MainPage";
 
 interface Bakery {
@@ -287,7 +288,6 @@ function MapThumbnail({ bakeries }: { bakeries: Bakery[] }) {
 export default function MyMapPage() {
     const navigate = useNavigate();
     const clearUser = useUserStore((state) => state.clearUser);
-    const mapContainer = useRef<HTMLDivElement>(null);
     const searchRef = useRef<HTMLDivElement>(null);
     const bakeryListRef = useRef<HTMLDivElement>(null);
 
@@ -446,23 +446,6 @@ export default function MyMapPage() {
     };
 
     const activeRoutes = isOtherUser ? allRoutes.filter(r => r.isPublic) : allRoutes;
-
-    useEffect(() => {
-        if (!selectedRoute || !window.kakao || !window.kakao.maps || !mapContainer.current) return;
-        const firstBakery = selectedRoute.bakeries[0];
-        const map = new window.kakao.maps.Map(mapContainer.current, {
-            center: new window.kakao.maps.LatLng(firstBakery.lat, firstBakery.lng),
-            level: 6,
-        });
-        selectedRoute.bakeries.forEach((bakery) => {
-            const pos = new window.kakao.maps.LatLng(bakery.lat, bakery.lng);
-            const marker = new window.kakao.maps.Marker({ position: pos, map });
-            window.kakao.maps.event.addListener(marker, "click", () => {
-                setSelectedBakery(bakery);
-                map.panTo(pos);
-            });
-        });
-    }, [selectedRoute]);
 
     const handleBackToList = () => {
         setSelectedRoute(null);
@@ -739,16 +722,12 @@ export default function MyMapPage() {
                             </div>
                         </motion.div>
                     ) : (
-                        /* ── 지도 디테일 뷰 ── */
                         <div className="flex-1 relative overflow-hidden bg-primary/5">
-                            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none opacity-20">
-                                <div className="p-8 rounded-full border-4 border-primary/20 mb-4 animate-pulse">
-                                    <span className="text-6xl">🗺️</span>
-                                </div>
-                                <p className="text-xl font-bold text-primary">&lt;지도가 여기에 표시됩니다&gt;</p>
-                            </div>
-
-                            <div ref={mapContainer} className="w-full h-full relative z-10" />
+                            <KakaoMap
+                                bakeries={selectedRoute.bakeries}
+                                className="w-full h-full relative z-10"
+                                onMarkerClick={setSelectedBakery}
+                            />
 
                             <motion.div
                                 animate={controls}
@@ -759,9 +738,7 @@ export default function MyMapPage() {
                                 }}
                                 className="absolute left-0 right-0 bg-white rounded-t-[30px] border-1 border-b-0 border-primary flex flex-col z-20"
                             >
-                                {/* 시트 핸들 + 우측 빵집 검색 버튼 */}
                                 <div className="relative flex items-center px-5 flex-shrink-0">
-                                    {/* 드래그 핸들 영역 (중앙) */}
                                     <motion.div
                                         drag="y"
                                         dragConstraints={{ top: 0, bottom: 0 }}
@@ -778,7 +755,6 @@ export default function MyMapPage() {
                                         <div className="w-12 h-1.5 bg-primary/20 rounded-full" />
                                     </motion.div>
 
-                                    {/* 빵집 검색 버튼 (우측) */}
                                     {!isOtherUser && (
                                         <div ref={bakerySearchRef} className="absolute right-4 top-1/2 -translate-y-1/2 z-40">
                                             <motion.button
@@ -794,12 +770,9 @@ export default function MyMapPage() {
                                                 <span className="text-lg font-bold">+</span>
                                             </motion.button>
 
-                                            {/* 빵집 검색 드롭다운 */}
                                             <AnimatePresence>
                                                 {isBakerySearchOpen && (
                                                     <motion.div
-                                                        initial={{ opacity: 0, y: 8, scale: 0.95 }}
-                                                        animate={{ opacity: 1, y: 0, scale: 1 }}
                                                         exit={{ opacity: 0, y: 8, scale: 0.95 }}
                                                         transition={{ duration: 0.15 }}
                                                         className="absolute right-0 top-10 w-72 bg-white rounded-2xl shadow-xl border-2 border-primary/20 overflow-hidden z-50"
