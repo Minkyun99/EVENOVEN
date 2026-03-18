@@ -1,7 +1,9 @@
 package com.evenoven.api.bakery.dto.response;
 
+import com.evenoven.api.bakery.entity.Bakery;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Builder;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -9,6 +11,7 @@ import java.util.Map;
 import java.util.UUID;
 
 @Schema(description = "빵집 상세 정보")
+@Builder
 public record BakeryDetailResponse(
 
         @Schema(
@@ -63,7 +66,7 @@ public record BakeryDetailResponse(
                 description = "빵집 리뷰 크롤링 폴더명(슬러그)",
                 example = "mongsim_bakery_seongsu"
         )
-        String slugEn,
+        String slug,
 
         @Schema(
                 description = "위도",
@@ -84,7 +87,7 @@ public record BakeryDetailResponse(
                 description = "대기시간 예측(분 단위)",
                 example = "15"
         )
-        Integer waitingPredictionMinutes,
+        WaitingPredictionResponse waitingPrediction,
 
         @Schema(
                 description = "별점",
@@ -92,17 +95,11 @@ public record BakeryDetailResponse(
         )
         Double rating,
 
-        @ArraySchema(
-                schema = @Schema(example = "소금빵"),
-                arraySchema = @Schema(description = "빵집 핵심 키워드 목록")
-        )
-        List<String> keywords,
-
         @Schema(
                 description = "키워드별 상세 설명",
                 example = "{\"소금빵\":\"버터 풍미\",\"크루아상\":\"겉바속촉\"}"
         )
-        Map<String, String> keywordDetails,
+        KeywordDetailsResponse keywordDetails,
 
         @Schema(
                 description = "생성일",

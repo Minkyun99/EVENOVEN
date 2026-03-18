@@ -1,10 +1,13 @@
 package com.evenoven.api.bakery.dto.response;
 
+import com.evenoven.api.bakery.entity.Bakery;
 import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Builder;
 
 import java.util.UUID;
 
 @Schema(description = "빵집 요약 정보(목록/검색용)")
+@Builder
 public record BakerySummaryResponse(
 
         @Schema(
@@ -18,6 +21,12 @@ public record BakerySummaryResponse(
                 example = "몽심 베이커리"
         )
         String name,
+
+        @Schema(
+                description = "slug",
+                example = "mongsim_bakery"
+        )
+        String slug,
 
         @Schema(
                 description = "카테고리",
@@ -55,4 +64,17 @@ public record BakerySummaryResponse(
         )
         Double rating
 ) {
+    public static BakerySummaryResponse from(Bakery bakery) {
+            return BakerySummaryResponse.builder()
+                    .id(bakery.getId())
+                    .name(bakery.getName())
+                    .slug(bakery.getSlug())
+                    .category(bakery.getCategory())
+                    .district(bakery.getDistrict())
+                    .roadAddress(bakery.getRoadAddress())
+                    .latitude(bakery.getLatitude())
+                    .longitude(bakery.getLongitude())
+                    .rating(bakery.getRating())
+                    .build();
+    }
 }
