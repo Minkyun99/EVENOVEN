@@ -1,118 +1,54 @@
-// src/app/pages/MainPage.tsx
-
 import { Link, useNavigate } from "react-router";
 import { motion, AnimatePresence } from "motion/react";
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
+
 import Header from "../components/Header";
 import RollCakeSearch from "../assets/rollcake_search.png";
 import cakePiece from "../assets/cake.png";
 import rollcake from "../assets/rollcake.png";
 
-interface Bakery {
-  id: number;
-  slug: string;
-  name: string;
-  address: string;
-  keywords?: string;
-  specialty?: string;
-  rating: number;
-}
-
-const mockBakeries: Bakery[] = [
-  {
-    id: 1,
-    slug: "sweet-morning-bakery",
-    name: "달콤한 아침 베이커리",
-    address: "서울시 강남구",
-    keywords: "크로와상",
-    rating: 4.8,
-  },
-  {
-    id: 2,
-    slug: "bbang-bbang-house",
-    name: "빵빵터지는집",
-    address: "서울시 마포구",
-    keywords: "소금빵",
-    rating: 4.9,
-  },
-  {
-    id: 3,
-    slug: "warm-bakery",
-    name: "따끈따끈 베이커리",
-    address: "서울시 성동구",
-    keywords: "에그타르트",
-    rating: 4.7,
-  },
-  {
-    id: 4,
-    slug: "cloud-bread-house",
-    name: "구름빵집",
-    address: "서울시 송파구",
-    keywords: "카스테라",
-    rating: 4.0,
-  },
-  {
-    id: 5,
-    slug: "happy-bakery",
-    name: "행복한 빵집",
-    address: "서울시 종로구",
-    keywords: "단팥빵",
-    rating: 4.5,
-  },
-  {
-    id: 7,
-    slug: "nyamnyam-bakery",
-    name: "냠냠빵집",
-    address: "대전시 유성구",
-    keywords: "샌드위치",
-    rating: 4.7,
-  },
-];
-
-const getBakeryKeywordText = (bakery: Bakery) => {
-  return bakery.keywords || bakery.specialty || "대표 메뉴";
-};
-
-export const getBakeryEmoji = (rawKeyword?: string) => {
-  const keyword = rawKeyword ?? "";
-
-  if (keyword.includes("크로와상") || keyword.includes("소금빵")) return "🥐";
-  if (keyword.includes("식빵")) return "🍞";
-  if (keyword.includes("타르트") || keyword.includes("에그타르트")) return "🥧";
-  if (keyword.includes("단팥빵")) return "🫓";
-  if (keyword.includes("카스테라")) return "🧇";
-  if (keyword.includes("샌드위치")) return "🥪";
-  return "🥖";
-};
+import { mockBakeries } from "../../constants/bakeries";
+import { useMainPageStore } from "../../store/MainPage";
+import { useSectionScroll } from "../../hooks/useSectionScroll";
+import { useBakeryNavigation } from "../../hooks/Navigations";
+import {
+  getBakeryAddress,
+  getBakeryBestWaitMessage,
+  getBakeryEmoji,
+  getBakeryKeywordText,
+  shuffleAndPickBakeries,
+} from "../../utils/bakeries";
 
 export default function MainPage() {
   const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const [activeSection, setActiveSection] = useState(0);
-  const [randomBakeries, setRandomBakeries] = useState<Bakery[]>([]);
-  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+  const activeSection = useMainPageStore((state) => state.activeSection);
+  const setActiveSection = useMainPageStore((state) => state.setActiveSection);
 
-  const BAKERY_DETAIL_BASE_URL =
-    import.meta.env.VITE_BAKERY_DETAIL_BASE_URL || "http://localhost:3000";
+  const randomBakeries = useMainPageStore((state) => state.randomBakeries);
+  const setRandomBakeries = useMainPageStore(
+    (state) => state.setRandomBakeries
+  );
+
+  const isLoginModalOpen = useMainPageStore(
+    (state) => state.isLoginModalOpen
+  );
+  const setIsLoginModalOpen = useMainPageStore(
+    (state) => state.setIsLoginModalOpen
+  );
+
+  const { handleBakeryClick } = useBakeryNavigation();
 
   useEffect(() => {
-    const shuffled = [...mockBakeries].sort(() => Math.random() - 0.5);
-    setRandomBakeries(shuffled.slice(0, 3));
+    const picked = shuffleAndPickBakeries(mockBakeries, 3);
+    setRandomBakeries(picked);
+  }, [setRandomBakeries]);
 
-    const handleScroll = () => {
-      if (containerRef.current) {
-        const scrollTop = containerRef.current.scrollTop;
-        const sectionHeight = window.innerHeight;
-        setActiveSection(Math.round(scrollTop / sectionHeight));
-      }
-    };
-
-    const container = containerRef.current;
-    container?.addEventListener("scroll", handleScroll);
-
-    return () => container?.removeEventListener("scroll", handleScroll);
-  }, []);
+  useSectionScroll({
+    containerRef,
+    onSectionChange: setActiveSection,
+  });
 
   const handleMapClick = (e: React.MouseEvent) => {
     if (localStorage.getItem("isLoggedIn") !== "true") {
@@ -126,22 +62,6 @@ export default function MainPage() {
       top: index * window.innerHeight,
       behavior: "smooth",
     });
-  };
-
-  const buildBakeryDetailUrl = (slug: string, id: number) => {
-    const currentPath =
-      window.location.pathname +
-      window.location.search +
-      window.location.hash;
-
-    const normalizedBaseUrl = BAKERY_DETAIL_BASE_URL.replace(/\/$/, "");
-    const encodedReturnTo = encodeURIComponent(currentPath);
-
-    return `${normalizedBaseUrl}/bakeries/${slug}/${id}?returnTo=${encodedReturnTo}`;
-  };
-
-  const handleBakeryClick = (bakery: Bakery) => {
-    window.location.href = buildBakeryDetailUrl(bakery.slug, bakery.id);
   };
 
   return (
@@ -294,14 +214,15 @@ export default function MainPage() {
             <div className="space-y-12">
               {randomBakeries.map((bakery, index) => {
                 const keywordText = getBakeryKeywordText(bakery);
+                const waitMessage = getBakeryBestWaitMessage(bakery);
 
                 return (
                   <motion.div
-                    key={bakery.id}
+                    key={`${bakery.name}-${index}`}
                     initial={{ x: index % 2 === 0 ? -30 : 30, opacity: 0 }}
                     whileInView={{ x: 0, opacity: 1 }}
                     transition={{ duration: 0.6, delay: 0.1 * index }}
-                    onClick={() => handleBakeryClick(bakery)}
+                    onClick={() => handleBakeryClick(bakery, index)}
                     className={`flex ${
                       index % 2 !== 0 ? "flex-row-reverse text-right" : ""
                     } items-center gap-8 group cursor-pointer px-2`}
@@ -323,10 +244,20 @@ export default function MainPage() {
                           {String(index + 1).padStart(2, "0")}
                         </span>
                       </div>
+
                       <p className="text-primary/70 text-sm italic">
                         {keywordText} · ★ {bakery.rating}
                       </p>
-                      <p className="text-primary/50 text-xs mt-1">{bakery.address}</p>
+
+                      <p className="text-primary/50 text-xs mt-1">
+                        {getBakeryAddress(bakery)}
+                      </p>
+
+                      {waitMessage && (
+                        <p className="text-primary/40 text-xs mt-1">
+                          {waitMessage}
+                        </p>
+                      )}
                     </div>
                   </motion.div>
                 );
@@ -377,14 +308,17 @@ function LoginRequiredModal({
         <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
           <img src={rollcake} alt="rollcake" />
         </div>
+
         <h3 className="text-xl font-bold text-primary mb-2">
           로그인이 필요해요
         </h3>
+
         <p className="text-primary/60 mb-8">
           루트 저장과 지도를 확인하려면
           <br />
           먼저 로그인해주세요!
         </p>
+
         <div className="flex flex-col gap-3">
           <button
             onClick={() => navigate("/login")}
@@ -392,6 +326,7 @@ function LoginRequiredModal({
           >
             로그인하러 가기
           </button>
+
           <button
             onClick={onClose}
             className="w-full py-4 border-2 border-primary/50 text-primary/50 rounded-md font-bold shadow-xs hover:bg-primary/10 shadow-primary/10 transition-transform active:scale-95"
