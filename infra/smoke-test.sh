@@ -23,7 +23,37 @@ fail() {
 http_code() {
   local url="$1"
   local body_file="$2"
-  curl -sS -o "$body_file" -w "%{http_code}" --max-time 15 "$url"
+  local status
+  if status="$(curl -sS -o "$body_file" -w "%{http_code}" --max-time 15 "$url" 2>/dev/null)"; then
+    printf '%s' "$status"
+  else
+    : > "$body_file"
+    printf '000'
+  fi
+}
+
+wait_for_status() {
+  local url="$1"
+  local expected_regex="$2"
+  local body_file="$3"
+  local description="$4"
+  local attempts="${5:-12}"
+  local delay="${6:-2}"
+  local status=""
+
+  for attempt in $(seq 1 "$attempts"); do
+    status="$(http_code "$url" "$body_file")"
+    if [[ "$status" =~ $expected_regex ]]; then
+      printf '%s' "$status"
+      return 0
+    fi
+
+    log "${description} not ready yet (attempt ${attempt}/${attempts}, status=${status})"
+    sleep "$delay"
+  done
+
+  printf '%s' "$status"
+  return 1
 }
 
 check_backend() {
@@ -36,21 +66,18 @@ check_backend() {
   local status
   local body_file
   body_file="$(mktemp)"
-  status="$(http_code "${API_BASE_URL}" "$body_file")"
-
-  case "$status" in
-    2*|3*|4*)
-      ;;
-    *)
-      rm -f "$body_file"
-      fail "Backend root endpoint returned unexpected status: ${status}"
-      ;;
-  esac
+  if ! status="$(wait_for_status "${API_BASE_URL}" '^(2|3|4)[0-9][0-9]$' "$body_file" "Backend root endpoint")"; then
+    rm -f "$body_file"
+    fail "Backend root endpoint returned unexpected status: ${status}"
+  fi
   rm -f "$body_file"
 
   log "Check backend current-user contract"
   body_file="$(mktemp)"
-  status="$(http_code "${API_BASE_URL}/api/v1/users/me" "$body_file")"
+  if ! status="$(wait_for_status "${API_BASE_URL}/api/v1/users/me" '^(200|401|403|404)$' "$body_file" "/api/v1/users/me")"; then
+    rm -f "$body_file"
+    fail "/api/v1/users/me returned unexpected status: ${status}"
+  fi
 
   if [[ "$status" == "200" ]]; then
     if [[ ! -s "$body_file" ]]; then
@@ -81,9 +108,7 @@ check_frontend() {
   local status
   local body_file
   body_file="$(mktemp)"
-  status="$(http_code "${SITE_BASE_URL}/" "$body_file")"
-
-  if [[ ! "$status" =~ ^(200|301|302|307|308)$ ]]; then
+  if ! status="$(wait_for_status "${SITE_BASE_URL}/" '^(200|301|302|307|308)$' "$body_file" "Frontend root page")"; then
     rm -f "$body_file"
     fail "Frontend root page returned unexpected status: ${status}"
   fi
@@ -96,9 +121,7 @@ check_frontend() {
 
   log "Check frontend detail page through nginx"
   body_file="$(mktemp)"
-  status="$(http_code "${SITE_BASE_URL}/bakeries/${SMOKE_BAKERY_SLUG}/${SMOKE_BAKERY_ID}" "$body_file")"
-
-  if [[ ! "$status" =~ ^(200|301|302|307|308|404)$ ]]; then
+  if ! status="$(wait_for_status "${SITE_BASE_URL}/bakeries/${SMOKE_BAKERY_SLUG}/${SMOKE_BAKERY_ID}" '^(200|301|302|307|308|404)$' "$body_file" "Frontend detail page")"; then
     rm -f "$body_file"
     fail "Frontend detail page returned unexpected status: ${status}"
   fi
@@ -111,9 +134,7 @@ check_frontend() {
 
   log "Check frontend service direct response"
   body_file="$(mktemp)"
-  status="$(http_code "${FRONTEND_BASE_URL}/" "$body_file")"
-
-  if [[ ! "$status" =~ ^(200|301|302|307|308)$ ]]; then
+  if ! status="$(wait_for_status "${FRONTEND_BASE_URL}/" '^(200|301|302|307|308)$' "$body_file" "Frontend service direct response")"; then
     rm -f "$body_file"
     fail "Frontend service returned unexpected status: ${status}"
   fi
