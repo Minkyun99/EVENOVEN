@@ -1,7 +1,7 @@
 workflow:
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"'
+    - when: never
 
 stages:
   - verify
@@ -21,21 +21,7 @@ backend_build:
     paths:
       - .m2/repository
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - backend/**/*
-        - .gitlab-ci.yml
-        - infra/**/*
-    - if: '$CI_COMMIT_BRANCH == "develop"'
-      changes:
-        - backend/**/*
-        - .gitlab-ci.yml
-        - infra/**/*
     - if: '$CI_COMMIT_BRANCH == "main"'
-      changes:
-        - backend/**/*
-        - .gitlab-ci.yml
-        - infra/**/*
   script:
     - cd "$BACKEND_DIR"
     - chmod +x mvnw
@@ -53,21 +39,7 @@ frontend_linux_build:
     paths:
       - .npm
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - frontend/**/*
-        - .gitlab-ci.yml
-        - infra/**/*
-    - if: '$CI_COMMIT_BRANCH == "develop"'
-      changes:
-        - frontend/**/*
-        - .gitlab-ci.yml
-        - infra/**/*
     - if: '$CI_COMMIT_BRANCH == "main"'
-      changes:
-        - frontend/**/*
-        - .gitlab-ci.yml
-        - infra/**/*
   script:
     - cd "$FRONTEND_DIR"
     - node -e "const major = Number(process.versions.node.split('.')[0]); if (major < 20) { throw new Error('Node 20+ is required'); }"
