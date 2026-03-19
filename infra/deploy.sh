@@ -95,6 +95,15 @@ sync_runtime_configs() {
   sudo /usr/sbin/nginx -t
 }
 
+prepare_worktree() {
+  log "Reset deployment worktree"
+  git reset --hard HEAD
+  git clean -fd \
+    -e backend/.env \
+    -e frontend/bakery-detail-web/.env.production.local \
+    -e ai/chatbot/.env
+}
+
 trap 'printf "[deploy] failed at line %s\n" "${LINENO}" >&2' ERR
 
 require_command git
@@ -105,6 +114,8 @@ require_dir "$APP_ROOT"
 
 log "Move to project directory"
 cd "$APP_ROOT"
+
+prepare_worktree
 
 log "Sync main branch"
 git fetch origin main
