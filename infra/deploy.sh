@@ -10,6 +10,9 @@ FRONTEND_ENV="${FRONTEND_DIR}/.env.production.local"
 BACKEND_SERVICE="backend.service"
 FRONTEND_SERVICE="frontend.service"
 BACKEND_CURRENT_JAR="${BACKEND_DIR}/target/backend-current.jar"
+SYSTEMD_DIR="/etc/systemd/system"
+NGINX_AVAILABLE_DIR="/etc/nginx/sites-available"
+NGINX_ENABLED_DIR="/etc/nginx/sites-enabled"
 
 log() {
   printf '[deploy] %s\n' "$1"
@@ -63,6 +66,20 @@ validate_jwt_secret() {
   fi
 }
 
+sync_runtime_configs() {
+  log "Sync systemd service files"
+  sudo install -m 0644 "${APP_ROOT}/infra/systemd/${BACKEND_SERVICE}" "${SYSTEMD_DIR}/${BACKEND_SERVICE}"
+  sudo install -m 0644 "${APP_ROOT}/infra/systemd/${FRONTEND_SERVICE}" "${SYSTEMD_DIR}/${FRONTEND_SERVICE}"
+
+  log "Sync nginx site config"
+  sudo install -m 0644 "${APP_ROOT}/infra/nginx/b209-app.conf" "${NGINX_AVAILABLE_DIR}/b209-app.conf"
+  sudo ln -sfn "${NGINX_AVAILABLE_DIR}/b209-app.conf" "${NGINX_ENABLED_DIR}/b209-app.conf"
+  sudo rm -f "${NGINX_ENABLED_DIR}/b209-app"
+
+  log "Validate nginx config"
+  sudo /usr/sbin/nginx -t
+}
+
 trap 'printf "[deploy] failed at line %s\n" "${LINENO}" >&2' ERR
 
 require_command git
@@ -70,6 +87,7 @@ require_command sed
 require_command java
 require_command node
 require_command npm
+require_command install
 
 require_dir "$APP_ROOT"
 require_dir "$BACKEND_DIR"
@@ -114,12 +132,15 @@ log "Build frontend"
   npm run build
 )
 
+sync_runtime_configs
+
 log "Reload systemd units"
 sudo /usr/bin/systemctl daemon-reload
 
 log "Restart services"
 sudo /usr/bin/systemctl restart "$BACKEND_SERVICE"
 sudo /usr/bin/systemctl restart "$FRONTEND_SERVICE"
+sudo /usr/bin/systemctl reload nginx
 
 log "Verify services"
 sudo /usr/bin/systemctl is-active --quiet "$BACKEND_SERVICE"
