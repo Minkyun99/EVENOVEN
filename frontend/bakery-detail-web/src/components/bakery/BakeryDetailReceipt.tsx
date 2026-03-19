@@ -18,11 +18,22 @@ export default function BakeryDetailReceipt({
   const reactAppUrl =
     process.env.NEXT_PUBLIC_REACT_APP_URL || "http://localhost:5173";
 
+  const siteUrl =
+    process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+
+  const detailRedirectUrl = `${siteUrl}/bakeries/${bakery.slug}/${bakery.id}`;
+
+  const reviewWriteUrl =
+    `${reactAppUrl}/review/write` +
+    `?bakeryId=${encodeURIComponent(String(bakery.id))}` +
+    `&bakeryName=${encodeURIComponent(bakery.name)}` +
+    `&redirect=${encodeURIComponent(detailRedirectUrl)}`;
+
   return (
     <>
       <Header reactAppUrl={reactAppUrl} />
 
-      <main className="min-h-screen bg-[#f3efe8] px-4 py-8 sm:px-6 sm:py-10">
+            <main className="min-h-screen bg-[#f3efe8] px-4 py-8 sm:px-6 sm:py-10">
         <div className="mx-auto w-full max-w-3xl">
           <div
             className="relative w-full max-h-none bg-[#f9f9f9] shadow-2xl flex flex-col text-[#333] overflow-hidden"
@@ -162,11 +173,25 @@ export default function BakeryDetailReceipt({
                   </div>
                 ) : null}
 
-                <ReviewSection
-                  bakeryId={bakery.id}
-                  initialReviews={reviews}
-                  currentUser={currentUser}
-                />
+                <div className="border-t-2 border-primary pt-6">
+                  <div className="flex items-center justify-between gap-4 mb-4">
+                    <h2 className="text-lg font-black text-primary uppercase tracking-tighter">
+                      Customer Reviews
+                    </h2>
+
+                    <a
+                      href={reviewWriteUrl}
+                      className="shrink-0 px-4 py-2 border-2 border-primary text-primary text-sm font-bold rounded-none hover:bg-primary/5 transition-colors"
+                    >
+                      리뷰 작성하기
+                    </a>
+                  </div>
+                  <ReviewSection
+                    initialReviews={reviews}
+                    currentUser={currentUser}
+                    redirectUrl={detailRedirectUrl}
+                  />
+                </div>
               </div>
             </div>
           </div>
