@@ -395,7 +395,7 @@ if __name__ == "__main__":
     port = int(os.getenv("FASTAPI_PORT", "8000"))
 
     uvicorn.run(
-        "main:app",
+        "index:app",
         host=host,
         port=port,
         reload=True,

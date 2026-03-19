@@ -19,8 +19,8 @@ import { useBakeryNavigation } from "../../hooks/Navigations";
 
 import KakaoMap from "../components/KakaoMap";
 
-import { createSession, refreshSession } from "../api/session";
-import { fetchMe } from "../api/auth";
+import { createSession, refreshSession } from "../api/Session";
+import { fetchMe } from "../api/Auth";
 import {
   fetchChatHistory,
   sendChatMessage,
