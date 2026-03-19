@@ -1,0 +1,5 @@
+spring:
+    application:
+        name: evenoven-api
+    profiles:
+        active: local
