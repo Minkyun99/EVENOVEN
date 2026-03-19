@@ -10,14 +10,15 @@ export interface ChatKeywords {
 export interface RecommendationBakery {
   id?: number | string;
   name: string;
+  slug?: string;
   rating?: number;
-  address?: string;
+  road_address?: string;
+  jibun_address?: string;
   specialty?: string;
   category?: string;
   district?: string;
-  roadAddress?: string;
-  latitude?: number;
-  longitude?: number;
+  latitude?: number | string;
+  longitude?: number | string;
 }
 
 export interface Message {
