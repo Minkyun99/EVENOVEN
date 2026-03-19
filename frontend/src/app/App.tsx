@@ -1,4 +1,8 @@
+import { useEffect } from "react";
 import { createBrowserRouter, RouterProvider, Navigate } from "react-router";
+
+import { useUserStore } from "../store/User";
+
 import MainPage from "./pages/MainPage";
 import ChatPage from "./pages/ChatPage";
 import SearchPage from "./pages/SearchPage";
@@ -8,8 +12,6 @@ import SharePage from "./pages/SharePage";
 import LoginPage from "./pages/LoginPage";
 import KakaoCallback from "./pages/KakaoCallback";
 import ReviewWritePage from "./pages/ReviewWritePage";
-import ReviewEditPage from "./pages/ReviewEditPage";
-
 
 const router = createBrowserRouter([
   {
@@ -45,21 +47,14 @@ const router = createBrowserRouter([
     element: <LoginPage />,
   },
   {
+    path: "/review/write",
+    element: <ReviewWritePage />,
+  },
+  {
     path: "*",
     element: <Navigate to="/" replace />,
   },
-  {
-    path: "/Review/Write",
-    element: <ReviewWritePage />
-  },
-  {
-   path: "/review/edit",
-   element: <ReviewEditPage />
-  },
 ]);
-
-import { useEffect } from "react";
-import { useUserStore } from "../store/User";
 
 export default function App() {
   const syncAuth = useUserStore((state) => state.syncAuth);

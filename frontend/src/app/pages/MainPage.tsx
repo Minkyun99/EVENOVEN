@@ -3,9 +3,12 @@ import { motion, AnimatePresence } from "motion/react";
 import { useEffect, useRef } from "react";
 
 import Header from "../components/Header";
-import RollCakeSearch from "../assets/rollcake_search.png";
-import cakePiece from "../assets/cake.png";
-import rollcake from "../assets/rollcake.png";
+import RollCakeSearch from "../assets/breads/rollcake_search.png";
+import cakePiece from "../assets/breads/cake.png";
+import rollcake from "../assets/breads/rollcake.png";
+import dad from "../assets/breads/dad.png"
+import baby from "../assets/breads/baby.png"
+import mango from "../assets/breads/mango.png"
 
 import { mockBakeries } from "../../constants/bakeries";
 import { useMainPageStore } from "../../store/MainPage";
@@ -18,6 +21,7 @@ import {
   getBakeryKeywordText,
   shuffleAndPickBakeries,
 } from "../../utils/bakeries";
+import KakaoMap from "../components/KakaoMap";
 
 export default function MainPage() {
   const navigate = useNavigate();
@@ -38,7 +42,7 @@ export default function MainPage() {
     (state) => state.setIsLoginModalOpen
   );
 
-  const { handleBakeryClick } = useBakeryNavigation();
+  const { navigateToBakery } = useBakeryNavigation();
 
   useEffect(() => {
     const picked = shuffleAndPickBakeries(mockBakeries, 3);
@@ -77,11 +81,10 @@ export default function MainPage() {
           <button
             key={index}
             onClick={() => scrollToSection(index)}
-            className={`w-2.5 h-2.5 rounded-full transition-all duration-500 ${
-              activeSection === index
-                ? "bg-primary/80 h-5"
-                : "bg-primary/20 hover:bg-primary/40"
-            }`}
+            className={`w-2.5 h-2.5 rounded-full transition-all duration-500 ${activeSection === index
+              ? "bg-primary/80 h-5"
+              : "bg-primary/20 hover:bg-primary/40"
+              }`}
           />
         ))}
       </div>
@@ -222,22 +225,36 @@ export default function MainPage() {
                     initial={{ x: index % 2 === 0 ? -30 : 30, opacity: 0 }}
                     whileInView={{ x: 0, opacity: 1 }}
                     transition={{ duration: 0.6, delay: 0.1 * index }}
-                    onClick={() => handleBakeryClick(bakery, index)}
-                    className={`flex ${
-                      index % 2 !== 0 ? "flex-row-reverse text-right" : ""
-                    } items-center gap-8 group cursor-pointer px-2`}
+                    onClick={() => navigateToBakery(bakery.slug, bakery.id)}
+                    className={`flex ${index % 2 !== 0 ? "flex-row-reverse text-right" : ""
+                      } items-center gap-8 group cursor-pointer px-2`}
                   >
-                    <div className="w-24 h-24 shrink-0 relative">
-                      <div className="w-full h-full bg-primary/5 rounded-full flex items-center justify-center text-4xl shadow-sm group-hover:scale-110 transition-transform">
-                        {getBakeryEmoji(keywordText)}
+                    <div className="w-24 h-24 shrink-0 relative group-hover:scale-110 transition-transform">
+                      <div
+                        className="w-full h-full bg-primary/5 rounded-full shadow-sm overflow-hidden flex items-center justify-center p-2"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigateToBakery(bakery.slug, bakery.id);
+                        }}
+                      >
+                        {/* <KakaoMap
+                          bakeries={[bakery]}
+                          onMarkerClick={(bakery) => navigateToBakery(bakery.slug, bakery.id)}
+                        /> */}
+                        <img
+                          src={[rollcake, baby, dad, mango][index % 4]}
+                          alt="bakery-icon"
+                          className="w-full h-full object-contain"
+                        />
+
+
                       </div>
                     </div>
 
                     <div className="flex-1 border-b-2 border-dotted border-primary/30 pb-4">
                       <div
-                        className={`flex ${
-                          index % 2 !== 0 ? "flex-row-reverse" : ""
-                        } justify-between items-end mb-1`}
+                        className={`flex ${index % 2 !== 0 ? "flex-row-reverse" : ""
+                          } justify-between items-end mb-1`}
                       >
                         <h3 className="text-xl font-bold">{bakery.name}</h3>
                         <span className="text-lg font-black text-primary/40">
