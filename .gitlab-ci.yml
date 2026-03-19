@@ -73,7 +73,7 @@ frontend_main_build:
     - cd "$FRONTEND_DIR"
     - node -e "const major = Number(process.versions.node.split('.')[0]); if (major < 20) { throw new Error('Node 20+ is required'); }"
     - npm ci
-    - printf "VITE_API_BASE_URL=http://j14b209.p.ssafy.io/api\nVITE_BAKERY_DETAIL_BASE_URL=http://j14b209.p.ssafy.io\nVITE_KAKAO_REDIRECT_URI=http://j14b209.p.ssafy.io/auth/kakao/callback\n" > .env.production.local
+    - printf "VITE_API_BASE_URL=https://j14b209.p.ssafy.io/api\nVITE_BAKERY_DETAIL_BASE_URL=https://j14b209.p.ssafy.io\nVITE_KAKAO_REDIRECT_URI=https://j14b209.p.ssafy.io/auth/kakao/callback\n" > .env.production.local
     - npm run build
 
 frontend_detail_build:
@@ -90,7 +90,7 @@ frontend_detail_build:
     - cd "$DETAIL_FRONTEND_DIR"
     - node -e "const major = Number(process.versions.node.split('.')[0]); if (major < 20) { throw new Error('Node 20+ is required'); }"
     - npm ci
-    - printf "NEXT_PUBLIC_API_BASE_URL=http://j14b209.p.ssafy.io\nNEXT_PUBLIC_SITE_URL=http://j14b209.p.ssafy.io\nNEXT_PUBLIC_APP_URL=http://j14b209.p.ssafy.io\nNEXT_PUBLIC_REACT_APP_URL=http://j14b209.p.ssafy.io\nNEXT_PUBLIC_USE_MOCK=false\n" > .env.production.local
+    - printf "NEXT_PUBLIC_API_BASE_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_SITE_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_APP_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_REACT_APP_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_USE_MOCK=false\n" > .env.production.local
     - npm run build
 
 deploy_main:
