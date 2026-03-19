@@ -4,6 +4,7 @@ import com.evenoven.api.global.response.ApiResponse;
 import com.evenoven.api.review.dto.request.ReviewRequest;
 import com.evenoven.api.review.dto.response.ReviewPageResponse;
 import com.evenoven.api.review.dto.response.ReviewResponse;
+import com.evenoven.api.review.service.ReviewService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -12,6 +13,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,8 +22,12 @@ import java.util.UUID;
 
 @Tag(name = "Review", description = "리뷰 API")
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api/v1")
 public class ReviewController {
+
+    private final ReviewService reviewService;
+
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
             summary = "리뷰 작성",
@@ -54,10 +60,11 @@ public class ReviewController {
     public ResponseEntity<ApiResponse<ReviewResponse>> createReview(
             @Parameter(description = "빵집 ID(UUID)", example = "550e8400-e29b-41d4-a716-446655440000")
             @PathVariable UUID bakeryId,
-
+            @RequestAttribute("userId") Long userId,
             @Valid @RequestBody ReviewRequest request
     ) {
-        return ResponseEntity.ok().build();
+        ReviewResponse response = reviewService.createReview(bakeryId, userId, request);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @Operation(summary = "리뷰 목록 조회", description = """
@@ -84,7 +91,8 @@ public class ReviewController {
             @Parameter(description = "페이지당 조회 개수", example = "5")
             @RequestParam(defaultValue = "5") int size
     ) {
-        return ResponseEntity.ok().build();
+        ReviewPageResponse response = reviewService.getBakeryReviews(bakeryId, page, size);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @Operation(summary = "리뷰 상세 조회", description = """
@@ -101,7 +109,9 @@ public class ReviewController {
             """)
     @GetMapping("/reviews/{reviewId}")
     public ResponseEntity<ApiResponse<ReviewResponse>> getReviewDetail(@PathVariable Long reviewId) {
-        return ResponseEntity.ok().build();
+        ReviewResponse response = reviewService.getReviewDetail(reviewId);
+
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @SecurityRequirement(name = "bearerAuth")
@@ -134,9 +144,12 @@ public class ReviewController {
             """)
     @PatchMapping("/reviews/{reviewId}")
     public ResponseEntity<ApiResponse<ReviewResponse>> updateReview(
-            @RequestBody ReviewRequest request,
-            @PathVariable Long reviewId) {
-        return ResponseEntity.ok().build();
+            @PathVariable Long reviewId,
+            @RequestAttribute("userId") Long userId,
+            @Valid @RequestBody ReviewRequest request
+    ) {
+        ReviewResponse response = reviewService.updateReview(reviewId, userId, request);
+        return ResponseEntity.ok(ApiResponse.success(response, "리뷰 수정 완료"));
     }
 
     @SecurityRequirement(name = "bearerAuth")
@@ -156,7 +169,11 @@ public class ReviewController {
             | 500 | COMMON_INTERNAL_SERVER_ERROR | 서버 내부 오류 |
             """)
     @DeleteMapping("/reviews/{reviewId}")
-    public ResponseEntity<ApiResponse<Void>> deleteReview(@PathVariable Long reviewId) {
-        return ResponseEntity.ok().build();
+    public ResponseEntity<ApiResponse<Void>> deleteReview(
+            @PathVariable Long reviewId,
+            @RequestAttribute("userId") Long userId
+    ) {
+        reviewService.deleteReview(reviewId, userId);
+        return ResponseEntity.ok(ApiResponse.<Void>success(null, "리뷰 삭제 완료"));
     }
 }
