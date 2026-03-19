@@ -1,21 +1,69 @@
 import { tokenStorage } from "./tokenStorage";
 
-export async function apiFetchWithAuth(
-  url: string,
-  options: RequestInit = {}
-) {
-  const accessToken = tokenStorage.getAccessToken();
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:8080";
 
-  return fetch(url, {
-    ...options,
-    headers: {
-      ...(options.headers || {}),
-      ...(accessToken
-        ? {
-            Authorization: `Bearer ${accessToken}`,
-          }
-        : {}),
-    },
-    credentials: "include", // 쿠키까지 같이 보냄
+export async function apiFetchWithAuth(
+  input: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const accessToken = tokenStorage.getAccessToken();
+  const headers = new Headers(init.headers || {});
+
+  if (accessToken) {
+    headers.set("Authorization", `Bearer ${accessToken}`);
+  }
+
+  let response = await fetch(`${API_BASE_URL}${input}`, {
+    ...init,
+    headers,
+    credentials: "include",
   });
+
+  if (response.status === 401) {
+    const refreshToken = tokenStorage.getRefreshToken();
+
+    if (!refreshToken) {
+      tokenStorage.clearTokens();
+      return response;
+    }
+
+    const refreshResponse = await fetch(
+      `${API_BASE_URL}/api/v1/auth/token/refresh`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ refreshToken }),
+        credentials: "include",
+      }
+    );
+
+    if (!refreshResponse.ok) {
+      tokenStorage.clearTokens();
+      return response;
+    }
+
+    const refreshJson = await refreshResponse.json();
+    const tokens = refreshJson?.data;
+
+    if (!tokens?.accessToken || !tokens?.refreshToken) {
+      tokenStorage.clearTokens();
+      return response;
+    }
+
+    tokenStorage.setTokens(tokens.accessToken, tokens.refreshToken);
+
+    const retryHeaders = new Headers(init.headers || {});
+    retryHeaders.set("Authorization", `Bearer ${tokens.accessToken}`);
+
+    response = await fetch(`${API_BASE_URL}${input}`, {
+      ...init,
+      headers: retryHeaders,
+      credentials: "include",
+    });
+  }
+
+  return response;
 }

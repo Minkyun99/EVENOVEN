@@ -1,15 +1,20 @@
 import type { UserInfo } from "../types/Auth";
-import { tokenStorage } from "../../shared/auth/tokenStorage";
+import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
 
-async function safeParseJson(response: Response) {
+interface MeResponse {
+  success: boolean;
+  code: string;
+  message: string;
+  data: UserInfo;
+}
+
+async function safeParseJson<T>(response: Response): Promise<T | null> {
   const text = await response.text();
 
-  if (!text) {
-    return null;
-  }
+  if (!text) return null;
 
   try {
-    return JSON.parse(text);
+    return JSON.parse(text) as T;
   } catch (error) {
     console.error("JSON 파싱 실패:", error);
     return null;
@@ -17,20 +22,14 @@ async function safeParseJson(response: Response) {
 }
 
 export const fetchMe = async (): Promise<UserInfo | null> => {
-  const accessToken = tokenStorage.getAccessToken();
-
-  if (!accessToken) {
-    return null;
-  }
-
-  const response = await fetch("/api/v1/users/me", {
+  const response = await apiFetchWithAuth("/api/v1/users/me", {
     method: "GET",
     headers: {
-      Authorization: `Bearer ${accessToken}`,
+      Accept: "application/json",
     },
   });
 
-  if (response.status === 401) {
+  if (response.status === 401 || response.status === 404) {
     return null;
   }
 
@@ -38,12 +37,14 @@ export const fetchMe = async (): Promise<UserInfo | null> => {
     throw new Error(`사용자 정보 조회 실패: ${response.status}`);
   }
 
-  const json = await safeParseJson(response);
+  const json = await safeParseJson<MeResponse>(response);
 
-  if (!json) {
-    return null;
-  }
+  if (!json?.data) return null;
 
-  // 백엔드가 { data: {...} } 구조일 수도 있고, 바로 유저 객체를 줄 수도 있음
-  return json.data ?? json;
+  return {
+    userId: json.data.userId,
+    nickname: json.data.nickname,
+    createdAt: json.data.createdAt,
+    updatedAt: json.data.updatedAt,
+  };
 };
