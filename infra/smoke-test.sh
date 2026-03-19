@@ -5,9 +5,12 @@ set -Eeuo pipefail
 APP_ROOT="/home/ubuntu/apps/S14P21B209"
 BACKEND_DIR="${APP_ROOT}/backend"
 FRONTEND_DIR="${APP_ROOT}/frontend"
+DETAIL_FRONTEND_DIR="${FRONTEND_DIR}/bakery-detail-web"
 SITE_BASE_URL="http://127.0.0.1"
 API_BASE_URL="http://127.0.0.1:8080"
 SMOKE_FRONTEND_PATH="${SMOKE_FRONTEND_PATH:-/search}"
+DETAIL_FRONTEND_BASE_URL="http://127.0.0.1:3000"
+SMOKE_DETAIL_PATH="${SMOKE_DETAIL_PATH:-/bakeries/seongsimdang-bonjeom/550e8400-e29b-41d4-a716-446655440000}"
 
 log() {
   printf '[smoke] %s\n' "$1"
@@ -115,7 +118,38 @@ check_frontend() {
 
 }
 
+check_detail_frontend() {
+  if [[ ! -d "$DETAIL_FRONTEND_DIR" || ! -f "${DETAIL_FRONTEND_DIR}/package.json" ]]; then
+    log "Detail frontend not present on this branch, skipping detail frontend smoke tests"
+    return
+  fi
+
+  log "Check detail frontend direct service"
+  local status
+  local body_file
+  body_file="$(mktemp)"
+  if ! status="$(wait_for_status "${DETAIL_FRONTEND_BASE_URL}/" '^(200|301|302|307|308)$' "$body_file" "Detail frontend direct service")"; then
+    rm -f "$body_file"
+    fail "Detail frontend direct service returned unexpected status: ${status}"
+  fi
+  rm -f "$body_file"
+
+  log "Check detail frontend route through nginx"
+  body_file="$(mktemp)"
+  if ! status="$(wait_for_status "${SITE_BASE_URL}${SMOKE_DETAIL_PATH}" '^(200|404)$' "$body_file" "Detail frontend route")"; then
+    rm -f "$body_file"
+    fail "Detail frontend route returned unexpected status: ${status}"
+  fi
+
+  if grep -q "Application error" "$body_file"; then
+    rm -f "$body_file"
+    fail "Detail frontend route rendered Application error"
+  fi
+  rm -f "$body_file"
+}
+
 check_backend
 check_frontend
+check_detail_frontend
 
 log "Runtime smoke tests passed"
