@@ -78,4 +78,14 @@ deploy_main:
     - ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
     - chmod 644 ~/.ssh/known_hosts
   script:
-    - ssh -i ~/.ssh/id_ed25519 "$DEPLOY_USER@$DEPLOY_HOST" "bash '$DEPLOY_SCRIPT'"
+    - |
+      ssh -i ~/.ssh/id_ed25519 "$DEPLOY_USER@$DEPLOY_HOST" "
+        set -Eeuo pipefail
+        cd /home/ubuntu/apps/S14P21B209
+        git reset --hard HEAD
+        git clean -fd -e backend/.env -e frontend/bakery-detail-web/.env.production.local -e ai/chatbot/.env
+        git fetch origin main
+        git checkout main
+        git pull --ff-only origin main
+        bash '$DEPLOY_SCRIPT'
+      "
