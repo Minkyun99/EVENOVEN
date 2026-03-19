@@ -6,28 +6,13 @@ import { motion, AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
-interface Review {
-  id: number;
-  username: string;
-  rating: number;
-  comment: string;
-  date: string;
-  images?: string[];
-}
+import { BakeryDetail, Review } from "../types/Bakery";
+import KakaoMap from "./KakaoMap";
 
 interface BakeryDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
-  bakery: {
-    name: string;
-    address: string;
-    rating: number;
-    specialty: string;
-    hours?: string;
-    phone?: string;
-    waitingTime?: { [key: string]: string };
-    tags?: string[];
-  } | null;
+  bakery: BakeryDetail | null;
 }
 
 const mockReviews: Review[] = [
@@ -108,12 +93,12 @@ export default function BakeryDetailModal({ isOpen, onClose, bakery }: BakeryDet
                 <p className="text-[10px] font-bold tracking-[0.4em] text-primary/50 mb-3 uppercase">*** Bakery Receipt ***</p>
                 <h2 className="text-3xl font-black text-primary mb-6 tracking-tight">{bakery.name}</h2>
 
-                {/* 지도 영역 (임시) */}
+                {/* 지도 영역 */}
                 <div className="relative w-full h-44 bg-gray-100 rounded-sm overflow-hidden border border-gray-200 mb-2">
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <span className="text-gray-400 text-xs font-medium">Kakao Map Loading...</span>
-                  </div>
-                  <div id="modal-map" className="w-full h-full"></div>
+                  <KakaoMap
+                    bakeries={[bakery]}
+                    className="w-full h-full"
+                  />
                 </div>
               </div>
 
@@ -126,7 +111,7 @@ export default function BakeryDetailModal({ isOpen, onClose, bakery }: BakeryDet
                   </div>
                   <div className="flex justify-between text-sm leading-snug">
                     <span className="font-bold text-primary shrink-0 mr-8 italic uppercase">Address</span>
-                    <span className="text-right text-primary font-medium">{bakery.address}</span>
+                    <span className="text-right text-primary font-medium">{bakery.road_address}</span>
                   </div>
                   <div className="flex justify-between text-sm">
                     <span className="font-bold text-primary italic uppercase">Phone</span>
@@ -144,12 +129,16 @@ export default function BakeryDetailModal({ isOpen, onClose, bakery }: BakeryDet
                 <div>
                   <h3 className="text-lg font-black text-primary mb-4 uppercase tracking-tighter">Waiting Time</h3>
                   <div className="grid grid-cols-2 gap-4">
-                    {Object.entries(bakery.waitingTime || { "평일": "15분", "주말": "40분" }).map(([day, time]) => (
-                      <div key={day} className="flex flex-col border-l-2 border-primary/20 pl-4">
-                        <span className="text-xs font-bold text-primary/60">{day}</span>
-                        <span className="text-md mt-1 text-primary">{time}</span>
-                      </div>
-                    ))}
+                    {bakery.waiting_prediction?.predictions ? (
+                      Object.entries(bakery.waiting_prediction.predictions).slice(0, 4).map(([day, data]: [string, any]) => (
+                        <div key={day} className="flex flex-col border-l-2 border-primary/20 pl-4">
+                          <span className="text-xs font-bold text-primary/60">{day}</span>
+                          <span className="text-md mt-1 text-primary">{data.predicted_wait_minutes}분</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="col-span-2 text-xs text-primary/40 italic">예측 데이터가 없습니다.</div>
+                    )}
                   </div>
                 </div>
 

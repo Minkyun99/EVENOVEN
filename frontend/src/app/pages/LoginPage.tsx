@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { motion } from "motion/react";
-import rollcake from "../assets/rollcake.png";
+import rollcake from "../assets/breads/rollcake.png";
 
 export default function LoginPage() {
     const navigate = useNavigate();
