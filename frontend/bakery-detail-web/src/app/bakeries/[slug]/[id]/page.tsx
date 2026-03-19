@@ -47,7 +47,7 @@ export async function generateMetadata({
 }
 
 export default async function BakeryPage({ params }: Props) {
-  const { id } = await params;
+  const { id, slug } = await params;
 
   const [bakery, currentUser, reviews] = await Promise.all([
     getBakery(id),
@@ -56,6 +56,18 @@ export default async function BakeryPage({ params }: Props) {
   ]);
 
   if (!bakery) notFound();
+
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+  const reactAppUrl =
+    process.env.NEXT_PUBLIC_REACT_APP_URL || "http://localhost:5173";
+
+  const currentDetailUrl = `${siteUrl}/bakeries/${slug}/${id}`;
+
+  const reviewWriteUrl =
+    `${reactAppUrl}/review/write` +
+    `?bakeryId=${encodeURIComponent(String(bakery.id))}` +
+    `&bakeryName=${encodeURIComponent(bakery.name)}` +
+    `&redirect=${encodeURIComponent(currentDetailUrl)}`;
 
   return (
     <>
@@ -73,6 +85,8 @@ export default async function BakeryPage({ params }: Props) {
           }),
         }}
       />
+
+
       <BakeryDetailReceipt
         bakery={bakery}
         reviews={reviews}
