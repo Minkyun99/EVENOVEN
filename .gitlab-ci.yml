@@ -1,7 +1,7 @@
 workflow:
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"'
+    - when: never
 
 stages:
   - verify
@@ -21,8 +21,6 @@ backend_build:
     paths:
       - .m2/repository
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH == "develop"'
     - if: '$CI_COMMIT_BRANCH == "main"'
   script:
     - cd "$BACKEND_DIR"
@@ -41,8 +39,6 @@ frontend_linux_build:
     paths:
       - .npm
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH == "develop"'
     - if: '$CI_COMMIT_BRANCH == "main"'
   script:
     - cd "$FRONTEND_DIR"
@@ -54,9 +50,6 @@ frontend_linux_build:
 deploy_main:
   stage: deploy
   image: debian:stable-slim
-  needs:
-    - backend_build
-    - frontend_linux_build
   rules:
     - if: '$CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"'
   variables:

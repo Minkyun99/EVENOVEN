@@ -113,4 +113,30 @@ public record BakeryDetailResponse(
         )
         LocalDateTime updatedAt
 ) {
+        public static Double calculateBakeryRating(Bakery bakery) {
+
+                double sum = 0.0;
+                int count = 0;
+
+                if (bakery.getTextRate() != null) {
+                        sum += bakery.getTextRate();
+                        count++;
+                }
+
+                if (bakery.getFloatRate() != null) {
+                        sum += bakery.getFloatRate();
+                        count++;
+                }
+
+                if (bakery.getUserRate() != null) {
+                        sum += bakery.getUserRate();
+                        count++;
+                }
+
+                if (count == 0) {
+                        return 0.0;
+                }
+
+                return Math.round((sum / count) * 10) / 10.0;  // 소수점 1자리
+        }
 }
