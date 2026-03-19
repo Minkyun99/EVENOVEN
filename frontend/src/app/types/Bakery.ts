@@ -1,12 +1,4 @@
-// src/types/Bakery.ts
-export interface Review {
-  id: number;
-  username: string;
-  rating: number;
-  comment: string;
-  date: string;
-  images?: string[];
-}
+import type { Review } from "./Review";
 
 export interface Bakery {
   id: number | string;
@@ -70,13 +62,6 @@ export interface BakeryDetail extends Bakery {
   waitingTime?: Record<string, string>;
   images?: string[];
   reviews?: Review[];
-  monday?: string;
-  tuesday?: string;
-  wednesday?: string;
-  thursday?: string;
-  friday?: string;
-  saturday?: string;
-  sunday?: string;
 }
 
 export interface BakeryDetailModalProps {
@@ -86,7 +71,7 @@ export interface BakeryDetailModalProps {
 }
 
 export interface KakaoMapProps {
-  bakeries: Bakery[];      // 지도에 표시할 빵집 리스트
-  className?: string;      // 컨테이너 스타일링 (Tailwind 등)
-  onMarkerClick?: (bakery: Bakery) => void; // 마커 클릭 시 콜백
+  bakeries: Bakery[];
+  className?: string;
+  onMarkerClick?: (bakery: Bakery) => void;
 }

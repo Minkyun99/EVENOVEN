@@ -1,50 +1,11 @@
 import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
-
-export interface CreateReviewRequest {
-  rating: number;
-  comment: string;
-  images?: File[];
-}
-
-export interface PurchaseItem {
-  name: string;
-  price: number;
-}
-
-export interface UpdateReviewRequest {
-  rating?: number;
-  content?: string;
-  visitDate?: string;
-  waitingTime?: string;
-  purchases?: PurchaseItem[];
-  imageUrls?: string[];
-}
-
-export interface ReviewResponse {
-  reviewId: number;
-  bakeryId?: string | number;
-  bakeryName?: string;
-  userId?: number;
-  username?: string;
-  nickname?: string;
-  rating: number;
-  comment: string;
-  visitDate?: string;
-  waitingTime?: string;
-  purchases?: PurchaseItem[];
-  createdAt?: string;
-  updatedAt?: string;
-  images?: string[];
-}
-
-export interface ReviewPageResponse {
-  content: ReviewResponse[];
-  page: number;
-  size: number;
-  totalElements: number;
-  totalPages: number;
-  hasNext: boolean;
-}
+import type {
+  CreateReviewRequest,
+  PurchaseItem,
+  Review,
+  ReviewPage,
+  UpdateReviewRequest,
+} from "../../types/Review";
 
 interface ApiResponse<T> {
   success?: boolean;
@@ -77,7 +38,7 @@ function buildCreateReviewFormData(payload: {
   return formData;
 }
 
-function normalizeReview(raw: any): ReviewResponse {
+function normalizeReview(raw: any): Review {
   return {
     reviewId: Number(raw.reviewId ?? raw.id),
     bakeryId: raw.bakeryId,
@@ -89,7 +50,9 @@ function normalizeReview(raw: any): ReviewResponse {
     comment: raw.comment ?? raw.content ?? "",
     visitDate: raw.visitDate,
     waitingTime: raw.waitingTime,
-    purchases: Array.isArray(raw.purchases) ? raw.purchases : [],
+    purchases: Array.isArray(raw.purchases)
+      ? (raw.purchases as PurchaseItem[])
+      : [],
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
     images: Array.isArray(raw.images)
@@ -119,7 +82,7 @@ async function parseApiData<T>(response: Response): Promise<T> {
 export async function createReview(
   bakeryId: number | string,
   payload: CreateReviewRequest
-): Promise<ReviewResponse> {
+): Promise<Review> {
   const hasImages = !!payload.images?.length;
 
   const response = await apiFetchWithAuth(
@@ -156,7 +119,7 @@ export async function createReview(
 export async function getMyReviews(
   page = 0,
   size = 5
-): Promise<ReviewPageResponse> {
+): Promise<ReviewPage> {
   const response = await apiFetchWithAuth(
     `/api/v1/users/me/reviews?page=${page}&size=${size}`,
     {
@@ -188,7 +151,7 @@ export async function getMyReviews(
 
 export async function getReview(
   reviewId: number | string
-): Promise<ReviewResponse> {
+): Promise<Review> {
   const response = await apiFetchWithAuth(`/api/v1/reviews/${reviewId}`, {
     method: "GET",
   });
@@ -208,7 +171,7 @@ export async function getReview(
 export async function updateReview(
   reviewId: number | string,
   payload: UpdateReviewRequest
-): Promise<ReviewResponse> {
+): Promise<Review> {
   const response = await apiFetchWithAuth(`/api/v1/reviews/${reviewId}`, {
     method: "PATCH",
     headers: {
