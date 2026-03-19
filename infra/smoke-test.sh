@@ -7,7 +7,6 @@ BACKEND_DIR="${APP_ROOT}/backend"
 FRONTEND_DIR="${APP_ROOT}/frontend"
 SITE_BASE_URL="http://127.0.0.1"
 API_BASE_URL="http://127.0.0.1:8080"
-FRONTEND_BASE_URL="http://127.0.0.1:3000"
 SMOKE_FRONTEND_PATH="${SMOKE_FRONTEND_PATH:-/search}"
 
 log() {
@@ -114,13 +113,6 @@ check_frontend() {
   fi
   rm -f "$body_file"
 
-  log "Check frontend service direct response"
-  body_file="$(mktemp)"
-  if ! status="$(wait_for_status "${FRONTEND_BASE_URL}/" '^(200|301|302|307|308)$' "$body_file" "Frontend service direct response")"; then
-    rm -f "$body_file"
-    fail "Frontend service returned unexpected status: ${status}"
-  fi
-  rm -f "$body_file"
 }
 
 check_backend

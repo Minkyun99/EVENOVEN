@@ -8,6 +8,8 @@ FRONTEND_DIR="${APP_ROOT}/frontend"
 BACKEND_ENV="${BACKEND_DIR}/.env"
 FRONTEND_ENV="${FRONTEND_DIR}/.env.production.local"
 FRONTEND_ENV_FALLBACK="${FRONTEND_DIR}/frontend.env"
+FRONTEND_DIST_DIR="${FRONTEND_DIR}/dist"
+FRONTEND_WEB_ROOT="/var/www/evenoven-frontend"
 BACKEND_SERVICE="backend.service"
 FRONTEND_SERVICE="frontend.service"
 BACKEND_CURRENT_JAR="${BACKEND_DIR}/target/backend-current.jar"
@@ -111,6 +113,28 @@ sync_runtime_configs() {
   sudo /usr/sbin/nginx -t
 }
 
+sync_frontend_assets() {
+  require_dir "$FRONTEND_DIST_DIR"
+
+  log "Sync frontend static assets"
+  sudo rm -rf "$FRONTEND_WEB_ROOT"
+  sudo install -d -m 0755 "$FRONTEND_WEB_ROOT"
+
+  while IFS= read -r -d '' dir; do
+    local rel_path
+    rel_path="${dir#${FRONTEND_DIST_DIR}/}"
+    if [[ "$rel_path" != "$dir" ]]; then
+      sudo install -d -m 0755 "${FRONTEND_WEB_ROOT}/${rel_path}"
+    fi
+  done < <(find "$FRONTEND_DIST_DIR" -type d -print0)
+
+  while IFS= read -r -d '' file; do
+    local rel_path
+    rel_path="${file#${FRONTEND_DIST_DIR}/}"
+    sudo install -m 0644 "$file" "${FRONTEND_WEB_ROOT}/${rel_path}"
+  done < <(find "$FRONTEND_DIST_DIR" -type f -print0)
+}
+
 prepare_worktree() {
   log "Reset deployment worktree"
   git reset --hard HEAD
@@ -124,6 +148,7 @@ prepare_worktree() {
 trap 'printf "[deploy] failed at line %s\n" "${LINENO}" >&2' ERR
 
 require_command git
+require_command find
 require_command sed
 require_command install
 
@@ -193,6 +218,7 @@ if [[ "$HAS_FRONTEND" == true ]]; then
     npm ci
     npm run build
   )
+  sync_frontend_assets
 else
   log "Skip frontend build"
 fi
@@ -208,7 +234,7 @@ if [[ "$HAS_BACKEND" == true ]]; then
 fi
 
 if [[ "$HAS_FRONTEND" == true ]]; then
-  log "Restart frontend service"
+  log "Refresh frontend static asset marker service"
   sudo /usr/bin/systemctl restart "$FRONTEND_SERVICE"
 fi
 
