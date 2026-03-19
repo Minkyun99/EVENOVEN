@@ -115,7 +115,7 @@ export default function ReviewWritePage() {
                 </div>
 
                 <div className="flex items-center justify-center gap-2">
-                  {[1, 2, 3, 4, 5].map((star) => (
+                  {[1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5].map((star) => (
                     <button
                       key={star}
                       type="button"

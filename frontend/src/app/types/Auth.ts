@@ -1,4 +1,6 @@
 export interface UserInfo {
-  id: number | string;
-  nickname?: string;
+  userId: number;
+  nickname: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
