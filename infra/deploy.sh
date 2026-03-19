@@ -4,9 +4,10 @@ set -Eeuo pipefail
 
 APP_ROOT="/home/ubuntu/apps/S14P21B209"
 BACKEND_DIR="${APP_ROOT}/backend"
-FRONTEND_DIR="${APP_ROOT}/frontend/bakery-detail-web"
+FRONTEND_DIR="${APP_ROOT}/frontend"
 BACKEND_ENV="${BACKEND_DIR}/.env"
 FRONTEND_ENV="${FRONTEND_DIR}/.env.production.local"
+FRONTEND_ENV_FALLBACK="${FRONTEND_DIR}/frontend.env"
 BACKEND_SERVICE="backend.service"
 FRONTEND_SERVICE="frontend.service"
 BACKEND_CURRENT_JAR="${BACKEND_DIR}/target/backend-current.jar"
@@ -81,6 +82,21 @@ detect_components() {
   fi
 }
 
+prepare_frontend_env() {
+  if [[ -f "$FRONTEND_ENV" ]]; then
+    return
+  fi
+
+  if [[ -f "$FRONTEND_ENV_FALLBACK" ]]; then
+    log "Copy frontend.env to .env.production.local for Vite build"
+    cp "$FRONTEND_ENV_FALLBACK" "$FRONTEND_ENV"
+    return
+  fi
+
+  printf '[deploy] missing frontend env file: %s or %s\n' "$FRONTEND_ENV" "$FRONTEND_ENV_FALLBACK" >&2
+  exit 1
+}
+
 sync_runtime_configs() {
   log "Sync systemd service files"
   sudo install -m 0644 "${APP_ROOT}/infra/systemd/${BACKEND_SERVICE}" "${SYSTEMD_DIR}/${BACKEND_SERVICE}"
@@ -100,7 +116,8 @@ prepare_worktree() {
   git reset --hard HEAD
   git clean -fd \
     -e backend/.env \
-    -e frontend/bakery-detail-web/.env.production.local \
+    -e frontend/.env.production.local \
+    -e frontend/frontend.env \
     -e ai/chatbot/.env
 }
 
@@ -140,9 +157,13 @@ fi
 if [[ "$HAS_FRONTEND" == true ]]; then
   require_command node
   require_command npm
+  prepare_frontend_env
   require_file "$FRONTEND_ENV"
   log "Normalize frontend env line endings"
   sed -i 's/\r$//' "$FRONTEND_ENV"
+  if [[ -f "$FRONTEND_ENV_FALLBACK" ]]; then
+    sed -i 's/\r$//' "$FRONTEND_ENV_FALLBACK"
+  fi
   log "Validate frontend runtime prerequisites"
   validate_node
 fi
