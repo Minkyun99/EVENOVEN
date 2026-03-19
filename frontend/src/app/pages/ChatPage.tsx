@@ -16,19 +16,11 @@ import { useChatStore } from "../../store/Chat";
 import { useUserStore } from "../../store/User";
 import { useUIStore } from "../../store/UI";
 import { useBakeryNavigation } from "../../hooks/Navigations";
-<<<<<<< HEAD
-
-import KakaoMap from "../components/KakaoMap";
-
-import { createSession, refreshSession } from "../api/session";
-import { fetchMe } from "../api/auth";
-=======
 
 import KakaoMap from "../components/KakaoMap";
 
 import { createSession, refreshSession } from "../api/Session";
 import { fetchMe } from "../api/Auth";
->>>>>>> ff20eeb4600b4e732570c5aa595884b49f6a5a18
 import {
   fetchChatHistory,
   sendChatMessage,
