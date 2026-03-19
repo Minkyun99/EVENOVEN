@@ -1,36 +1,122 @@
-import { Link, useNavigate } from "react-router";
-// Lucide icons removed
+import { useNavigate } from "react-router";
 import { motion } from "motion/react";
 import { useState, useEffect } from "react";
 import { useUserStore } from "../../store/User";
+import { tokenStorage } from "../../shared/auth/tokenStorage";
 import Header from "../components/Header";
+import { fetchMe } from "../api/Auth";
+import { deleteReview } from "../api/Review";
 
-interface RecentBakery {
-  id: number;
-  name: string;
-  visitDate: string;
+type MyReviewItem = {
+  reviewId: number;
+  bakeryId?: number;
+  bakeryName?: string;
+  userId?: number;
+  nickname?: string;
   rating: number;
-}
-
+  comment: string;
+  createdAt?: string;
+};
 
 export default function ProfilePage() {
   const navigate = useNavigate();
+
+  const user = useUserStore((state) => state.user);
+  const setUser = useUserStore((state) => state.setUser);
   const clearUser = useUserStore((state) => state.clearUser);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const isAuthLoading = useUserStore((state) => state.isAuthLoading);
+  const setIsAuthLoading = useUserStore((state) => state.setIsAuthLoading);
+
   const [nickname, setNickname] = useState("달달한 단팥빵");
   const [isEditingNickname, setIsEditingNickname] = useState(false);
   const [notifications, setNotifications] = useState(true);
 
+  const [myReviews, setMyReviews] = useState<MyReviewItem[]>([]);
+  const [isReviewLoading, setIsReviewLoading] = useState(false);
+  const [deletingReviewId, setDeletingReviewId] = useState<number | null>(null);
+
   useEffect(() => {
-    const authStatus = localStorage.getItem("isLoggedIn") === "true";
-    setIsLoggedIn(authStatus);
-  }, []);
+    const checkAuth = async () => {
+      try {
+        setIsAuthLoading(true);
+
+        const loggedIn = tokenStorage.isLoggedIn();
+
+        if (!loggedIn) {
+          navigate(
+            `/login?redirect=${encodeURIComponent(
+              window.location.pathname + window.location.search
+            )}`,
+            { replace: true }
+          );
+          return;
+        }
+
+        const me = await fetchMe();
+
+        if (!me) {
+          clearUser();
+          navigate(
+            `/login?redirect=${encodeURIComponent(
+              window.location.pathname + window.location.search
+            )}`,
+            { replace: true }
+          );
+          return;
+        }
+
+        setUser(me);
+
+        if (me.nickname) {
+          setNickname(me.nickname);
+        } else if (me.username) {
+          setNickname(me.username);
+        }
+      } catch (error) {
+        console.error("프로필 사용자 정보 조회 실패:", error);
+        clearUser();
+        navigate(
+          `/login?redirect=${encodeURIComponent(
+            window.location.pathname + window.location.search
+          )}`,
+          { replace: true }
+        );
+      } finally {
+        setIsAuthLoading(false);
+      }
+    };
+
+    checkAuth();
+  }, [navigate, setIsAuthLoading, setUser, clearUser]);
+
+  useEffect(() => {
+    const loadMyReviews = async () => {
+      if (!user?.id) {
+        setMyReviews([]);
+        return;
+      }
+
+      try {
+        setIsReviewLoading(true);
+
+        // TODO:
+        // 백엔드에 GET /api/v1/users/me/reviews 또는 동등한 API 추가 후 연결
+        setMyReviews([]);
+      } catch (error) {
+        console.error("내 리뷰 목록 조회 실패:", error);
+        setMyReviews([]);
+      } finally {
+        setIsReviewLoading(false);
+      }
+    };
+
+    loadMyReviews();
+  }, [user?.id]);
 
   const handleLogout = () => {
     clearUser();
-    setIsLoggedIn(false);
     alert("로그아웃 되었습니다.");
-    navigate("/login");
+    navigate("/login", { replace: true });
   };
 
   const handleNicknameEdit = () => {
@@ -41,62 +127,61 @@ export default function ProfilePage() {
     setIsEditingNickname(false);
   };
 
-  if (!isLoggedIn) {
+  const handleEditReview = (reviewId: number) => {
+    const redirectPath =
+      window.location.pathname + window.location.search;
+
+    navigate(
+      `/review/edit?reviewId=${reviewId}&redirect=${encodeURIComponent(
+        redirectPath
+      )}`
+    );
+  };
+
+  const handleDeleteReview = async (reviewId: number) => {
+    const confirmed = window.confirm("리뷰를 삭제하시겠습니까?");
+    if (!confirmed) return;
+
+    try {
+      setDeletingReviewId(reviewId);
+
+      await deleteReview(reviewId);
+
+      setMyReviews((prev) =>
+        prev.filter((review) => review.reviewId !== reviewId)
+      );
+
+      alert("리뷰가 삭제되었습니다.");
+    } catch (error) {
+      console.error("리뷰 삭제 실패:", error);
+      alert("리뷰 삭제 중 오류가 발생했습니다.");
+    } finally {
+      setDeletingReviewId(null);
+    }
+  };
+
+  if (isAuthLoading) {
     return (
       <div className="min-h-screen bg-transparent">
         <Header title="내 프로필" />
-        <div className="max-w-4xl mx-auto px-4 py-20 flex flex-col items-center text-center">
-          <motion.div
-            initial={{ scale: 0.8, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="mb-8"
-          >
-            <div className="w-32 h-32 bg-[#fdfaf7] rounded-full flex items-center justify-center border-4 border-primary/20 overflow-hidden mb-6 text-4xl">
-              🥐
-            </div>
-          </motion.div>
-
-          <motion.h2
-            initial={{ y: 10, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.1 }}
-            className="text-2xl font-bold text-gray-800 mb-2"
-          >
-            로그인이 필요합니다
-          </motion.h2>
-          <motion.p
-            initial={{ y: 10, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.2 }}
-            className="text-gray-600 mb-10"
-          >
-            들렌이와 함께하는 빵투어 로그인을 하고<br />
-            나만의 빵집 루트를 관리해보세요!
-          </motion.p>
-
-          <motion.button
-            initial={{ y: 10, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.3 }}
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            onClick={() => navigate("/login")}
-            className="px-12 py-4 bg-transparent border-2 border-primary text-primary rounded-2xl font-bold text-lg hover:bg-primary/5 transition-all shadow-none"
-          >
-            로그인하기
-          </motion.button>
+        <div className="max-w-4xl mx-auto px-4 py-20 flex items-center justify-center">
+          <p className="text-primary">사용자 정보를 확인하는 중...</p>
         </div>
       </div>
     );
   }
 
+  // 비로그인 사용자는 useEffect에서 이미 login으로 보냄
+  if (!user) return null;
+
   return (
     <div className="min-h-screen bg-transparent">
-      {/* 헤더 */}
       <Header title="내 프로필" />
 
-      <div className="max-w-4xl mx-auto px-4 py-6" style={{ transform: "scale(1)" }}>
-        {/* 프로필 카드 */}
+      <div
+        className="max-w-4xl mx-auto px-4 py-6"
+        style={{ transform: "scale(1)" }}
+      >
         <motion.div
           initial={{ y: -20, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
@@ -129,7 +214,9 @@ export default function ProfilePage() {
                 </div>
               ) : (
                 <div className="flex items-center gap-3">
-                  <h2 className="text-2xl font-bold">{nickname}</h2>
+                  <h2 className="text-2xl font-bold">
+                    {nickname || user?.nickname || user?.username || "사용자"}
+                  </h2>
                   <button
                     onClick={handleNicknameEdit}
                     className="p-2 hover:bg-primary/20 rounded-full transition-colors font-bold text-primary"
@@ -138,7 +225,10 @@ export default function ProfilePage() {
                   </button>
                 </div>
               )}
-              <p className="text-amber-800 mt-1">🧭빵집 탐험가</p>
+              <p className="text-amber-800 mt-1">🧭 빵집 탐험가</p>
+              {user?.email && (
+                <p className="text-sm text-primary/60 mt-1">{user.email}</p>
+              )}
             </div>
           </div>
 
@@ -148,13 +238,83 @@ export default function ProfilePage() {
               <div className="text-sm text-amber-800">저장한 빵집</div>
             </div>
             <div className="text-center">
-              <div className="text-2xl font-bold">8</div>
+              <div className="text-2xl font-bold">{myReviews.length}</div>
               <div className="text-sm text-amber-800">작성한 리뷰</div>
             </div>
           </div>
         </motion.div>
 
-        {/* 설정 */}
+        <motion.div
+          initial={{ y: 12, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          transition={{ delay: 0.12 }}
+          className="bg-transparent rounded-[30px_15px_35px_10px] p-6 border-2 border-primary/20 mb-6"
+        >
+          <div className="flex items-center gap-2 mb-4">
+            <span className="text-xl">📝</span>
+            <h3 className="font-bold text-primary">내 리뷰</h3>
+          </div>
+
+          {isReviewLoading ? (
+            <p className="text-sm text-primary/60">
+              작성한 리뷰를 불러오는 중...
+            </p>
+          ) : myReviews.length > 0 ? (
+            <div className="space-y-4">
+              {myReviews.map((review) => (
+                <div
+                  key={review.reviewId}
+                  className="p-4 bg-primary/5 rounded-[15px_25px_10px_20px] border border-primary/10"
+                >
+                  <div className="flex items-start justify-between gap-4 mb-2">
+                    <div>
+                      <h4 className="font-bold text-primary">
+                        {review.bakeryName || `빵집 #${review.bakeryId ?? "-"}`}
+                      </h4>
+                      <p className="text-xs text-primary/50 mt-1">
+                        {review.createdAt
+                          ? new Date(review.createdAt).toLocaleDateString("ko-KR")
+                          : ""}
+                      </p>
+                    </div>
+
+                    <span className="text-sm font-bold text-primary">
+                      ★ {review.rating}.0
+                    </span>
+                  </div>
+
+                  <p className="text-sm text-primary/80 leading-relaxed mb-4 whitespace-pre-wrap">
+                    {review.comment}
+                  </p>
+
+                  <div className="flex gap-2 justify-end">
+                    <button
+                      onClick={() => handleEditReview(review.reviewId)}
+                      className="px-4 py-2 text-sm font-bold border border-primary/20 text-primary hover:bg-primary/5 rounded-md transition-colors"
+                    >
+                      수정
+                    </button>
+
+                    <button
+                      onClick={() => handleDeleteReview(review.reviewId)}
+                      disabled={deletingReviewId === review.reviewId}
+                      className="px-4 py-2 text-sm font-bold border border-red-200 text-red-500 hover:bg-red-50 rounded-md transition-colors disabled:opacity-60"
+                    >
+                      {deletingReviewId === review.reviewId ? "삭제 중..." : "삭제"}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="p-4 bg-primary/5 rounded-[15px_25px_10px_20px] border border-primary/10">
+              <p className="text-sm text-primary/60">
+                아직 작성한 리뷰가 없습니다.
+              </p>
+            </div>
+          )}
+        </motion.div>
+
         <motion.div
           initial={{ y: 20, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
@@ -167,21 +327,23 @@ export default function ProfilePage() {
           </div>
 
           <div className="space-y-4">
-            {/* 알림 설정 */}
             <div className="flex items-center justify-between p-4 bg-primary/5 rounded-[15px_25px_10px_20px] border border-primary/10">
               <div className="flex items-center gap-3">
                 <span className="text-xl">🔔</span>
                 <div>
                   <h4 className="font-bold text-gray-800">알림 설정</h4>
-                  <p className="text-sm text-gray-600">새로운 추천을 받아보세요</p>
+                  <p className="text-sm text-gray-600">
+                    새로운 추천을 받아보세요
+                  </p>
                 </div>
               </div>
 
               <motion.button
                 whileTap={{ scale: 0.95 }}
                 onClick={() => setNotifications(!notifications)}
-                className={`w-14 h-8 rounded-full transition-colors ${notifications ? "bg-primary/40" : "bg-primary/10"
-                  }`}
+                className={`w-14 h-8 rounded-full transition-colors ${
+                  notifications ? "bg-primary/40" : "bg-primary/10"
+                }`}
               >
                 <motion.div
                   animate={{ x: notifications ? 24 : 0 }}
