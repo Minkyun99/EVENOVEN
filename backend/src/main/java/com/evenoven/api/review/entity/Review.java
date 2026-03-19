@@ -4,6 +4,7 @@ import com.evenoven.api.bakery.entity.Bakery;
 import com.evenoven.api.review.domain.WaitingTime;
 import com.evenoven.api.user.entity.User;
 import jakarta.persistence.*;
+import jakarta.validation.constraints.*;
 import lombok.*;
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.LastModifiedDate;
@@ -70,5 +71,23 @@ public class Review {
                 .visitDate(visitDate)
                 .waitingTime(waitingTime)
                 .build();
+    }
+
+    public void update(
+            @NotNull(message = "rating은 필수입니다.")
+            @Min(value = 0, message = "rating은 0 이상이어야 합니다.")
+            @Max(value = 5, message = "rating은 5 이하여야 합니다.")
+            Integer rating,
+            @NotBlank(message = "content는 필수입니다.")
+            @Size(min = 1, max = 500, message = "content는 최소 1자 최대 500자입니다.")
+            String content, @NotNull(message = "visitDate는 필수입니다.")
+            LocalDate visitDate,
+            @NotNull(message = "waitingTime은 필수입니다.")
+            WaitingTime waitingTime
+    ) {
+        this.rating = rating;
+        this.content = content;
+        this.visitDate = visitDate;
+        this.waitingTime = waitingTime;
     }
 }
