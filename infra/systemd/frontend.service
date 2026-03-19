@@ -12,7 +12,6 @@ Environment=NODE_ENV=production
 Environment=HOSTNAME=127.0.0.1
 Environment=PORT=3000
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-ExecStartPre=/bin/bash -lc 'node -e "const major = Number(process.versions.node.split(\".\")[0]); if (major < 20) { throw new Error(\"Node 20.9+ is required for this Next.js app\"); }"'
 ExecStart=/usr/bin/npm run start -- --hostname 127.0.0.1 --port 3000
 Restart=always
 RestartSec=5
