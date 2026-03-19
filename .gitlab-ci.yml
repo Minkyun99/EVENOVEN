@@ -6,12 +6,38 @@ workflow:
 stages:
   - verify
   - deploy
+  - smoke
 
 variables:
   BACKEND_DIR: "backend"
-  FRONTEND_DIR: "frontend/bakery-detail-web"
+  FRONTEND_DIR: "frontend"
   MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
   npm_config_cache: "$CI_PROJECT_DIR/.npm"
+  DEPLOY_HOST: "j14b209.p.ssafy.io"
+  DEPLOY_USER: "ubuntu"
+  DEPLOY_SCRIPT: "/home/ubuntu/apps/S14P21B209/infra/deploy.sh"
+  SMOKE_SCRIPT: "/home/ubuntu/apps/S14P21B209/infra/smoke-test.sh"
+
+.ssh_setup: &ssh_setup
+  - if ! command -v ssh >/dev/null 2>&1; then echo "ssh command not found on runner"; exit 1; fi
+  - if ! command -v ssh-keyscan >/dev/null 2>&1; then echo "ssh-keyscan command not found on runner"; exit 1; fi
+  - if ! command -v ssh-keygen >/dev/null 2>&1; then echo "ssh-keygen command not found on runner"; exit 1; fi
+  - if ! command -v base64 >/dev/null 2>&1; then echo "base64 command not found on runner"; exit 1; fi
+  - mkdir -p ~/.ssh
+  - chmod 700 ~/.ssh
+  - |
+    if [ -n "${SSH_PRIVATE_KEY_B64:-}" ]; then
+      printf '%s' "$SSH_PRIVATE_KEY_B64" | base64 -d > ~/.ssh/id_ed25519
+    elif [ -n "${SSH_PRIVATE_KEY:-}" ] && [ -f "$SSH_PRIVATE_KEY" ]; then
+      tr -d '\r' < "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+    else
+      echo "No SSH private key variable provided"
+      exit 1
+    fi
+  - chmod 600 ~/.ssh/id_ed25519
+  - ssh-keygen -y -f ~/.ssh/id_ed25519 > /dev/null
+  - ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+  - chmod 644 ~/.ssh/known_hosts
 
 backend_build:
   stage: verify
@@ -23,6 +49,7 @@ backend_build:
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
   script:
+    - if [ ! -d "$BACKEND_DIR" ] || [ ! -f "$BACKEND_DIR/pom.xml" ]; then echo "backend not present on this branch, skipping"; exit 0; fi
     - cd "$BACKEND_DIR"
     - chmod +x mvnw
     - ./mvnw -B clean package -DskipTests
@@ -41,29 +68,37 @@ frontend_linux_build:
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
   script:
+    - if [ ! -d "$FRONTEND_DIR" ] || [ ! -f "$FRONTEND_DIR/package.json" ]; then echo "frontend not present on this branch, skipping"; exit 0; fi
     - cd "$FRONTEND_DIR"
     - node -e "const major = Number(process.versions.node.split('.')[0]); if (major < 20) { throw new Error('Node 20+ is required'); }"
     - npm ci
-    - printf "NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8080\nNEXT_PUBLIC_SITE_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_APP_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_REACT_APP_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_USE_MOCK=true\n" > .env.production.local
+    - printf "VITE_API_BASE_URL=https://j14b209.p.ssafy.io/api\nVITE_BAKERY_DETAIL_BASE_URL=https://j14b209.p.ssafy.io\nVITE_KAKAO_REDIRECT_URI=https://j14b209.p.ssafy.io/auth/kakao/callback\n" > .env.production.local
     - npm run build
 
 deploy_main:
   stage: deploy
-  image: debian:stable-slim
   rules:
     - if: '$CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"'
-  variables:
-    DEPLOY_HOST: "j14b209.p.ssafy.io"
-    DEPLOY_USER: "ubuntu"
-    DEPLOY_SCRIPT: "/home/ubuntu/apps/S14P21B209/infra/deploy.sh"
   before_script:
-    - apt-get update -y
-    - apt-get install -y --no-install-recommends openssh-client ca-certificates
-    - mkdir -p ~/.ssh
-    - chmod 700 ~/.ssh
-    - cp "$SSH_PRIVATE_KEY" ~/.ssh/id_ed25519
-    - chmod 600 ~/.ssh/id_ed25519
-    - ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
-    - chmod 644 ~/.ssh/known_hosts
+    - *ssh_setup
   script:
-    - ssh -i ~/.ssh/id_ed25519 "$DEPLOY_USER@$DEPLOY_HOST" "bash '$DEPLOY_SCRIPT'"
+    - |
+      ssh -i ~/.ssh/id_ed25519 "$DEPLOY_USER@$DEPLOY_HOST" "
+        set -Eeuo pipefail
+        cd /home/ubuntu/apps/S14P21B209
+        git reset --hard HEAD
+        git clean -fd -e backend/.env -e frontend/.env.production.local -e frontend/frontend.env -e ai/chatbot/.env
+        git fetch origin main
+        git checkout main
+        git pull --ff-only origin main
+        bash '$DEPLOY_SCRIPT'
+      "
+
+runtime_smoke:
+  stage: smoke
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"'
+  before_script:
+    - *ssh_setup
+  script:
+    - ssh -i ~/.ssh/id_ed25519 "$DEPLOY_USER@$DEPLOY_HOST" "bash '$SMOKE_SCRIPT'"

@@ -13,6 +13,7 @@ import com.evenoven.api.review.dto.response.ReviewResponse;
 import com.evenoven.api.review.entity.Review;
 import com.evenoven.api.review.entity.ReviewImage;
 import com.evenoven.api.review.entity.ReviewPurchase;
+import com.evenoven.api.review.mapper.ReviewResponseMapper;
 import com.evenoven.api.review.repository.ReviewImageRepository;
 import com.evenoven.api.review.repository.ReviewPurchaseRepository;
 import com.evenoven.api.review.repository.ReviewRepository;
@@ -39,6 +40,7 @@ public class ReviewService {
     private final BakeryRepository bakeryRepository;
     private final BakeryRatingRepository bakeryRatingRepository;
     private final UserRepository userRepository;
+    private final ReviewResponseMapper reviewResponseMapper;
 
     @Transactional
     public ReviewResponse createReview(UUID bakeryId, Long userId, @Valid ReviewRequest request) {
@@ -66,7 +68,7 @@ public class ReviewService {
         saveImages(review, request.imageUrls());
         savePurchases(review, request.purchases());
 
-        return toResponse(review);
+        return reviewResponseMapper.toResponse(review);
     }
 
     private void validateCreateRequest(@Valid ReviewRequest request) {
@@ -133,7 +135,7 @@ public class ReviewService {
         );
 
         List<ReviewResponse> content = reviewPage.getContent().stream()
-                .map(this::toResponse)
+                .map(reviewResponseMapper::toResponse)
                 .toList();
 
         return new ReviewPageResponse(
@@ -151,7 +153,7 @@ public class ReviewService {
         Review review = reviewRepository.findById(reviewId)
                 .orElseThrow(() -> new CustomException(ErrorCode.REVIEW_NOT_FOUND));
 
-        return toResponse(review);
+        return reviewResponseMapper.toResponse(review);
     }
 
     @Transactional
@@ -186,7 +188,7 @@ public class ReviewService {
         reviewPurchaseRepository.deleteAll(reviewPurchaseRepository.findByReviewId(reviewId));
         savePurchases(review, request.purchases());
 
-        return toResponse(review);
+        return reviewResponseMapper.toResponse(review);
     }
 
     @Transactional
@@ -206,34 +208,6 @@ public class ReviewService {
         reviewPurchaseRepository.deleteAll(reviewPurchaseRepository.findByReviewId(reviewId));
 
         reviewRepository.delete(review);
-    }
-
-    private ReviewResponse toResponse(Review review) {
-
-        List<PurchaseRequest> purchases = reviewPurchaseRepository.findByReviewId(review.getId()).stream()
-                .map(purchase -> new PurchaseRequest(
-                        purchase.getName(),
-                        purchase.getPrice()
-                ))
-                .toList();
-
-        List<String> imageUrls = reviewImageRepository.findByReviewIdOrderByDisplayOrderAsc(review.getId()).stream()
-                .map(ReviewImage::getImageUrl)
-                .toList();
-
-        return new ReviewResponse(
-                review.getId(),
-                review.getBakery().getId(),
-                review.getUser().getId(),
-                review.getRating(),
-                review.getContent(),
-                review.getVisitDate(),
-                review.getWaitingTime(),
-                purchases,
-                imageUrls,
-                review.getCreatedAt(),
-                review.getUpdatedAt()
-        );
     }
 
     // 리뷰 점수 관련 로직들

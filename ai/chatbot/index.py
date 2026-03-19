@@ -31,6 +31,7 @@ class ChatRequest(BaseModel):
     message: str = Field(..., description="사용자 질문")
     user_id: Optional[str] = Field(default=None, description="사용자 ID")
     session_id: Optional[str] = Field(default=None, description="세션 ID")
+    short_memory: Optional[str] = Field(default=None, description="단기 메모리")
     keyword: Optional[Union[str, KeywordPayload]] = Field(
         default=None,
         description="사용자 키워드. 자연어 문자열 또는 구조화된 검색 조건 객체",

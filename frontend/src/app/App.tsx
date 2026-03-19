@@ -7,6 +7,9 @@ import MyMapPage from "./pages/MyMapPage";
 import SharePage from "./pages/SharePage";
 import LoginPage from "./pages/LoginPage";
 import KakaoCallback from "./pages/KakaoCallback";
+import ReviewWritePage from "./pages/ReviewWritePage";
+import ReviewEditPage from "./pages/ReviewEditPage";
+
 
 const router = createBrowserRouter([
   {
@@ -44,6 +47,14 @@ const router = createBrowserRouter([
   {
     path: "*",
     element: <Navigate to="/" replace />,
+  },
+  {
+    path: "/Review/Write",
+    element: <ReviewWritePage />
+  },
+  {
+   path: "/review/edit",
+   element: <ReviewEditPage />
   },
 ]);
 

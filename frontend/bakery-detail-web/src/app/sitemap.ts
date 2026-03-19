@@ -7,7 +7,6 @@ type BakeryItem = {
 
 async function getBakeryList(): Promise<BakeryItem[]> {
   const useMock = process.env.NEXT_PUBLIC_USE_MOCK === "true";
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
 
   if (useMock) {
@@ -24,16 +23,31 @@ async function getBakeryList(): Promise<BakeryItem[]> {
   }
 
   const res = await fetch(
-    `${apiBaseUrl}/api/v1/bakeries?page=1&size=1000`,
+    `${apiBaseUrl}/api/v1/bakeries?page=0&size=1000`,
     { next: { revalidate: 3600 } }
   );
 
   if (!res.ok) return [];
 
   const json = await res.json();
-  const data = Array.isArray(json) ? json : json.data ?? json.content ?? [];
 
-  return data;
+  if (Array.isArray(json)) {
+    return json;
+  }
+
+  if (Array.isArray(json?.data?.content)) {
+    return json.data.content;
+  }
+
+  if (Array.isArray(json?.data)) {
+    return json.data;
+  }
+
+  if (Array.isArray(json?.content)) {
+    return json.content;
+  }
+
+  return [];
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
