@@ -51,7 +51,6 @@ frontend_linux_build:
 
 deploy_main:
   stage: deploy
-  image: debian:stable-slim
   rules:
     - if: '$CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"'
   variables:
@@ -59,8 +58,8 @@ deploy_main:
     DEPLOY_USER: "ubuntu"
     DEPLOY_SCRIPT: "/home/ubuntu/apps/S14P21B209/infra/deploy.sh"
   before_script:
-    - apt-get update -y
-    - apt-get install -y --no-install-recommends openssh-client ca-certificates
+    - if ! command -v ssh >/dev/null 2>&1; then echo "ssh command not found on runner"; exit 1; fi
+    - if ! command -v ssh-keyscan >/dev/null 2>&1; then echo "ssh-keyscan command not found on runner"; exit 1; fi
     - mkdir -p ~/.ssh
     - chmod 700 ~/.ssh
     - cp "$SSH_PRIVATE_KEY" ~/.ssh/id_ed25519
