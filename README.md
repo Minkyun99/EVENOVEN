@@ -125,11 +125,8 @@ develop → main
 ### ✅ 좋은 예시
 
 
-- `feat(backend): update datasource time zone`  
-- `feat(frontend): implement search UI`  
-- `fix(ai): handle empty retrieval result`  
-- `chore(infra): add gitlab ci pipeline`  
-- `docs(data): update crawler usage`  
+- `feat(backend): upload datazone`  
+- `feat(frontend): implement searach UI`  
 
 
 ### ❌ 나쁜 예시
@@ -138,7 +135,7 @@ develop → main
 - update
 - fix bug
 - final commit
-- 한국어 커밋
+- 한글 커밋
 ```
 
 ---
@@ -154,7 +151,7 @@ develop → main
 MR 제목 예시:
 
 ```
-feat(backend): update datasource time zone
+feat(frontend): 검색 UI 구현
 ```
 
 ---
