@@ -61,9 +61,18 @@ deploy_main:
     - if ! command -v ssh >/dev/null 2>&1; then echo "ssh command not found on runner"; exit 1; fi
     - if ! command -v ssh-keyscan >/dev/null 2>&1; then echo "ssh-keyscan command not found on runner"; exit 1; fi
     - if ! command -v ssh-keygen >/dev/null 2>&1; then echo "ssh-keygen command not found on runner"; exit 1; fi
+    - if ! command -v base64 >/dev/null 2>&1; then echo "base64 command not found on runner"; exit 1; fi
     - mkdir -p ~/.ssh
     - chmod 700 ~/.ssh
-    - tr -d '\r' < "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+    - |
+      if [ -n "${SSH_PRIVATE_KEY_B64:-}" ]; then
+        printf '%s' "$SSH_PRIVATE_KEY_B64" | base64 -d > ~/.ssh/id_ed25519
+      elif [ -n "${SSH_PRIVATE_KEY:-}" ] && [ -f "$SSH_PRIVATE_KEY" ]; then
+        tr -d '\r' < "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+      else
+        echo "No SSH private key variable provided"
+        exit 1
+      fi
     - chmod 600 ~/.ssh/id_ed25519
     - ssh-keygen -y -f ~/.ssh/id_ed25519 > /dev/null
     - ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
