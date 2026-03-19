@@ -2,26 +2,28 @@ package com.evenoven.api.user.controller;
 
 import com.evenoven.api.global.response.ApiResponse;
 import com.evenoven.api.review.dto.response.ReviewPageResponse;
+import com.evenoven.api.review.service.ReviewService;
 import com.evenoven.api.route.dto.response.RouteResponse;
 import com.evenoven.api.route.dto.response.RouteSummaryPageResponse;
 import com.evenoven.api.user.dto.response.UserResponse;
-import com.evenoven.api.user.dto.response.UserSummaryResponse;
 import com.evenoven.api.user.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.media.Content;
-import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.constraints.Min;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @Tag(name = "User", description = "회원 API")
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api/v1/users")
 public class UserController {
 
-    UserService userService = new UserService();
+    private final UserService userService;
+    private final ReviewService reviewService;
 
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "내 정보 조회", description = """
@@ -119,13 +121,16 @@ public class UserController {
             """)
     @GetMapping("/me/reviews")
     public ResponseEntity<ApiResponse<ReviewPageResponse>> getMyReviews(
+            @RequestAttribute("userId") Long userId,
+
             @Parameter(description = "페이지 번호(0부터 시작)", example = "0")
-            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
 
             @Parameter(description = "페이지당 조회 개수", example = "5")
-            @RequestParam(defaultValue = "5") int size
+            @RequestParam(defaultValue = "5") @Min(1) int size
     ) {
-        return ResponseEntity.ok().build();
+        ReviewPageResponse response = userService.getMyReviews(userId, page, size);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @SecurityRequirement(name = "bearerAuth")

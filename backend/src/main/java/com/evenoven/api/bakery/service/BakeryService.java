@@ -51,7 +51,7 @@ public class BakeryService {
                 .slug(bakery.getSlug())
                 .latitude(bakery.getLatitude())
                 .longitude(bakery.getLongitude())
-                .rating(bakery.getRating())
+                .rating(BakeryDetailResponse.calculateBakeryRating(bakery))
                 .businessHours(toBusinessHours(bakery))
                 .waitingPrediction(toWaitingPrediction(rawNode.path("waiting_prediction")))
                 .keywordDetails(toKeywordDetails(rawNode.path("keyword_details")))

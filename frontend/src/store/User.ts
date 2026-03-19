@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { tokenStorage } from "../shared/auth/tokenStorage";
 
 export interface UserInfo {
   id: number;
@@ -23,18 +24,16 @@ export const useUserStore = create<UserState>((set) => ({
 
   setUser: (user) => set({ user }),
   setIsAuthLoading: (value) => set({ isAuthLoading: value }),
+
   clearUser: () => {
-    localStorage.removeItem("accessToken");
-    localStorage.removeItem("isLoggedIn");
+    tokenStorage.clearTokens();
     set({ user: null, isAuthLoading: false });
   },
+
   syncAuth: () => {
-    const hasToken = !!localStorage.getItem("accessToken");
-    const isLoggedIn = localStorage.getItem("isLoggedIn") === "true";
-    if (hasToken && !isLoggedIn) {
-      localStorage.setItem("isLoggedIn", "true");
-    } else if (!hasToken && isLoggedIn) {
-      localStorage.removeItem("isLoggedIn");
+    const loggedIn = tokenStorage.isLoggedIn();
+    if (!loggedIn) {
+      set({ user: null });
     }
   },
 }));

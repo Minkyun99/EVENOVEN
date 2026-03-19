@@ -2,14 +2,8 @@ import type {
   CreateReviewRequest,
   UpdateReviewRequest,
 } from "../../types/review";
+import { apiFetchWithAuth } from "@/shared/auth/apiFetchWithAuth";
 
-function getApiBaseUrl() {
-  const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
-  if (!apiBaseUrl) {
-    throw new Error("NEXT_PUBLIC_API_BASE_URL이 설정되지 않았습니다.");
-  }
-  return apiBaseUrl;
-}
 
 export async function createReviewClient(
   bakeryId: string,
@@ -28,19 +22,13 @@ export async function createReviewClient(
     };
   }
 
-  const apiBaseUrl = getApiBaseUrl();
-
-  const res = await fetch(
-    `${apiBaseUrl}/api/v1/bakeries/${bakeryId}/reviews`,
-    {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    }
-  );
+  const res = await apiFetchWithAuth(`/api/v1/bakeries/${bakeryId}/reviews`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
 
   if (res.status === 401) {
     throw new Error("로그인이 필요합니다.");
@@ -70,11 +58,8 @@ export async function updateReviewClient(
     };
   }
 
-  const apiBaseUrl = getApiBaseUrl();
-
-  const res = await fetch(`${apiBaseUrl}/api/v1/reviews/${reviewId}`, {
+  const res = await apiFetchWithAuth(`/api/v1/reviews/${reviewId}`, {
     method: "PATCH",
-    credentials: "include",
     headers: {
       "Content-Type": "application/json",
     },
@@ -103,11 +88,8 @@ export async function deleteReviewClient(reviewId: number) {
     };
   }
 
-  const apiBaseUrl = getApiBaseUrl();
-
-  const res = await fetch(`${apiBaseUrl}/api/v1/reviews/${reviewId}`, {
+  const res = await apiFetchWithAuth(`/api/v1/reviews/${reviewId}`, {
     method: "DELETE",
-    credentials: "include",
   });
 
   if (res.status === 401) {
