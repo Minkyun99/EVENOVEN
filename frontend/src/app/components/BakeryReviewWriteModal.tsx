@@ -16,7 +16,6 @@ interface BakeryReviewWriteModalProps {
   isOpen: boolean;
   onClose: () => void;
   bakeryName?: string;
-  mode?: "create" | "edit";
   initialReview?: InitialReviewData;
   onSubmit?: (payload: {
     rating: number;
@@ -29,7 +28,6 @@ export default function BakeryReviewWriteModal({
   isOpen,
   onClose,
   bakeryName = "선택한 빵집",
-  mode = "create",
   initialReview,
   onSubmit,
 }: BakeryReviewWriteModalProps) {
@@ -57,19 +55,11 @@ export default function BakeryReviewWriteModal({
   useEffect(() => {
     if (!isOpen) return;
 
-    if (mode === "edit" && initialReview) {
-      setRating(initialReview.rating ?? 5);
-      setComment(initialReview.comment ?? "");
-      setExistingImageUrls(initialReview.imageUrls ?? []);
-      setImages([]);
-      return;
-    }
-
-    setRating(5);
-    setComment("");
+    setRating(initialReview?.rating ?? 5);
+    setComment(initialReview?.comment ?? "");
+    setExistingImageUrls(initialReview?.imageUrls ?? []);
     setImages([]);
-    setExistingImageUrls([]);
-  }, [isOpen, mode, initialReview]);
+  }, [isOpen, initialReview]);
 
   const previewUrls = useMemo(() => {
     return images.map((file) => ({
@@ -103,10 +93,10 @@ export default function BakeryReviewWriteModal({
   };
 
   const resetForm = () => {
-    setRating(5);
-    setComment("");
+    setRating(initialReview?.rating ?? 5);
+    setComment(initialReview?.comment ?? "");
     setImages([]);
-    setExistingImageUrls([]);
+    setExistingImageUrls(initialReview?.imageUrls ?? []);
   };
 
   const handleSubmit = async () => {
@@ -126,31 +116,29 @@ export default function BakeryReviewWriteModal({
         });
       }
 
-      alert(mode === "edit" ? "리뷰가 수정되었습니다." : "리뷰가 작성되었습니다.");
+      alert("리뷰가 수정되었습니다.");
       resetForm();
       onClose();
     } catch (error) {
-      console.error(`리뷰 ${mode === "edit" ? "수정" : "작성"} 실패:`, error);
-      alert(
-        mode === "edit"
-          ? "리뷰 수정 중 오류가 발생했습니다."
-          : "리뷰 작성 중 오류가 발생했습니다."
-      );
+      console.error("리뷰 수정 실패:", error);
+      alert("리뷰 수정 중 오류가 발생했습니다.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const getStarDisplay = (starIndex: number) => {
+    const fullValue = starIndex + 1;
+
+    if (rating >= fullValue) return "full";
+    if (rating >= fullValue - 0.5) return "half";
+    return "empty";
+  };
+
   if (!mounted) return null;
 
-  const title = mode === "edit" ? "리뷰 수정하기" : "리뷰 작성하기";
-  const submitLabel = isSubmitting
-    ? mode === "edit"
-      ? "수정 중..."
-      : "작성 중..."
-    : mode === "edit"
-    ? "리뷰 수정"
-    : "리뷰 등록";
+  const title = "리뷰 수정하기";
+  const submitLabel = isSubmitting ? "수정 중..." : "리뷰 수정";
 
   const modalContent = (
     <AnimatePresence>
@@ -193,22 +181,50 @@ export default function BakeryReviewWriteModal({
                 <div className="space-y-3 border-t-2 border-primary pt-6">
                   <div className="flex justify-between text-lg font-black text-primary mb-4">
                     <span>RATING</span>
-                    <span>{rating}.0</span>
+                    <span>{rating.toFixed(1)}</span>
                   </div>
 
                   <div className="flex items-center justify-center gap-2">
-                    {[1, 2, 3, 4, 5].map((star) => (
-                      <button
-                        key={star}
-                        type="button"
-                        onClick={() => setRating(star)}
-                        className={`text-3xl transition-transform hover:scale-110 ${
-                          star <= rating ? "opacity-100" : "opacity-30"
-                        }`}
-                      >
-                        ★
-                      </button>
-                    ))}
+                    {[0, 1, 2, 3, 4].map((starIndex) => {
+                      const state = getStarDisplay(starIndex);
+
+                      return (
+                        <div key={starIndex} className="relative w-8 h-8">
+                          <button
+                            type="button"
+                            onClick={() => setRating(starIndex + 0.5)}
+                            className="absolute left-0 top-0 w-1/2 h-full z-20"
+                            aria-label={`${starIndex + 0.5}점`}
+                          />
+
+                          <button
+                            type="button"
+                            onClick={() => setRating(starIndex + 1)}
+                            className="absolute right-0 top-0 w-1/2 h-full z-20"
+                            aria-label={`${starIndex + 1}점`}
+                          />
+
+                          <span className="absolute inset-0 text-3xl text-primary/20 select-none">
+                            ★
+                          </span>
+
+                          {state === "full" && (
+                            <span className="absolute inset-0 text-3xl text-primary select-none">
+                              ★
+                            </span>
+                          )}
+
+                          {state === "half" && (
+                            <span
+                              className="absolute inset-0 text-3xl text-primary select-none overflow-hidden"
+                              style={{ width: "40%" }}
+                            >
+                              ★
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
