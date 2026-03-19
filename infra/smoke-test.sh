@@ -4,12 +4,11 @@ set -Eeuo pipefail
 
 APP_ROOT="/home/ubuntu/apps/S14P21B209"
 BACKEND_DIR="${APP_ROOT}/backend"
-FRONTEND_DIR="${APP_ROOT}/frontend/bakery-detail-web"
+FRONTEND_DIR="${APP_ROOT}/frontend"
 SITE_BASE_URL="http://127.0.0.1"
 API_BASE_URL="http://127.0.0.1:8080"
 FRONTEND_BASE_URL="http://127.0.0.1:3000"
-SMOKE_BAKERY_SLUG="${SMOKE_BAKERY_SLUG:-seongsimdang-bonjeom}"
-SMOKE_BAKERY_ID="${SMOKE_BAKERY_ID:-550e8400-e29b-41d4-a716-446655440000}"
+SMOKE_FRONTEND_PATH="${SMOKE_FRONTEND_PATH:-/search}"
 
 log() {
   printf '[smoke] %s\n' "$1"
@@ -72,29 +71,12 @@ check_backend() {
   fi
   rm -f "$body_file"
 
-  log "Check backend current-user contract"
+  log "Check backend bakery list endpoint"
   body_file="$(mktemp)"
-  if ! status="$(wait_for_status "${API_BASE_URL}/api/v1/users/me" '^(200|401|403|404)$' "$body_file" "/api/v1/users/me")"; then
+  if ! status="$(wait_for_status "${API_BASE_URL}/api/v1/bakeries" '^(200|401|403|404)$' "$body_file" "/api/v1/bakeries")"; then
     rm -f "$body_file"
-    fail "/api/v1/users/me returned unexpected status: ${status}"
+    fail "/api/v1/bakeries returned unexpected status: ${status}"
   fi
-
-  if [[ "$status" == "200" ]]; then
-    if [[ ! -s "$body_file" ]]; then
-      rm -f "$body_file"
-      fail "/api/v1/users/me returned 200 with empty body"
-    fi
-    if ! grep -q '{' "$body_file"; then
-      rm -f "$body_file"
-      fail "/api/v1/users/me returned 200 but not JSON-like content"
-    fi
-  elif [[ "$status" =~ ^(401|403|404)$ ]]; then
-    log "/api/v1/users/me returned ${status}; treating as acceptable unauthenticated response"
-  else
-    rm -f "$body_file"
-    fail "/api/v1/users/me returned unexpected status: ${status}"
-  fi
-
   rm -f "$body_file"
 }
 
@@ -119,16 +101,16 @@ check_frontend() {
   fi
   rm -f "$body_file"
 
-  log "Check frontend detail page through nginx"
+  log "Check frontend SPA route through nginx"
   body_file="$(mktemp)"
-  if ! status="$(wait_for_status "${SITE_BASE_URL}/bakeries/${SMOKE_BAKERY_SLUG}/${SMOKE_BAKERY_ID}" '^(200|301|302|307|308|404)$' "$body_file" "Frontend detail page")"; then
+  if ! status="$(wait_for_status "${SITE_BASE_URL}${SMOKE_FRONTEND_PATH}" '^(200|301|302|307|308)$' "$body_file" "Frontend SPA route")"; then
     rm -f "$body_file"
-    fail "Frontend detail page returned unexpected status: ${status}"
+    fail "Frontend SPA route returned unexpected status: ${status}"
   fi
 
   if grep -q "Application error" "$body_file"; then
     rm -f "$body_file"
-    fail "Frontend detail page rendered Application error"
+    fail "Frontend SPA route rendered Application error"
   fi
   rm -f "$body_file"
 
