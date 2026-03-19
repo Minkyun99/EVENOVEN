@@ -13,6 +13,8 @@ BACKEND_CURRENT_JAR="${BACKEND_DIR}/target/backend-current.jar"
 SYSTEMD_DIR="/etc/systemd/system"
 NGINX_AVAILABLE_DIR="/etc/nginx/sites-available"
 NGINX_ENABLED_DIR="/etc/nginx/sites-enabled"
+HAS_BACKEND=false
+HAS_FRONTEND=false
 
 log() {
   printf '[deploy] %s\n' "$1"
@@ -66,6 +68,19 @@ validate_jwt_secret() {
   fi
 }
 
+detect_components() {
+  HAS_BACKEND=false
+  HAS_FRONTEND=false
+
+  if [[ -d "$BACKEND_DIR" && -f "${BACKEND_DIR}/pom.xml" ]]; then
+    HAS_BACKEND=true
+  fi
+
+  if [[ -d "$FRONTEND_DIR" && -f "${FRONTEND_DIR}/package.json" ]]; then
+    HAS_FRONTEND=true
+  fi
+}
+
 sync_runtime_configs() {
   log "Sync systemd service files"
   sudo install -m 0644 "${APP_ROOT}/infra/systemd/${BACKEND_SERVICE}" "${SYSTEMD_DIR}/${BACKEND_SERVICE}"
@@ -84,24 +99,9 @@ trap 'printf "[deploy] failed at line %s\n" "${LINENO}" >&2' ERR
 
 require_command git
 require_command sed
-require_command java
-require_command node
-require_command npm
 require_command install
 
 require_dir "$APP_ROOT"
-require_dir "$BACKEND_DIR"
-require_dir "$FRONTEND_DIR"
-require_file "$BACKEND_ENV"
-require_file "$FRONTEND_ENV"
-
-log "Normalize env line endings"
-sed -i 's/\r$//' "$BACKEND_ENV"
-sed -i 's/\r$//' "$FRONTEND_ENV"
-
-log "Validate runtime prerequisites"
-validate_node
-validate_jwt_secret
 
 log "Move to project directory"
 cd "$APP_ROOT"
@@ -111,39 +111,86 @@ git fetch origin main
 git checkout main
 git pull --ff-only origin main
 
-log "Build backend"
-(
-  cd "$BACKEND_DIR"
-  chmod +x ./mvnw
-  ./mvnw clean package -DskipTests
-)
+detect_components
 
-BACKEND_JAR="$(find "${BACKEND_DIR}/target" -maxdepth 1 -type f -name '*.jar' ! -name '*original*.jar' ! -name 'backend-current.jar' | sort | tail -n 1)"
-if [[ -z "${BACKEND_JAR}" ]]; then
-  printf '[deploy] backend jar not found in %s\n' "${BACKEND_DIR}/target" >&2
-  exit 1
+if [[ "$HAS_BACKEND" == false && "$HAS_FRONTEND" == false ]]; then
+  log "No backend/frontend app directories found on this branch; syncing infra only"
 fi
-install -m 0644 "$BACKEND_JAR" "$BACKEND_CURRENT_JAR"
 
-log "Build frontend"
-(
-  cd "$FRONTEND_DIR"
-  npm ci
-  npm run build
-)
+if [[ "$HAS_BACKEND" == true ]]; then
+  require_command java
+  require_file "$BACKEND_ENV"
+  log "Normalize backend env line endings"
+  sed -i 's/\r$//' "$BACKEND_ENV"
+  log "Validate backend runtime prerequisites"
+  validate_jwt_secret
+fi
+
+if [[ "$HAS_FRONTEND" == true ]]; then
+  require_command node
+  require_command npm
+  require_file "$FRONTEND_ENV"
+  log "Normalize frontend env line endings"
+  sed -i 's/\r$//' "$FRONTEND_ENV"
+  log "Validate frontend runtime prerequisites"
+  validate_node
+fi
+
+if [[ "$HAS_BACKEND" == true ]]; then
+  log "Build backend"
+  (
+    cd "$BACKEND_DIR"
+    chmod +x ./mvnw
+    ./mvnw clean package -DskipTests
+  )
+
+  BACKEND_JAR="$(find "${BACKEND_DIR}/target" -maxdepth 1 -type f -name '*.jar' ! -name '*original*.jar' ! -name 'backend-current.jar' | sort | tail -n 1)"
+  if [[ -z "${BACKEND_JAR}" ]]; then
+    printf '[deploy] backend jar not found in %s\n' "${BACKEND_DIR}/target" >&2
+    exit 1
+  fi
+  install -m 0644 "$BACKEND_JAR" "$BACKEND_CURRENT_JAR"
+else
+  log "Skip backend build"
+fi
+
+if [[ "$HAS_FRONTEND" == true ]]; then
+  log "Build frontend"
+  (
+    cd "$FRONTEND_DIR"
+    npm ci
+    npm run build
+  )
+else
+  log "Skip frontend build"
+fi
 
 sync_runtime_configs
 
 log "Reload systemd units"
 sudo /usr/bin/systemctl daemon-reload
 
-log "Restart services"
-sudo /usr/bin/systemctl restart "$BACKEND_SERVICE"
-sudo /usr/bin/systemctl restart "$FRONTEND_SERVICE"
+if [[ "$HAS_BACKEND" == true ]]; then
+  log "Restart backend service"
+  sudo /usr/bin/systemctl restart "$BACKEND_SERVICE"
+fi
+
+if [[ "$HAS_FRONTEND" == true ]]; then
+  log "Restart frontend service"
+  sudo /usr/bin/systemctl restart "$FRONTEND_SERVICE"
+fi
+
+log "Reload nginx"
 sudo /usr/bin/systemctl reload nginx
 
-log "Verify services"
-sudo /usr/bin/systemctl is-active --quiet "$BACKEND_SERVICE"
-sudo /usr/bin/systemctl is-active --quiet "$FRONTEND_SERVICE"
+if [[ "$HAS_BACKEND" == true ]]; then
+  log "Verify backend service"
+  sudo /usr/bin/systemctl is-active --quiet "$BACKEND_SERVICE"
+fi
+
+if [[ "$HAS_FRONTEND" == true ]]; then
+  log "Verify frontend service"
+  sudo /usr/bin/systemctl is-active --quiet "$FRONTEND_SERVICE"
+fi
 
 log "Deployment completed"

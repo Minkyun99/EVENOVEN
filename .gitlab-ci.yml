@@ -23,6 +23,7 @@ backend_build:
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
   script:
+    - if [ ! -d "$BACKEND_DIR" ] || [ ! -f "$BACKEND_DIR/pom.xml" ]; then echo "backend not present on this branch, skipping"; exit 0; fi
     - cd "$BACKEND_DIR"
     - chmod +x mvnw
     - ./mvnw -B clean package -DskipTests
@@ -41,6 +42,7 @@ frontend_linux_build:
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
   script:
+    - if [ ! -d "$FRONTEND_DIR" ] || [ ! -f "$FRONTEND_DIR/package.json" ]; then echo "frontend not present on this branch, skipping"; exit 0; fi
     - cd "$FRONTEND_DIR"
     - node -e "const major = Number(process.versions.node.split('.')[0]); if (major < 20) { throw new Error('Node 20+ is required'); }"
     - npm ci
