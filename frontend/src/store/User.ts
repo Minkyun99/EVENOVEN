@@ -1,12 +1,7 @@
 import { create } from "zustand";
 import { tokenStorage } from "../shared/auth/tokenStorage";
-
-export interface UserInfo {
-  id: number;
-  username: string;
-  nickname?: string;
-  email?: string;
-}
+import type { UserInfo } from "../app/types/Auth";
+import { fetchMe } from "../app/api/Auth";
 
 interface UserState {
   user: UserInfo | null;
@@ -15,7 +10,7 @@ interface UserState {
   setUser: (user: UserInfo | null) => void;
   setIsAuthLoading: (value: boolean) => void;
   clearUser: () => void;
-  syncAuth: () => void;
+  syncAuth: () => Promise<void>;
 }
 
 export const useUserStore = create<UserState>((set) => ({
@@ -23,6 +18,7 @@ export const useUserStore = create<UserState>((set) => ({
   isAuthLoading: true,
 
   setUser: (user) => set({ user }),
+
   setIsAuthLoading: (value) => set({ isAuthLoading: value }),
 
   clearUser: () => {
@@ -30,10 +26,20 @@ export const useUserStore = create<UserState>((set) => ({
     set({ user: null, isAuthLoading: false });
   },
 
-  syncAuth: () => {
+  syncAuth: async () => {
     const loggedIn = tokenStorage.isLoggedIn();
+
     if (!loggedIn) {
-      set({ user: null });
+      set({ user: null, isAuthLoading: false });
+      return;
+    }
+
+    try {
+      const me = await fetchMe();
+      set({ user: me, isAuthLoading: false });
+    } catch (error) {
+      console.error("syncAuth 실패:", error);
+      set({ user: null, isAuthLoading: false });
     }
   },
 }));

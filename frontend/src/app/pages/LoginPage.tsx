@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { motion } from "motion/react";
-import rollcake from "../assets/rollcake.png";
+import rollcake from "../assets/breads/rollcake.png";
 import { tokenStorage } from "../../shared/auth/tokenStorage";
 
 export default function LoginPage() {
@@ -16,12 +16,15 @@ export default function LoginPage() {
   const KAKAO_AUTH_URL = `https://kauth.kakao.com/oauth/authorize?client_id=${KAKAO_CLIENT_ID}&redirect_uri=${REDIRECT_URI}&response_type=code`;
 
   useEffect(() => {
+    sessionStorage.setItem("loginRedirect", redirectPath);
+
     if (tokenStorage.isLoggedIn()) {
       navigate(redirectPath, { replace: true });
     }
   }, [navigate, redirectPath]);
 
   const handleKakaoLogin = () => {
+    sessionStorage.setItem("loginRedirect", redirectPath);
     window.location.href = KAKAO_AUTH_URL;
   };
 

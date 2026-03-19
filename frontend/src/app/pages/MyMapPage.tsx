@@ -8,54 +8,35 @@ import Header from "../components/Header";
 import BakeryDetailModal from "../components/BakeryDetailModal";
 import { getBakeryEmoji } from "../../utils/bakeries";
 import KakaoMap from "../components/KakaoMap";
+import { useBakeryNavigation } from "../../hooks/Navigations"
 
+import rollCake from "../assets/breads/rollcake.png";
+import dad from "../assets/breads/dad.png";
+import baby from "../assets/breads/baby.png";
+import mango from "../assets/breads/mango.png";
 
-interface Bakery {
-    id: number;
-    name: string;
-    address: string;
-    specialty: string;
-    rating: number;
-    lat: number;
-    lng: number;
-}
-
-interface Route {
-    id: number;
-    title: string;
-    description: string;
-    bakeries: Bakery[];
-    date: string;
-    isPublic: boolean;
-}
-
-interface User {
-    id: number;
-    nickname: string;
-    avatar: string;
-    bio: string;
-}
+import { Bakery, BakeryDetail } from "../types/Bakery";
+import { RouteItem as Route } from "../types/Route";
+import { UserInfo as User, UserInfo } from "../types/Auth";
 
 const mockUser: User = {
     id: 1,
     nickname: "달달한 단팥빵",
-    avatar: "🥐",
-    bio: "지도를 따라 빵을 찾아 떠나요! 🥖",
 };
 
 const otherUsers: User[] = [
-    { id: 2, nickname: "부드러운 식빵", avatar: "🥖", bio: "빵집 투어 전문가입니다." },
-    { id: 3, nickname: "바삭한 크로와상", avatar: "🥨", bio: "세상의 모든 빵을 맛보고 싶어요." },
-    { id: 4, nickname: "달콤한 타르트", avatar: "🥨", bio: "세상의 모든 빵을 맛보고 싶어요." },
-    { id: 5, nickname: "촉촉한 타르트", avatar: "🥨", bio: "타르트 세계투어" },
-    { id: 6, nickname: "쌉싸름한 초코바게트", avatar: "🥨", bio: "초코바게트 덕후" },
-    { id: 7, nickname: "눅눅한 붕어빵", avatar: "🥨", bio: "붕어빵 덕후" },
-    { id: 8, nickname: "달달한 카야바게트", avatar: "🥨", bio: "카야바게트 사랑해" },
-    { id: 9, nickname: "쫄깃한 식빵", avatar: "🥨", bio: "식빵은 쫄깃해야지" },
-    { id: 10, nickname: "쫄깃한 찹쌀도넛", avatar: "🥨", bio: "찹쌀도넛 처돌이" },
+    { id: 2, nickname: "부드러운 식빵" },
+    { id: 3, nickname: "바삭한 크로와상" },
+    { id: 4, nickname: "달콤한 타르트" },
+    { id: 5, nickname: "촉촉한 타르트" },
+    { id: 6, nickname: "쌉싸름한 초코바게트" },
+    { id: 7, nickname: "눅눅한 붕어빵" },
+    { id: 8, nickname: "달달한 카야바게트" },
+    { id: 9, nickname: "쫄깃한 식빵" },
+    { id: 10, nickname: "쫄깃한 찹쌀도넛" },
 ];
 
-const userRoutesMap: Record<number, Route[]> = {
+const userRoutesMap: Record<string | number, Route[]> = {
     2: [
         {
             id: 101,
@@ -64,8 +45,8 @@ const userRoutesMap: Record<number, Route[]> = {
             date: "2026.03.01",
             isPublic: true,
             bakeries: [
-                { id: 101, name: "르뺑", address: "서울시 마포구 홍대입구 123", specialty: "바게트", rating: 4.6, lat: 37.5563, lng: 126.9236 },
-                { id: 102, name: "홍대 크로와상", address: "서울시 마포구 서교동 456", specialty: "크로와상", rating: 4.8, lat: 37.5543, lng: 126.9256 },
+                { id: 101, name: "르뺑", slug: "lepain", road_address: "서울시 마포구 홍대입구 123", specialty: "바게트", rating: 4.6, latitude: 37.5563, longitude: 126.9236 },
+                { id: 102, name: "홍대 크로와상", slug: "hongdae-croissant", road_address: "서울시 마포구 서교동 456", specialty: "크로와상", rating: 4.8, latitude: 37.5543, longitude: 126.9256 },
             ]
         },
         {
@@ -75,7 +56,7 @@ const userRoutesMap: Record<number, Route[]> = {
             date: "2026.02.15",
             isPublic: true,
             bakeries: [
-                { id: 103, name: "마포 베이커리", address: "서울시 마포구 공덕동 789", specialty: "식빵", rating: 4.3, lat: 37.5447, lng: 126.9506 },
+                { id: 103, name: "마포 베이커리", slug: "mapo-bakery", road_address: "서울시 마포구 공덕동 789", specialty: "식빵", rating: 4.3, latitude: 37.5447, longitude: 126.9506 },
             ]
         },
     ],
@@ -87,9 +68,9 @@ const userRoutesMap: Record<number, Route[]> = {
             date: "2026.02.28",
             isPublic: true,
             bakeries: [
-                { id: 201, name: "삼청동 베이커리", address: "서울시 종로구 삼청동 123", specialty: "스콘", rating: 4.9, lat: 37.5849, lng: 126.9819 },
-                { id: 202, name: "북촌 브레드", address: "서울시 종로구 북촌로 456", specialty: "식빵", rating: 4.5, lat: 37.5819, lng: 126.9839 },
-                { id: 203, name: "경복궁 옆 카페", address: "서울시 종로구 사직로 789", specialty: "타르트", rating: 4.7, lat: 37.5799, lng: 126.9769 },
+                { id: 201, name: "삼청동 베이커리", slug: "samcheong-bakery", road_address: "서울시 종로구 삼청동 123", specialty: "스콘", rating: 4.9, latitude: 37.5849, longitude: 126.9819 },
+                { id: 202, name: "북촌 브레드", slug: "bukchon-bread", road_address: "서울시 종로구 북촌로 456", specialty: "식빵", rating: 4.5, latitude: 37.5819, longitude: 126.9839 },
+                { id: 203, name: "경복궁 옆 카페", slug: "gyeongbokgung-cafe", road_address: "서울시 종로구 사직로 789", specialty: "타르트", rating: 4.7, latitude: 37.5799, longitude: 126.9769 },
             ]
         },
     ],
@@ -103,10 +84,10 @@ const mockRoutes: Route[] = [
         date: "2026.02.24",
         isPublic: true,
         bakeries: [
-            { id: 1, name: "어니언 성수", address: "서울시 성동구 성수동 123", specialty: "팡도르", rating: 4.5, lat: 37.5447, lng: 127.0567 },
-            { id: 2, name: "밀도", address: "서울시 성동구 성수동 456", specialty: "식빵", rating: 4.7, lat: 37.5487, lng: 127.0467 },
-            { id: 3, name: "슈밤", address: "서울시 성동구 성수동1가 685-458", specialty: "에그타르트", rating: 4.9, lat: 37.5480, lng: 127.0444 },
-            { id: 4, name: "키베이커리", address: "서울시 성동구 성수동1가 656-93", specialty: "에그타르트", rating: 4.5, lat: 37.5407, lng: 127.0407 },
+            { id: 1, name: "어니언 성수", slug: "onion-seongsu", road_address: "서울시 성동구 성수동 123", specialty: "팡도르", rating: 4.5, latitude: 37.5447, longitude: 127.0567 },
+            { id: 2, name: "밀도", slug: "meal-do", road_address: "서울시 성동구 성수동 456", specialty: "식빵", rating: 4.7, latitude: 37.5487, longitude: 127.0467 },
+            { id: 3, name: "슈밤", slug: "shubam", road_address: "서울시 성동구 성수동1가 685-458", specialty: "에그타르트", rating: 4.9, latitude: 37.5480, longitude: 127.0444 },
+            { id: 4, name: "키베이커리", slug: "key-bakery", road_address: "서울시 성동구 성수동1가 656-93", specialty: "에그타르트", rating: 4.5, latitude: 37.5407, longitude: 127.0407 },
         ]
     },
     {
@@ -116,8 +97,8 @@ const mockRoutes: Route[] = [
         date: "2026.02.20",
         isPublic: false,
         bakeries: [
-            { id: 5, name: "달콤한 아침 베이커리", address: "서울시 강남구 테헤란로 123", specialty: "크로와상", rating: 4.8, lat: 37.4979, lng: 127.0276 },
-            { id: 6, name: "타르트 타임", address: "서울시 강남구 역삼동 456", specialty: "에그타르트", rating: 4.6, lat: 37.5009, lng: 127.0306 },
+            { id: 5, name: "달콤한 아침 베이커리", slug: "sweet-morning", road_address: "서울시 강남구 테헤란로 123", specialty: "크로와상", rating: 4.8, latitude: 37.4979, longitude: 127.0276 },
+            { id: 6, name: "타르트 타임", slug: "tarte-time", road_address: "서울시 강남구 역삼동 456", specialty: "에그타르트", rating: 4.6, latitude: 37.5009, longitude: 127.0306 },
         ]
     }
 ];
@@ -187,14 +168,15 @@ function useDragReorder<T>(
 
 // ─── 빵집 카드 (바텀시트용) ───────────────────────────────────────────────────
 function BakeryItem({
-    bakery, isSelected, isOtherUser, isDragging, offsetY, onPointerDown, onClick, onDelete,
+    bakery, isSelected, isOtherUser, isDragging, offsetY, onPointerDown, onDelete,
 }: {
     bakery: Bakery; isSelected: boolean; isOtherUser: boolean;
     isDragging: boolean; offsetY: number;
     onPointerDown: (e: React.PointerEvent) => void;
-    onClick: () => void;
     onDelete?: () => void;
 }) {
+    const { navigateToBakery } = useBakeryNavigation();
+
     return (
         <div
             style={{
@@ -218,14 +200,17 @@ function BakeryItem({
                     <span className="w-[18px] h-[2.5px] rounded-full bg-primary/40 block" />
                 </div>
             )}
-            <div className="flex-1 flex items-start justify-between p-4 cursor-pointer" onClick={onClick}>
+            <div
+                className="flex-1 flex items-start justify-between p-4 cursor-pointer"
+                onClick={() => navigateToBakery(bakery.slug, bakery.id)}
+            >
                 <div className="flex gap-4">
                     <div className="w-12 h-12 bg-primary/10 rounded-lg flex items-center justify-center text-2xl shrink-0">
                         {getBakeryEmoji(bakery.specialty)}
                     </div>
                     <div>
                         <h4 className="font-bold text-primary">{bakery.name}</h4>
-                        <div className="text-sm text-primary/60 mt-1">{bakery.address}</div>
+                        <div className="text-sm text-primary/60 mt-1">{bakery.road_address}</div>
                     </div>
                 </div>
                 <div className="flex items-center gap-1 text-primary ml-4 shrink-0">★ {bakery.rating}</div>
@@ -244,47 +229,6 @@ function BakeryItem({
         </div>
     );
 }
-
-// ─── 지도 썸네일 정사각형 ─────────────────────────────────────────────────────
-function MapThumbnail({ bakeries }: { bakeries: Bakery[] }) {
-    return (
-        <div className="w-24 h-24 shrink-0 relative">
-            <div
-                className="w-full h-full rounded-xl overflow-hidden shadow-sm border border-primary/10 relative"
-                style={{
-                    backgroundImage: [
-                        "linear-gradient(rgba(120,80,40,0.07) 1px, transparent 1px)",
-                        "linear-gradient(90deg, rgba(120,80,40,0.07) 1px, transparent 1px)",
-                    ].join(", "),
-                    backgroundSize: "10px 10px",
-                    backgroundColor: "rgba(120,80,40,0.03)",
-                }}
-            >
-                {/* 도로선 */}
-                <div className="absolute inset-0 flex flex-col justify-around px-3 opacity-30">
-                    <div className="h-[2px] bg-primary/60 rounded-full w-3/4" />
-                    <div className="h-[2px] bg-primary/40 rounded-full w-1/2 self-end" />
-                    <div className="h-[2px] bg-primary/60 rounded-full w-2/3" />
-                </div>
-                {/* 핀 마커 */}
-                {bakeries.slice(0, 3).map((_, i) => (
-                    <div
-                        key={i}
-                        className="absolute text-[12px]"
-                        style={{
-                            left: `${15 + i * 26}%`,
-                            top: `${18 + (i % 2) * 32}%`,
-                            filter: "drop-shadow(0 1px 1px rgba(0,0,0,0.25))",
-                        }}
-                    >
-                        📍
-                    </div>
-                ))}
-            </div>
-        </div>
-    );
-}
-
 // ─── 메인 페이지 ──────────────────────────────────────────────────────────────
 export default function MyMapPage() {
     const navigate = useNavigate();
@@ -313,14 +257,14 @@ export default function MyMapPage() {
 
     // 검색 가능한 전체 빵집 풀 (실제로는 API, 여기선 mock)
     const allBakeryPool: Bakery[] = [
-        { id: 101, name: "성심당", address: "대전시 중구 은행동", specialty: "크로와상", rating: 4.9, lat: 36.3279, lng: 127.4271 },
-        { id: 102, name: "뚜레쥬르 강남", address: "서울시 강남구 역삼동", specialty: "식빵", rating: 4.2, lat: 37.5000, lng: 127.0274 },
-        { id: 103, name: "파리바게뜨 홍대", address: "서울시 마포구 서교동", specialty: "단팥빵", rating: 4.1, lat: 37.5563, lng: 126.9236 },
-        { id: 104, name: "브레드피트", address: "서울시 성동구 성수동", specialty: "소금빵", rating: 4.8, lat: 37.5440, lng: 127.0557 },
-        { id: 105, name: "오월의 종", address: "서울시 종로구 계동", specialty: "타르트", rating: 4.7, lat: 37.5803, lng: 126.9852 },
-        { id: 106, name: "라뺑", address: "서울시 용산구 이태원동", specialty: "바게트", rating: 4.5, lat: 37.5344, lng: 126.9943 },
-        { id: 107, name: "밀탑", address: "서울시 서대문구 연희동", specialty: "카스테라", rating: 4.3, lat: 37.5722, lng: 126.9306 },
-        { id: 108, name: "오봉빵집", address: "서울시 마포구 합정동", specialty: "소금빵", rating: 4.6, lat: 37.5494, lng: 126.9138 },
+        { id: 101, name: "성심당", slug: "sungsimdang", road_address: "대전시 중구 은행동", specialty: "크로와상", rating: 4.9, latitude: 36.3279, longitude: 127.4271 },
+        { id: 102, name: "뚜레쥬르 강남", slug: "tous-les-jours-gangnam", road_address: "서울시 강남구 역삼동", specialty: "식빵", rating: 4.2, latitude: 37.5000, longitude: 127.0274 },
+        { id: 103, name: "파리바게뜨 홍대", slug: "paris-baguette-hongdae", road_address: "서울시 마포구 서교동", specialty: "단팥빵", rating: 4.1, latitude: 37.5563, longitude: 126.9236 },
+        { id: 104, name: "브레드피트", slug: "bread-pitt", road_address: "서울시 성동구 성수동", specialty: "소금빵", rating: 4.8, latitude: 37.5440, longitude: 127.0557 },
+        { id: 105, name: "오월의 종", slug: "may-bell", road_address: "서울시 종로구 계동", specialty: "타르트", rating: 4.7, latitude: 37.5803, longitude: 126.9852 },
+        { id: 106, name: "라뺑", slug: "le-pain", road_address: "서울시 용산구 이태원동", specialty: "바게트", rating: 4.5, latitude: 37.5344, longitude: 126.9943 },
+        { id: 107, name: "밀탑", slug: "mealtop", road_address: "서울시 서대문구 연희동", specialty: "카스테라", rating: 4.3, latitude: 37.5722, longitude: 126.9306 },
+        { id: 108, name: "오봉빵집", slug: "obong-bakery", road_address: "서울시 마포구 합정동", specialty: "소금빵", rating: 4.6, latitude: 37.5494, longitude: 126.9138 },
     ];
 
     const controls = useAnimation();
@@ -358,7 +302,7 @@ export default function MyMapPage() {
 
     useEffect(() => {
         if (selectedRoute) {
-            setOrderedBakeries([...selectedRoute.bakeries]);
+            setOrderedBakeries([...selectedRoute.bakeries] as any);
             controls.set({ y: 0 });
             dragY.set(0);
         }
@@ -379,12 +323,12 @@ export default function MyMapPage() {
         setSearchUserQuery(query);
         setSearchSubmitted(false);
         if (!query.trim()) { setFoundUsers([]); return; }
-        setFoundUsers(otherUsers.filter(u => u.nickname.toLowerCase().includes(query.toLowerCase())));
+        setFoundUsers(otherUsers.filter(u => u.nickname?.toLowerCase().includes(query.toLowerCase())));
     };
 
     const handleSearchSubmit = () => {
         if (!searchUserQuery.trim()) return;
-        setFoundUsers(otherUsers.filter(u => u.nickname.toLowerCase().includes(searchUserQuery.toLowerCase())));
+        setFoundUsers(otherUsers.filter(u => u.nickname?.toLowerCase().includes(searchUserQuery.toLowerCase())));
         setSearchSubmitted(true);
     };
 
@@ -394,7 +338,7 @@ export default function MyMapPage() {
     };
 
     // 바텀시트 빵집 삭제
-    const handleDeleteBakery = (bakeryId: number) => {
+    const handleDeleteBakery = (bakeryId: number | string) => {
         setOrderedBakeries(prev => prev.filter(b => b.id !== bakeryId));
     };
 
@@ -418,7 +362,7 @@ export default function MyMapPage() {
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
-    const handleViewUser = (user: User) => {
+    const handleViewUser = (user: UserInfo) => {
         setViewedUser(user);
         setIsOtherUser(user.id !== mockUser.id);
         setSearchUserQuery("");
@@ -436,7 +380,7 @@ export default function MyMapPage() {
         }
     };
 
-    const toggleVisibility = (routeId: number) => {
+    const toggleVisibility = (routeId: number | string) => {
         if (isOtherUser) return;
         const updated = allRoutes.map(r => r.id === routeId ? { ...r, isPublic: !r.isPublic } : r);
         setAllRoutes(updated);
@@ -454,10 +398,10 @@ export default function MyMapPage() {
         controls.set({ y: 0 });
     };
 
-    const handleDeleteRoute = (e: React.MouseEvent, routeId: number) => {
+    const handleDeleteRoute = (e: React.MouseEvent, routeId: number | string) => {
         e.stopPropagation();
         if (confirm("이 루트를 삭제하시겠습니까?")) {
-            setAllRoutes(allRoutes.filter(r => r.id !== routeId));
+            setAllRoutes(allRoutes.filter(r => String(r.id) !== String(routeId)));
             const saved = JSON.parse(localStorage.getItem("saved_routes") || "[]");
             localStorage.setItem("saved_routes", JSON.stringify(saved.filter((r: any) => r.id !== routeId)));
         }
@@ -474,7 +418,7 @@ export default function MyMapPage() {
         let destination = defaultY;
         if (currentY < (expandedY + defaultY) / 2 || (velocity < -velocityThreshold && currentY < defaultY)) destination = expandedY;
         else if (currentY > (collapsedY + defaultY) / 2 || (velocity > velocityThreshold && currentY > defaultY)) destination = collapsedY;
-        controls.start({ y: destination, transition });
+        controls.start({ y: destination, transition: transition as any });
     };
 
     // 페이지네이션 계산
@@ -483,7 +427,7 @@ export default function MyMapPage() {
 
     return (
         <div className="min-h-screen bg-transparent flex flex-col">
-            <Header title="나의 지도" onBack={selectedRoute ? handleBackToList : undefined} />
+            <Header title="나의 지도" onBack={selectedRoute ? handleBackToList : () => navigate("/")} />
 
             <div className="flex-1 overflow-hidden flex flex-col">
                 <AnimatePresence mode="wait">
@@ -541,7 +485,13 @@ export default function MyMapPage() {
                                                         onClick={() => handleViewUser(user)}
                                                         className="w-full flex items-center gap-3 p-4 hover:bg-primary/5 transition-colors border-b border-primary/40 last:border-none"
                                                     >
-                                                        <span className="text-2xl">{user.avatar}</span>
+                                                        <div className="w-10 h-10 bg-white border border-primary/20 rounded-full flex items-center justify-center p-1 overflow-hidden shrink-0">
+                                                            <img
+                                                                src={[rollCake, baby, dad, mango][Number(user.id) % 4]}
+                                                                alt="avatar"
+                                                                className="w-full h-full object-contain"
+                                                            />
+                                                        </div>
                                                         <span className="text-primary">{user.nickname}</span>
                                                     </button>
                                                 )) : (
@@ -561,12 +511,15 @@ export default function MyMapPage() {
                                     className="bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative overflow-hidden"
                                 >
                                     <div className="flex items-center gap-5">
-                                        <div className="w-20 h-20 bg-white border-2 border-primary/20 rounded-full flex items-center justify-center text-4xl">
-                                            {viewedUser.avatar}
+                                        <div className="w-20 h-20 bg-white border-2 border-primary/20 rounded-full flex items-center justify-center p-2 overflow-hidden shrink-0">
+                                            <img
+                                                src={[rollCake, baby, dad, mango][Number(viewedUser.id) % 4]}
+                                                alt="avatar"
+                                                className="w-full h-full object-contain"
+                                            />
                                         </div>
                                         <div className="flex-1">
                                             <h3 className="text-2xl font-bold text-primary">{viewedUser.nickname}</h3>
-                                            <p className="text-amber-800/80 text-sm mt-1">{viewedUser.bio}</p>
                                         </div>
                                         {!isOtherUser && (
                                             <div className="text-right flex flex-col items-center">
@@ -725,9 +678,9 @@ export default function MyMapPage() {
                     ) : (
                         <div className="flex-1 relative overflow-hidden bg-primary/5">
                             <KakaoMap
-                                bakeries={selectedRoute.bakeries}
+                                bakeries={selectedRoute.bakeries as any}
                                 className="absolute inset-0 z-10"
-                                onMarkerClick={setSelectedBakery}
+                                onMarkerClick={(bakery) => setSelectedBakery(bakery)}
                             />
 
                             <motion.div
@@ -799,7 +752,7 @@ export default function MyMapPage() {
                                                             {(() => {
                                                                 const results = allBakeryPool.filter(b =>
                                                                     b.name.toLowerCase().includes(bakerySearchQuery.toLowerCase()) ||
-                                                                    b.specialty.toLowerCase().includes(bakerySearchQuery.toLowerCase())
+                                                                    b.specialty?.toLowerCase().includes(bakerySearchQuery.toLowerCase())
                                                                 );
                                                                 if (!bakerySearchQuery.trim()) {
                                                                     return (
@@ -830,7 +783,7 @@ export default function MyMapPage() {
                                                                             <span className="text-xl shrink-0">{getBakeryEmoji(bakery.specialty)}</span>
                                                                             <div className="flex-1 min-w-0">
                                                                                 <div className="text-sm font-bold text-primary truncate">{bakery.name}</div>
-                                                                                <div className="text-[10px] text-primary/40 truncate">{bakery.address}</div>
+                                                                                <div className="text-[10px] text-primary/40 truncate">{bakery.road_address}</div>
                                                                             </div>
                                                                             <span className={`text-xs shrink-0 font-bold ${alreadyAdded ? "text-primary/30" : "text-primary/50"}`}>
                                                                                 {alreadyAdded ? "추가됨" : "+ 추가"}
@@ -859,7 +812,6 @@ export default function MyMapPage() {
                                                 isDragging={dragState?.index === index}
                                                 offsetY={dragState?.index === index ? dragState.offsetY : 0}
                                                 onPointerDown={(e) => handlePointerDown(e, index)}
-                                                onClick={() => { setSelectedBakery(bakery); setIsModalOpen(true); }}
                                                 onDelete={() => handleDeleteBakery(bakery.id)}
                                             />
                                         ))}
