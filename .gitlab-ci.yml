@@ -1,0 +1,76 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+
+stages:
+  - verify
+  - deploy
+
+variables:
+  BACKEND_DIR: "backend"
+  FRONTEND_DIR: "frontend/bakery-detail-web"
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  npm_config_cache: "$CI_PROJECT_DIR/.npm"
+
+backend_build:
+  stage: verify
+  image: maven:3.9.9-eclipse-temurin-17
+  cache:
+    key: maven-cache
+    paths:
+      - .m2/repository
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  script:
+    - cd "$BACKEND_DIR"
+    - chmod +x mvnw
+    - ./mvnw -B clean package -DskipTests
+  artifacts:
+    expire_in: 1 day
+    paths:
+      - backend/target/*.jar
+
+frontend_linux_build:
+  stage: verify
+  image: node:20-bookworm
+  cache:
+    key: npm-cache
+    paths:
+      - .npm
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  script:
+    - cd "$FRONTEND_DIR"
+    - node -e "const major = Number(process.versions.node.split('.')[0]); if (major < 20) { throw new Error('Node 20+ is required'); }"
+    - npm ci
+    - printf "NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8080\nNEXT_PUBLIC_SITE_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_APP_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_REACT_APP_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_USE_MOCK=true\n" > .env.production.local
+    - npm run build
+
+deploy_main:
+  stage: deploy
+  image: debian:stable-slim
+  needs:
+    - backend_build
+    - frontend_linux_build
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"'
+  variables:
+    DEPLOY_HOST: "j14b209.p.ssafy.io"
+    DEPLOY_USER: "ubuntu"
+    DEPLOY_SCRIPT: "/home/ubuntu/apps/S14P21B209/infra/deploy.sh"
+  before_script:
+    - apt-get update -y
+    - apt-get install -y --no-install-recommends openssh-client ca-certificates
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    - cp "$SSH_PRIVATE_KEY" ~/.ssh/id_ed25519
+    - chmod 600 ~/.ssh/id_ed25519
+    - ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+    - chmod 644 ~/.ssh/known_hosts
+  script:
+    - ssh -i ~/.ssh/id_ed25519 "$DEPLOY_USER@$DEPLOY_HOST" "bash '$DEPLOY_SCRIPT'"

@@ -252,12 +252,6 @@ export default function MainPage() {
                       <p className="text-primary/50 text-xs mt-1">
                         {getBakeryAddress(bakery)}
                       </p>
-
-                      {waitMessage && (
-                        <p className="text-primary/40 text-xs mt-1">
-                          {waitMessage}
-                        </p>
-                      )}
                     </div>
                   </motion.div>
                 );

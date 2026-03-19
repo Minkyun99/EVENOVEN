@@ -2,30 +2,7 @@ import type {
   SuggestionResponse,
   BakerySearchResponse,
 } from "../types/SearchPage";
-
-const getCookie = (name: string): string | null => {
-  const cookies = document.cookie.split("; ");
-
-  for (const cookie of cookies) {
-    const [key, ...rest] = cookie.split("=");
-    const value = rest.join("=");
-
-    if (key === name) {
-      return decodeURIComponent(value);
-    }
-  }
-
-  return null;
-};
-
-const buildAuthHeaders = (): HeadersInit => {
-  const token = getCookie("access_token");
-
-  return {
-    Accept: "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-};
+import { buildAuthHeaders } from "./Common";
 
 export const fetchSearchSuggestions = async (
   keyword: string,
@@ -50,7 +27,10 @@ export const fetchSearchSuggestions = async (
     `/api/v1/search/suggestions?${params.toString()}`,
     {
       method: "GET",
-      headers: buildAuthHeaders(),
+      headers: {
+        ...buildAuthHeaders(false),
+        Accept: "application/json",
+      },
     }
   );
 
@@ -93,7 +73,10 @@ export const fetchBakeriesByKeyword = async (
     `/api/v1/search/bakeries?${params.toString()}`,
     {
       method: "GET",
-      headers: buildAuthHeaders(),
+      headers: {
+        ...buildAuthHeaders(false),
+        Accept: "application/json",
+      },
     }
   );
 
