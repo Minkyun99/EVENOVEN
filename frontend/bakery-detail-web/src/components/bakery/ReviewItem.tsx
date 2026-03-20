@@ -36,7 +36,7 @@ export default function ReviewItem({
           {review.nickname}
         </span>
         <span className="text-xs font-bold text-primary">
-          ★ {review.rating}.0
+          ★ {review.rating}
         </span>
       </div>
 

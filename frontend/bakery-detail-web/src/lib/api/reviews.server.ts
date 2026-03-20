@@ -3,6 +3,7 @@ import type {
   ReviewDetail,
   ReviewListApiResponse,
   ReviewDetailApiResponse,
+  ReviewListPage,
 } from "../../types/review";
 
 const mockReviews: ReviewSummary[] = [
