@@ -75,6 +75,45 @@ validate_jwt_secret() {
   fi
 }
 
+get_env_value() {
+  local file="$1"
+  local key="$2"
+  grep -E "^${key}=" "$file" | tail -n 1 | cut -d '=' -f 2-
+}
+
+validate_redis_config() {
+  local redis_host
+  local redis_port
+
+  redis_host="$(get_env_value "$BACKEND_ENV" "REDIS_HOST")"
+  redis_port="$(get_env_value "$BACKEND_ENV" "REDIS_PORT")"
+
+  if [[ -z "$redis_host" ]]; then
+    printf '[deploy] REDIS_HOST is missing in %s\n' "$BACKEND_ENV" >&2
+    exit 1
+  fi
+
+  if [[ -z "$redis_port" ]]; then
+    printf '[deploy] REDIS_PORT is missing in %s\n' "$BACKEND_ENV" >&2
+    exit 1
+  fi
+}
+
+ensure_local_redis() {
+  local redis_host
+
+  redis_host="$(get_env_value "$BACKEND_ENV" "REDIS_HOST")"
+
+  case "$redis_host" in
+    localhost|127.0.0.1)
+      log "Start local redis-server"
+      sudo /usr/bin/systemctl start redis-server
+      log "Verify local redis-server"
+      sudo /usr/bin/systemctl is-active --quiet redis-server
+      ;;
+  esac
+}
+
 detect_components() {
   HAS_BACKEND=false
   HAS_FRONTEND=false
@@ -203,6 +242,7 @@ if [[ "$HAS_BACKEND" == true ]]; then
   sed -i 's/\r$//' "$BACKEND_ENV"
   log "Validate backend runtime prerequisites"
   validate_jwt_secret
+  validate_redis_config
 fi
 
 if [[ "$HAS_FRONTEND" == true ]]; then
@@ -234,6 +274,7 @@ if [[ "$HAS_DETAIL_FRONTEND" == true ]]; then
 fi
 
 if [[ "$HAS_BACKEND" == true ]]; then
+  ensure_local_redis
   log "Build backend"
   (
     cd "$BACKEND_DIR"
