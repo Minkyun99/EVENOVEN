@@ -1,19 +1,15 @@
 export interface RouteBakery {
-  id: number | string;
+  id: string;
   name: string;
   slug: string;
-  road_address: string;
+  roadAddress: string;
   rating: number;
-  latitude: number | string;
-  longitude: number | string;
-  address?: string;
-  specialty?: string;
+  latitude: number;
+  longitude: number;
   category?: string;
   district?: string;
-  jibun_address?: string;
-  keyword_details?: {
-    final_keywords: string[];
-  };
+  jibunAddress?: string;
+  keywordDetails?: Record<string, string>;
 }
 
 export interface RouteItem {
