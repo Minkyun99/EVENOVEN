@@ -1,6 +1,7 @@
 "use client";
 
 import type { CurrentUser } from "../../types/auth";
+import type { ReviewSummary } from "../../types/review";
 import ReviewItem from "./ReviewItem";
 import type { ReviewSummary } from "../../types/review";
 

@@ -34,21 +34,11 @@ export type ReviewDetail = {
   updatedAt: string;
 };
 
-export type ReviewListPage = {
-  content: ReviewSummary[];
-  page?: number;
-  size?: number;
-  totalElements?: number;
-  totalPages?: number;
-  first?: boolean;
-  last?: boolean;
-};
-
 export type ReviewListApiResponse = {
   success: boolean;
   code?: string;
   message: string;
-  data: ReviewSummary[] | ReviewListPage;
+  data: ReviewSummary[];
 };
 
 export type ReviewDetailApiResponse = {

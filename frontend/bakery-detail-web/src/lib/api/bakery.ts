@@ -1,6 +1,6 @@
-import type { Bakery, BakeryDetailApiResponse } from "../../types/bakery";
+import type { BakeryDetail, BakeryDetailApiResponse } from "../../types/bakery";
 
-const mockBakery: Bakery = {
+const mockBakery: BakeryDetail = {
   id: "550e8400-e29b-41d4-a716-446655440000",
   name: "성심당 본점",
   slug: "sungsimdang-bonjeom",
@@ -31,7 +31,7 @@ const mockBakery: Bakery = {
   updatedAt: "2026-03-06T10:20:00",
 };
 
-export async function getBakery(id: string): Promise<Bakery | null> {
+export async function getBakery(id: string): Promise<BakeryDetail | null> {
   const useMock = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
   if (useMock) {

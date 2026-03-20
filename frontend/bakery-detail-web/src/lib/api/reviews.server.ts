@@ -37,22 +37,13 @@ const mockReviewDetail: ReviewDetail = {
   content: "빵이 정말 맛있고 매장 분위기도 좋았습니다.",
   visitDate: "2026-03-15",
   waitingTime: "UNDER_10_MIN",
-  purchases: [{ name: "소금빵", price: 3500 }],
+  purchases: [
+    { name: "소금빵", price: 3500 },
+  ],
   imageUrls: [],
   createdAt: "2026-03-15T10:00:00",
   updatedAt: "2026-03-15T10:00:00",
 };
-
-function normalizeReviewList(
-  data: ReviewListApiResponse["data"]
-): ReviewSummary[] {
-  if (Array.isArray(data)) {
-    return data;
-  }
-
-  const pageData = data as ReviewListPage;
-  return Array.isArray(pageData.content) ? pageData.content : [];
-}
 
 export async function getBakeryReviews(
   bakeryId: string
@@ -80,7 +71,7 @@ export async function getBakeryReviews(
   }
 
   const json: ReviewListApiResponse = await res.json();
-  return normalizeReviewList(json.data);
+  return json.data;
 }
 
 export async function getReviewDetail(

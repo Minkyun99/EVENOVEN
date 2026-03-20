@@ -10,7 +10,7 @@ export type BakeryBusinessHours = {
 
 export type BakeryKeywordDetails = Record<string, string>;
 
-export type Bakery = {
+export type BakeryDetail = {
   id: string;
   name: string;
   category?: string;
@@ -34,5 +34,5 @@ export type BakeryDetailApiResponse = {
   success: boolean;
   code?: string;
   message: string;
-  data: Bakery;
+  data: BakeryDetail;
 };
