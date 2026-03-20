@@ -1,14 +1,27 @@
 import type { Bakery } from "@/types/bakery";
 import type { CurrentUser } from "@/types/auth";
-import type { Review } from "@/types/review";
+import type { ReviewSummary } from "@/types/review";
 import Header from "@/components/Header";
 import ReviewSection from "./ReviewSection";
 
 type BakeryDetailReceiptProps = {
   bakery: Bakery;
-  reviews: Review[];
+  reviews: ReviewSummary[];
   currentUser: CurrentUser | null;
 };
+
+const DAY_LABELS: Array<{
+  key: keyof NonNullable<Bakery["businessHours"]>;
+  label: string;
+}> = [
+  { key: "monday", label: "월" },
+  { key: "tuesday", label: "화" },
+  { key: "wednesday", label: "수" },
+  { key: "thursday", label: "목" },
+  { key: "friday", label: "금" },
+  { key: "saturday", label: "토" },
+  { key: "sunday", label: "일" },
+];
 
 export default function BakeryDetailReceipt({
   bakery,
@@ -29,11 +42,27 @@ export default function BakeryDetailReceipt({
     `&bakeryName=${encodeURIComponent(bakery.name)}` +
     `&redirect=${encodeURIComponent(detailRedirectUrl)}`;
 
+  const address =
+    bakery.roadAddress || bakery.jibunAddress || "주소 정보 없음";
+
+  const keywordEntries = Object.entries(bakery.keywordDetails ?? {});
+  const keywordText =
+    keywordEntries.length > 0
+      ? keywordEntries.map(([menu, desc]) => `${menu} · ${desc}`).join(", ")
+      : "대표 메뉴 정보 없음";
+
+  const waitingText =
+    typeof bakery.waitingPrediction === "number"
+      ? `예상 ${bakery.waitingPrediction}분`
+      : "대기 정보 없음";
+
+  const businessHours = bakery.businessHours ?? {};
+
   return (
     <>
       <Header reactAppUrl={reactAppUrl} />
 
-            <main className="min-h-screen bg-[#f3efe8] px-4 py-8 sm:px-6 sm:py-10">
+      <main className="min-h-screen bg-[#f3efe8] px-4 py-8 sm:px-6 sm:py-10">
         <div className="mx-auto w-full max-w-3xl">
           <div
             className="relative w-full max-h-none bg-[#f9f9f9] shadow-2xl flex flex-col text-[#333] overflow-hidden"
@@ -49,19 +78,11 @@ export default function BakeryDetailReceipt({
                 </h1>
 
                 <div className="relative w-full h-44 bg-gray-100 rounded-sm overflow-hidden border border-gray-200 mb-2">
-                  {bakery.images?.length ? (
-                    <img
-                      src={bakery.images[0]}
-                      alt={bakery.name}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <span className="text-gray-400 text-xs font-medium">
-                        Kakao Map Loading...
-                      </span>
-                    </div>
-                  )}
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <span className="text-gray-400 text-xs font-medium">
+                      Kakao Map Loading...
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -77,7 +98,25 @@ export default function BakeryDetailReceipt({
                       Address
                     </span>
                     <span className="text-right text-primary font-medium">
-                      {bakery.address}
+                      {address}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between text-sm gap-6">
+                    <span className="font-bold text-primary italic uppercase">
+                      Category
+                    </span>
+                    <span className="text-right text-primary font-medium">
+                      {bakery.category || "정보 없음"}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between text-sm gap-6">
+                    <span className="font-bold text-primary italic uppercase">
+                      District
+                    </span>
+                    <span className="text-right text-primary font-medium">
+                      {bakery.district || "정보 없음"}
                     </span>
                   </div>
 
@@ -86,16 +125,7 @@ export default function BakeryDetailReceipt({
                       Phone
                     </span>
                     <span className="text-right text-primary font-medium">
-                      {bakery.phone || "02-123-4567"}
-                    </span>
-                  </div>
-
-                  <div className="flex justify-between text-sm gap-6">
-                    <span className="font-bold text-primary italic uppercase">
-                      Hours
-                    </span>
-                    <span className="text-right text-primary font-medium">
-                      {bakery.hours || "09:00 - 21:00"}
+                      {bakery.phone || "전화번호 정보 없음"}
                     </span>
                   </div>
 
@@ -104,7 +134,9 @@ export default function BakeryDetailReceipt({
                       Rating
                     </span>
                     <span className="text-right text-primary font-medium">
-                      ★ {bakery.rating}
+                      {typeof bakery.rating === "number"
+                        ? `★ ${bakery.rating}`
+                        : "평점 정보 없음"}
                     </span>
                   </div>
 
@@ -113,7 +145,7 @@ export default function BakeryDetailReceipt({
                       Specialty
                     </span>
                     <span className="text-right text-primary font-medium">
-                      {bakery.keywords}
+                      {keywordText}
                     </span>
                   </div>
                 </div>
@@ -124,54 +156,52 @@ export default function BakeryDetailReceipt({
                   <h2 className="text-lg font-black text-primary mb-4 uppercase tracking-tighter">
                     Waiting Time
                   </h2>
+                  <div className="border-l-2 border-primary/20 pl-4">
+                    <span className="text-md text-primary">{waitingText}</span>
+                  </div>
+                </div>
+
+                <div className="border-b border-dashed border-primary/30 my-4" />
+
+                <div className="border-t-2 border-primary pt-6">
+                  <h2 className="text-lg font-black text-primary mb-4 uppercase tracking-tighter">
+                    Business Hours
+                  </h2>
+
                   <div className="grid grid-cols-2 gap-4">
-                    {Object.entries(
-                      bakery.waitingTime || { 평일: "15분", 주말: "40분" }
-                    ).map(([day, time]) => (
+                    {DAY_LABELS.map(({ key, label }) => (
                       <div
-                        key={day}
+                        key={key}
                         className="flex flex-col border-l-2 border-primary/20 pl-4"
                       >
                         <span className="text-xs font-bold text-primary/60">
-                          {day}
+                          {label}
                         </span>
-                        <span className="text-md mt-1 text-primary">{time}</span>
+                        <span className="text-md mt-1 text-primary">
+                          {businessHours[key] || "정보 없음"}
+                        </span>
                       </div>
                     ))}
                   </div>
                 </div>
 
-                {bakery.description && (
-                  <>
-                    <div className="border-b border-dashed border-primary/30 my-4" />
-                    <div className="border-t-2 border-primary pt-6">
-                      <h2 className="text-lg font-black text-primary mb-4 uppercase tracking-tighter">
-                        Bakery Story
-                      </h2>
-                      <p className="text-sm text-primary/80 leading-relaxed whitespace-pre-wrap">
-                        {bakery.description}
-                      </p>
-                    </div>
-                  </>
-                )}
-
-                {bakery.tags?.length ? (
+                {keywordEntries.length > 0 && (
                   <div className="border-t-2 border-primary pt-6">
                     <h2 className="text-lg font-black text-primary mb-4 uppercase tracking-tighter">
-                      Tags
+                      Signature Keywords
                     </h2>
                     <div className="flex flex-wrap gap-2">
-                      {bakery.tags.map((tag) => (
+                      {keywordEntries.map(([menu, desc]) => (
                         <span
-                          key={tag}
+                          key={menu}
                           className="px-3 py-1 text-xs border border-primary/10 rounded-full text-primary"
                         >
-                          #{tag}
+                          #{menu} {desc}
                         </span>
                       ))}
                     </div>
                   </div>
-                ) : null}
+                )}
 
                 <div className="border-t-2 border-primary pt-6">
                   <div className="flex items-center justify-between gap-4 mb-4">
@@ -186,6 +216,7 @@ export default function BakeryDetailReceipt({
                       리뷰 작성하기
                     </a>
                   </div>
+
                   <ReviewSection
                     initialReviews={reviews}
                     currentUser={currentUser}

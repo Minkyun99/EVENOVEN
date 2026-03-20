@@ -1,16 +1,38 @@
+export type BakeryBusinessHours = {
+  monday?: string;
+  tuesday?: string;
+  wednesday?: string;
+  thursday?: string;
+  friday?: string;
+  saturday?: string;
+  sunday?: string;
+};
+
+export type BakeryKeywordDetails = Record<string, string>;
+
 export type Bakery = {
   id: string;
   name: string;
-  slug: string;
-  address: string;
-  rating: number;
-  keywords: string;
-  hours?: string;
+  category?: string;
+  district?: string;
+  roadAddress?: string;
+  jibunAddress?: string;
   phone?: string;
-  waitingTime?: Record<string, string>;
-  tags?: string[];
-  description?: string;
-  images?: string[];
+  url?: string;
+  slug: string;
   latitude?: number;
   longitude?: number;
+  businessHours?: BakeryBusinessHours;
+  waitingPrediction?: number;
+  rating?: number;
+  keywordDetails?: BakeryKeywordDetails;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type BakeryDetailApiResponse = {
+  success: boolean;
+  code?: string;
+  message: string;
+  data: Bakery;
 };

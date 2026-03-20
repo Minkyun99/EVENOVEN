@@ -1,10 +1,10 @@
 "use client";
 
 import type { CurrentUser } from "../../types/auth";
-import type { Review } from "../../types/review";
+import type { ReviewSummary } from "../../types/review";
 
 type ReviewItemProps = {
-  review: Review;
+  review: ReviewSummary;
   currentUser: CurrentUser | null;
   redirectUrl: string;
 };
@@ -36,7 +36,7 @@ export default function ReviewItem({
           {review.nickname}
         </span>
         <span className="text-xs font-bold text-primary">
-          ★ {review.rating}.0
+          ★ {review.rating}
         </span>
       </div>
 

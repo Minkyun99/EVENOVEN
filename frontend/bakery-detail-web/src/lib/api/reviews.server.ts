@@ -1,10 +1,12 @@
 import type {
-  Review,
+  ReviewSummary,
+  ReviewDetail,
   ReviewListApiResponse,
   ReviewDetailApiResponse,
+  ReviewListPage,
 } from "../../types/review";
 
-const mockReviews: Review[] = [
+const mockReviews: ReviewSummary[] = [
   {
     reviewId: 1,
     userId: 12,
@@ -27,9 +29,34 @@ const mockReviews: Review[] = [
   },
 ];
 
+const mockReviewDetail: ReviewDetail = {
+  reviewId: 1,
+  bakeryId: "550e8400-e29b-41d4-a716-446655440000",
+  userId: 12,
+  rating: 5,
+  content: "빵이 정말 맛있고 매장 분위기도 좋았습니다.",
+  visitDate: "2026-03-15",
+  waitingTime: "UNDER_10_MIN",
+  purchases: [{ name: "소금빵", price: 3500 }],
+  imageUrls: [],
+  createdAt: "2026-03-15T10:00:00",
+  updatedAt: "2026-03-15T10:00:00",
+};
+
+function normalizeReviewList(
+  data: ReviewListApiResponse["data"]
+): ReviewSummary[] {
+  if (Array.isArray(data)) {
+    return data;
+  }
+
+  const pageData = data as ReviewListPage;
+  return Array.isArray(pageData.content) ? pageData.content : [];
+}
+
 export async function getBakeryReviews(
   bakeryId: string
-): Promise<Review[]> {
+): Promise<ReviewSummary[]> {
   const useMock = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
   if (useMock) {
@@ -52,17 +79,17 @@ export async function getBakeryReviews(
     throw new Error("리뷰 목록 조회 실패");
   }
 
-  const json: ReviewListApiResponse | { data: Review[] } = await res.json();
-  return json.data;
+  const json: ReviewListApiResponse = await res.json();
+  return normalizeReviewList(json.data);
 }
 
 export async function getReviewDetail(
   reviewId: number
-): Promise<Review | null> {
+): Promise<ReviewDetail | null> {
   const useMock = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
   if (useMock) {
-    return mockReviews.find((review) => review.reviewId === reviewId) ?? null;
+    return mockReviewDetail.reviewId === reviewId ? mockReviewDetail : null;
   }
 
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -82,6 +109,6 @@ export async function getReviewDetail(
     throw new Error("리뷰 상세 조회 실패");
   }
 
-  const json: ReviewDetailApiResponse | { data: Review } = await res.json();
+  const json: ReviewDetailApiResponse = await res.json();
   return json.data;
 }

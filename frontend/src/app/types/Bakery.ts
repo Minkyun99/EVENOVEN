@@ -1,17 +1,6 @@
 import type { Review } from "./Review";
 
-export interface Bakery {
-  id: number | string;
-  name: string;
-  slug: string;
-  road_address: string;
-  jibun_address?: string;
-  category?: string;
-  district?: string;
-  specialty?: string;
-  rating: number;
-  phone?: string;
-  url?: string;
+export interface BakeryBusinessHours {
   monday?: string;
   tuesday?: string;
   wednesday?: string;
@@ -19,49 +8,39 @@ export interface Bakery {
   friday?: string;
   saturday?: string;
   sunday?: string;
-  tags?: string[];
-  latitude: number | string;
-  longitude: number | string;
-  waiting_prediction?: {
-    predictions: {
-      [key: string]: {
-        predicted_wait_minutes: number;
-      };
-    };
-    peak_times?: {
-      busiest_days: Array<{ day: string; avg_wait: number }>;
-      quietest_days: Array<{ day: string; avg_wait: number }>;
-    };
-    recommendations?: Array<{
-      type: string;
-      message: string;
-      day?: string;
-      priority: number;
-    }>;
-  };
-  keyword_details?: {
-    menu_labels?: string[];
-    topping_labels?: string[];
-    taste_labels?: string[];
-    texture_labels?: string[];
-    store_labels?: string[];
-    final_keywords: string[];
-    keyword_stats?: {
-      [key: string]: {
-        pos_count: number;
-        ratio: number;
-      };
-    };
-  };
+}
+
+export type BakeryKeywordDetails = Record<string, string>;
+
+export interface Bakery {
+  id: string;
+  name: string;
+  slug: string;
+  category?: string;
+  district?: string;
+  roadAddress?: string;
+  jibunAddress?: string;
+  phone?: string;
+  url?: string;
+  latitude?: number;
+  longitude?: number;
+  businessHours?: BakeryBusinessHours;
+  waitingPrediction?: number;
+  rating?: number;
+  keywordDetails?: BakeryKeywordDetails;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface BakeryDetail extends Bakery {
-  description?: string;
-  hours?: string;
-  phone?: string;
-  waitingTime?: Record<string, string>;
-  images?: string[];
   reviews?: Review[];
+}
+
+export interface ApiResponse<T> {
+  success: boolean;
+  code?: string;
+  message: string;
+  data: T;
 }
 
 export interface BakeryDetailModalProps {
