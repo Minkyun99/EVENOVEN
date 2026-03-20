@@ -1,17 +1,17 @@
-import type { Bakery } from "@/types/bakery";
+import type { BakeryDetail } from "@/types/bakery";
 import type { CurrentUser } from "@/types/auth";
 import type { ReviewSummary } from "@/types/review";
 import Header from "@/components/Header";
 import ReviewSection from "./ReviewSection";
 
 type BakeryDetailReceiptProps = {
-  bakery: Bakery;
+  bakery: BakeryDetail;
   reviews: ReviewSummary[];
   currentUser: CurrentUser | null;
 };
 
 const DAY_LABELS: Array<{
-  key: keyof NonNullable<Bakery["businessHours"]>;
+  key: keyof NonNullable<BakeryDetail["businessHours"]>;
   label: string;
 }> = [
   { key: "monday", label: "월" },
