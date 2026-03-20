@@ -1,5 +1,3 @@
-import { buildBakeryDetailUrl } from "../utils/bakeries";
-
 export const useBakeryNavigation = () => {
   /**
    * 빵집 상세 페이지(Next.js)로 이동합니다.

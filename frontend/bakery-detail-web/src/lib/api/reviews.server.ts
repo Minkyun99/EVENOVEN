@@ -3,7 +3,6 @@ import type {
   ReviewDetail,
   ReviewListApiResponse,
   ReviewDetailApiResponse,
-  ReviewListPage,
 } from "../../types/review";
 
 const mockReviews: ReviewSummary[] = [
@@ -37,13 +36,38 @@ const mockReviewDetail: ReviewDetail = {
   content: "빵이 정말 맛있고 매장 분위기도 좋았습니다.",
   visitDate: "2026-03-15",
   waitingTime: "UNDER_10_MIN",
-  purchases: [
-    { name: "소금빵", price: 3500 },
-  ],
+  purchases: [{ name: "소금빵", price: 3500 }],
   imageUrls: [],
   createdAt: "2026-03-15T10:00:00",
   updatedAt: "2026-03-15T10:00:00",
 };
+
+function normalizeReviewSummary(raw: Record<string, unknown>): ReviewSummary {
+  return {
+    reviewId: Number(raw.reviewId ?? 0),
+    userId: Number(raw.userId ?? 0),
+    nickname:
+      typeof raw.nickname === "string"
+        ? raw.nickname
+        : typeof raw.userNickname === "string"
+        ? raw.userNickname
+        : "사용자",
+    rating: Number(raw.rating ?? 0),
+    comment:
+      typeof raw.comment === "string"
+        ? raw.comment
+        : typeof raw.content === "string"
+        ? raw.content
+        : "",
+    createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
+    images: Array.isArray(raw.images)
+      ? (raw.images as string[])
+      : Array.isArray(raw.imageUrls)
+      ? (raw.imageUrls as string[])
+      : [],
+  };
+}
 
 export async function getBakeryReviews(
   bakeryId: string
@@ -59,19 +83,17 @@ export async function getBakeryReviews(
     throw new Error("NEXT_PUBLIC_API_BASE_URL이 설정되지 않았습니다.");
   }
 
-  const res = await fetch(
-    `${apiBaseUrl}/api/v1/bakeries/${bakeryId}/reviews`,
-    {
-      next: { revalidate: 60 },
-    }
-  );
+  const res = await fetch(`${apiBaseUrl}/api/v1/bakeries/${bakeryId}/reviews`, {
+    next: { revalidate: 60 },
+  });
 
   if (!res.ok) {
     throw new Error("리뷰 목록 조회 실패");
   }
 
   const json: ReviewListApiResponse = await res.json();
-  return json.data;
+  const items = Array.isArray(json.data?.content) ? json.data.content : [];
+  return items.map((item) => normalizeReviewSummary(item as Record<string, unknown>));
 }
 
 export async function getReviewDetail(
