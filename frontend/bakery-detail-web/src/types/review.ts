@@ -1,4 +1,4 @@
-export type Review = {
+export type ReviewSummary = {
   reviewId: number;
   userId: number;
   nickname: string;
@@ -9,24 +9,51 @@ export type Review = {
   images?: string[];
 };
 
+export type ReviewPurchase = {
+  name: string;
+  price: number;
+};
+
+export type ReviewWaitingTime =
+  | "UNDER_10_MIN"
+  | "UNDER_30_MIN"
+  | "OVER_30_MIN"
+  | "NO_WAIT";
+
+export type ReviewDetail = {
+  reviewId: number;
+  bakeryId: string;
+  userId: number;
+  rating: number;
+  content: string;
+  visitDate: string;
+  waitingTime: ReviewWaitingTime;
+  purchases: ReviewPurchase[];
+  imageUrls: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type ReviewListApiResponse = {
   success: boolean;
+  code?: string;
   message: string;
-  data: Review[];
+  data: ReviewSummary[];
 };
 
 export type ReviewDetailApiResponse = {
   success: boolean;
+  code?: string;
   message: string;
-  data: Review;
+  data: ReviewDetail;
 };
 
 export type CreateReviewRequest = {
   rating: number;
-  comment: string;
+  content: string;
 };
 
 export type UpdateReviewRequest = {
   rating?: number;
-  comment?: string;
+  content?: string;
 };
