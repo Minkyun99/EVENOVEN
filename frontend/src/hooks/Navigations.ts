@@ -5,7 +5,7 @@ export const useBakeryNavigation = () => {
    * 빵집 상세 페이지(Next.js)로 이동합니다.
    * SEO를 위해 slug와 id를 URL에 포함합니다.
    */
-  const navigateToBakery = (slug: string, id: number | string) => {
+  const navigateToBakery = (slug: string, id: string) => {
     const baseUrl =
       import.meta.env.VITE_BAKERY_DETAIL_BASE_URL || "http://localhost:3000";
 
