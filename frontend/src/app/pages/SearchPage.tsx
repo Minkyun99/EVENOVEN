@@ -2,9 +2,10 @@ import { useNavigate } from "react-router";
 import { motion, AnimatePresence } from "motion/react";
 import { useEffect, useMemo } from "react";
 import Header from "../components/Header";
-import BakeryDetailModal from "../components/BakeryDetailModal";
+
 import { getBakeryEmoji } from "../../utils/bakeries";
 import { useSearchStore } from "../../store/SearchPage";
+
 
 export default function SearchPage() {
   const navigate = useNavigate();
@@ -56,13 +57,11 @@ export default function SearchPage() {
 
   return (
     <div className="min-h-screen bg-transparent pb-20">
-      <BakeryDetailModal
-        isOpen={!!selectedBakery}
-        bakery={selectedBakery}
-        onClose={() => setSelectedBakery(null)}
-      />
 
-      <Header title="빵집 검색" onBack={() => navigate("/")} />
+      <div className="flex flex-col">
+        <Header title="빵집 검색" onBack={() => navigate("/")} />
+      </div>
+
 
       <div className="max-w-4xl mx-auto px-4 py-6">
         <motion.div
@@ -245,11 +244,10 @@ export default function SearchPage() {
                   <button
                     key={page}
                     onClick={() => handlePageChange(page)}
-                    className={`w-8 h-8 rounded-lg border-2 text-sm font-bold transition-all ${
-                      currentPage === page
-                        ? "border-primary/80 bg-primary/80 text-white"
-                        : "border-primary/40 text-primary/40 hover:border-primary/80 hover:text-primary/80"
-                    }`}
+                    className={`w-8 h-8 rounded-lg border-2 text-sm font-bold transition-all ${currentPage === page
+                      ? "border-primary/80 bg-primary/80 text-white"
+                      : "border-primary/40 text-primary/40 hover:border-primary/80 hover:text-primary/80"
+                      }`}
                   >
                     {page}
                   </button>

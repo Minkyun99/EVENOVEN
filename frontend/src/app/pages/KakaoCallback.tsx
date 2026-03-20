@@ -5,9 +5,6 @@ import { tokenStorage } from "../../shared/auth/tokenStorage";
 import { fetchMe } from "../api/Auth";
 import { useUserStore } from "../../store/User";
 
-/**
- * 백엔드 API 응답 구조
- */
 interface KakaoLoginResponse {
   success: boolean;
   code: string;
@@ -17,6 +14,10 @@ interface KakaoLoginResponse {
     refreshToken: string;
   };
 }
+
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:8080";
+  
 
 export default function KakaoCallback() {
   const navigate = useNavigate();
@@ -33,7 +34,6 @@ export default function KakaoCallback() {
       console.error("인가 코드가 존재하지 않습니다.");
       navigate("/login", { replace: true });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigate]);
 
   const sendCodeToBackend = async (code: string) => {
@@ -41,7 +41,7 @@ export default function KakaoCallback() {
       setIsAuthLoading(true);
 
       const response = await axios.post<KakaoLoginResponse>(
-        "/api/v1/auth/oauth/kakao",
+        `${API_BASE_URL}/api/v1/auth/oauth/kakao`,
         { code },
         {
           withCredentials: true,
@@ -58,22 +58,14 @@ export default function KakaoCallback() {
         throw new Error("토큰이 응답에 없습니다.");
       }
 
-      // 1) 로그인 성공 시 토큰 저장
       tokenStorage.setTokens(accessToken, refreshToken);
 
-      // 2) 사용자 정보 조회는 시도하되, 실패해도 로그인 자체는 유지
-      try {
-        const me = await fetchMe();
-        setUser(me);
-      } catch (meError) {
-        console.error("fetchMe 실패:", meError);
-        // 여기서 로그인 전체를 실패 처리하지 않음
-      }
+      const me = await fetchMe();
+      setUser(me);
 
       const redirectPath = sessionStorage.getItem("loginRedirect") || "/";
       sessionStorage.removeItem("loginRedirect");
 
-      alert(response.data.message || "로그인에 성공했습니다");
       navigate(redirectPath, { replace: true });
     } catch (error) {
       console.error("로그인 API 통신 에러:", error);
@@ -88,7 +80,7 @@ export default function KakaoCallback() {
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center">
-      <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary mb-4"></div>
+      <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary mb-4" />
       <p className="text-lg font-medium text-primary">
         카카오 계정을 확인하고 있습니다...
       </p>

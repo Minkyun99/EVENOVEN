@@ -6,10 +6,17 @@ import { motion, AnimatePresence } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 
+interface InitialReviewData {
+  rating?: number;
+  comment?: string;
+  imageUrls?: string[];
+}
+
 interface BakeryReviewWriteModalProps {
   isOpen: boolean;
   onClose: () => void;
   bakeryName?: string;
+  initialReview?: InitialReviewData;
   onSubmit?: (payload: {
     rating: number;
     comment: string;
@@ -21,12 +28,14 @@ export default function BakeryReviewWriteModal({
   isOpen,
   onClose,
   bakeryName = "선택한 빵집",
+  initialReview,
   onSubmit,
 }: BakeryReviewWriteModalProps) {
   const [mounted, setMounted] = useState(false);
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState("");
   const [images, setImages] = useState<File[]>([]);
+  const [existingImageUrls, setExistingImageUrls] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -42,6 +51,15 @@ export default function BakeryReviewWriteModal({
       document.body.style.overflow = "unset";
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    setRating(initialReview?.rating ?? 5);
+    setComment(initialReview?.comment ?? "");
+    setExistingImageUrls(initialReview?.imageUrls ?? []);
+    setImages([]);
+  }, [isOpen, initialReview]);
 
   const previewUrls = useMemo(() => {
     return images.map((file) => ({
@@ -64,8 +82,21 @@ export default function BakeryReviewWriteModal({
     e.target.value = "";
   };
 
-  const handleRemoveImage = (targetIndex: number) => {
+  const handleRemoveNewImage = (targetIndex: number) => {
     setImages((prev) => prev.filter((_, index) => index !== targetIndex));
+  };
+
+  const handleRemoveExistingImage = (targetIndex: number) => {
+    setExistingImageUrls((prev) =>
+      prev.filter((_, index) => index !== targetIndex)
+    );
+  };
+
+  const resetForm = () => {
+    setRating(initialReview?.rating ?? 5);
+    setComment(initialReview?.comment ?? "");
+    setImages([]);
+    setExistingImageUrls(initialReview?.imageUrls ?? []);
   };
 
   const handleSubmit = async () => {
@@ -85,20 +116,29 @@ export default function BakeryReviewWriteModal({
         });
       }
 
-      alert("리뷰가 작성되었습니다.");
-      setRating(5);
-      setComment("");
-      setImages([]);
+      alert("리뷰가 수정되었습니다.");
+      resetForm();
       onClose();
     } catch (error) {
-      console.error("리뷰 작성 실패:", error);
-      alert("리뷰 작성 중 오류가 발생했습니다.");
+      console.error("리뷰 수정 실패:", error);
+      alert("리뷰 수정 중 오류가 발생했습니다.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const getStarDisplay = (starIndex: number) => {
+    const fullValue = starIndex + 1;
+
+    if (rating >= fullValue) return "full";
+    if (rating >= fullValue - 0.5) return "half";
+    return "empty";
+  };
+
   if (!mounted) return null;
+
+  const title = "리뷰 수정하기";
+  const submitLabel = isSubmitting ? "수정 중..." : "리뷰 수정";
 
   const modalContent = (
     <AnimatePresence>
@@ -127,44 +167,69 @@ export default function BakeryReviewWriteModal({
             </button>
 
             <div className="flex-1 overflow-y-auto px-6 py-10 sm:px-10 scrollbar-hide">
-              {/* 헤더 */}
               <div className="text-center mb-8">
                 <p className="text-[10px] font-bold tracking-[0.4em] text-primary/50 mb-3 uppercase">
                   *** Review Receipt ***
                 </p>
                 <h2 className="text-3xl font-black text-primary mb-2 tracking-tight">
-                  리뷰 작성하기
+                  {title}
                 </h2>
                 <p className="text-sm text-primary/60">{bakeryName}</p>
               </div>
 
               <div className="space-y-6">
-                {/* 평점 */}
                 <div className="space-y-3 border-t-2 border-primary pt-6">
                   <div className="flex justify-between text-lg font-black text-primary mb-4">
                     <span>RATING</span>
-                    <span>{rating}.0</span>
+                    <span>{rating.toFixed(1)}</span>
                   </div>
 
                   <div className="flex items-center justify-center gap-2">
-                    {[1, 2, 3, 4, 5].map((star) => (
-                      <button
-                        key={star}
-                        type="button"
-                        onClick={() => setRating(star)}
-                        className={`text-3xl transition-transform hover:scale-110 ${
-                          star <= rating ? "opacity-100" : "opacity-30"
-                        }`}
-                      >
-                        ★
-                      </button>
-                    ))}
+                    {[0, 1, 2, 3, 4].map((starIndex) => {
+                      const state = getStarDisplay(starIndex);
+
+                      return (
+                        <div key={starIndex} className="relative w-8 h-8">
+                          <button
+                            type="button"
+                            onClick={() => setRating(starIndex + 0.5)}
+                            className="absolute left-0 top-0 w-1/2 h-full z-20"
+                            aria-label={`${starIndex + 0.5}점`}
+                          />
+
+                          <button
+                            type="button"
+                            onClick={() => setRating(starIndex + 1)}
+                            className="absolute right-0 top-0 w-1/2 h-full z-20"
+                            aria-label={`${starIndex + 1}점`}
+                          />
+
+                          <span className="absolute inset-0 text-3xl text-primary/20 select-none">
+                            ★
+                          </span>
+
+                          {state === "full" && (
+                            <span className="absolute inset-0 text-3xl text-primary select-none">
+                              ★
+                            </span>
+                          )}
+
+                          {state === "half" && (
+                            <span
+                              className="absolute inset-0 text-3xl text-primary select-none overflow-hidden"
+                              style={{ width: "40%" }}
+                            >
+                              ★
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div className="border-b border-dashed border-primary/30 my-4" />
 
-                {/* 리뷰 내용 */}
                 <div className="space-y-3">
                   <h3 className="text-lg font-black text-primary uppercase tracking-tighter">
                     Review Message
@@ -183,7 +248,6 @@ export default function BakeryReviewWriteModal({
 
                 <div className="border-b border-dashed border-primary/30 my-4" />
 
-                {/* 이미지 업로드 */}
                 <div className="space-y-4">
                   <h3 className="text-lg font-black text-primary uppercase tracking-tighter">
                     Photo Attachments
@@ -207,36 +271,71 @@ export default function BakeryReviewWriteModal({
                     />
                   </label>
 
-                  {previewUrls.length > 0 && (
-                    <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-hide">
-                      {previewUrls.map((item, index) => (
-                        <div
-                          key={`${item.file.name}-${index}`}
-                          className="relative shrink-0"
-                        >
-                          <div className="w-24 h-24 bg-white border border-primary/10 rounded overflow-hidden">
-                            <img
-                              src={item.url}
-                              alt={`preview-${index}`}
-                              className="w-full h-full object-cover"
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveImage(index)}
-                            className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-black text-white text-xs flex items-center justify-center"
+                  {existingImageUrls.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold text-primary/60">
+                        기존 이미지
+                      </p>
+                      <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-hide">
+                        {existingImageUrls.map((url, index) => (
+                          <div
+                            key={`${url}-${index}`}
+                            className="relative shrink-0"
                           >
-                            ✕
-                          </button>
-                        </div>
-                      ))}
+                            <div className="w-24 h-24 bg-white border border-primary/10 rounded overflow-hidden">
+                              <img
+                                src={url}
+                                alt={`existing-preview-${index}`}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveExistingImage(index)}
+                              className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-black text-white text-xs flex items-center justify-center"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {previewUrls.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold text-primary/60">
+                        새로 추가한 이미지
+                      </p>
+                      <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-hide">
+                        {previewUrls.map((item, index) => (
+                          <div
+                            key={`${item.file.name}-${index}`}
+                            className="relative shrink-0"
+                          >
+                            <div className="w-24 h-24 bg-white border border-primary/10 rounded overflow-hidden">
+                              <img
+                                src={item.url}
+                                alt={`preview-${index}`}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveNewImage(index)}
+                              className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-black text-white text-xs flex items-center justify-center"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
 
                 <div className="border-b border-dashed border-primary/30 my-4" />
 
-                {/* 버튼 */}
                 <div className="flex gap-3 pt-2">
                   <button
                     type="button"
@@ -252,7 +351,7 @@ export default function BakeryReviewWriteModal({
                     disabled={isSubmitting}
                     className="flex-[2] py-3 bg-primary text-white rounded-none font-bold hover:bg-primary/90 transition-all disabled:opacity-60"
                   >
-                    {isSubmitting ? "작성 중..." : "리뷰 등록"}
+                    {submitLabel}
                   </button>
                 </div>
               </div>

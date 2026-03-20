@@ -1,29 +1,5 @@
 import { create } from "zustand";
-
-export interface Message {
-  session_id?: string;
-  id: number;
-  text: string;
-  role: "user" | "bot";
-  timestamp: Date;
-  recommendations?: any[];
-  isSaved?: boolean;
-}
-
-export interface Chatmemory {
-  id: number;
-  role: "user" | "bot";
-  content: string;
-}
-
-export interface ChatKeywords {
-  region?: string;
-  district?: string;
-  startDate?: string;
-  endDate?: string;
-  keywords: string[];
-  transport?: string;
-}
+import type { Message, ChatKeywords } from "../app/types/Chat";
 
 interface ChatState {
   sessionId: string | null;

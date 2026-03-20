@@ -83,6 +83,14 @@ export default function ReviewWritePage() {
     );
   }
 
+  const getStarDisplay = (starIndex: number) => {
+  const fullValue = starIndex + 1;
+
+  if (rating >= fullValue) return "full";
+  if (rating >= fullValue - 0.5) return "half";
+  return "empty";
+};
+
   return (
     <div className="min-h-screen bg-transparent">
       <Header title="리뷰 작성" />
@@ -111,23 +119,56 @@ export default function ReviewWritePage() {
               <div className="space-y-3 border-t-2 border-primary pt-6">
                 <div className="flex justify-between text-lg font-black text-primary mb-4">
                   <span>RATING</span>
-                  <span>{rating}.0</span>
+                  <span>{rating}</span>
                 </div>
 
                 <div className="flex items-center justify-center gap-2">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <button
-                      key={star}
-                      type="button"
-                      onClick={() => setRating(star)}
-                      className={`text-3xl transition-transform hover:scale-110 ${
-                        star <= rating ? "opacity-100" : "opacity-30"
-                      }`}
-                    >
-                      ★
-                    </button>
-                  ))}
-                </div>
+  {[0, 1, 2, 3, 4].map((starIndex) => {
+    const state = getStarDisplay(starIndex);
+
+    return (
+      <div key={starIndex} className="relative w-8 h-8">
+        {/* 왼쪽 반쪽 클릭 */}
+        <button
+          type="button"
+          onClick={() => setRating(starIndex + 0.5)}
+          className="absolute left-0 top-0 w-1/2 h-full z-20"
+          aria-label={`${starIndex + 0.5}점`}
+        />
+
+        {/* 오른쪽 반쪽 클릭 */}
+        <button
+          type="button"
+          onClick={() => setRating(starIndex + 1)}
+          className="absolute right-0 top-0 w-1/2 h-full z-20"
+          aria-label={`${starIndex + 1}점`}
+        />
+
+        {/* 빈 별 */}
+        <span className="absolute inset-0 text-3xl text-primary/20 select-none">
+          ★
+        </span>
+
+        {/* 꽉 찬 별 */}
+        {state === "full" && (
+          <span className="absolute inset-0 text-3xl text-primary select-none">
+            ★
+          </span>
+        )}
+
+        {/* 반 별 */}
+        {state === "half" && (
+          <span
+            className="absolute inset-0 text-3xl text-primary select-none overflow-hidden"
+            style={{ width: "40%" }}
+          >
+            ★
+          </span>
+        )}
+      </div>
+    );
+  })}
+</div>
               </div>
 
               <div className="border-b border-dashed border-primary/30 my-4" />

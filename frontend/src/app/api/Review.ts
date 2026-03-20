@@ -1,29 +1,11 @@
 import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
-
-export interface CreateReviewRequest {
-  rating: number;
-  comment: string;
-  images?: File[];
-}
-
-export interface UpdateReviewRequest {
-  rating?: number;
-  comment?: string;
-  images?: File[];
-}
-
-export interface ReviewResponse {
-  reviewId: number;
-  bakeryId?: number;
-  userId?: number;
-  username?: string;
-  nickname?: string;
-  rating: number;
-  comment: string;
-  createdAt?: string;
-  updatedAt?: string;
-  images?: string[];
-}
+import type {
+  CreateReviewRequest,
+  PurchaseItem,
+  Review,
+  ReviewPage,
+  UpdateReviewRequest,
+} from "../../types/Review";
 
 interface ApiResponse<T> {
   success?: boolean;
@@ -32,7 +14,7 @@ interface ApiResponse<T> {
   data?: T;
 }
 
-function buildReviewFormData(payload: {
+function buildCreateReviewFormData(payload: {
   rating?: number;
   comment?: string;
   images?: File[];
@@ -56,23 +38,39 @@ function buildReviewFormData(payload: {
   return formData;
 }
 
-function normalizeReview(raw: any): ReviewResponse {
+function normalizeReview(raw: any): Review {
   return {
-    reviewId: raw.reviewId ?? raw.id,
+    reviewId: Number(raw.reviewId ?? raw.id),
     bakeryId: raw.bakeryId,
+    bakeryName: raw.bakeryName,
     userId: raw.userId,
     username: raw.username,
     nickname: raw.nickname ?? raw.username,
-    rating: raw.rating,
-    comment: raw.comment,
+    rating: Number(raw.rating ?? 0),
+    comment: raw.comment ?? raw.content ?? "",
+    visitDate: raw.visitDate,
+    waitingTime: raw.waitingTime,
+    purchases: Array.isArray(raw.purchases)
+      ? (raw.purchases as PurchaseItem[])
+      : [],
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
-    images: raw.images ?? [],
+    images: Array.isArray(raw.images)
+      ? raw.images
+      : Array.isArray(raw.imageUrls)
+      ? raw.imageUrls
+      : [],
   };
 }
 
 async function parseApiData<T>(response: Response): Promise<T> {
-  const json = await response.json();
+  const text = await response.text();
+
+  if (!text) {
+    return {} as T;
+  }
+
+  const json = JSON.parse(text);
 
   if (json && typeof json === "object" && "data" in json) {
     return (json as ApiResponse<T>).data as T;
@@ -84,7 +82,7 @@ async function parseApiData<T>(response: Response): Promise<T> {
 export async function createReview(
   bakeryId: number | string,
   payload: CreateReviewRequest
-): Promise<ReviewResponse> {
+): Promise<Review> {
   const hasImages = !!payload.images?.length;
 
   const response = await apiFetchWithAuth(
@@ -92,7 +90,7 @@ export async function createReview(
     hasImages
       ? {
           method: "POST",
-          body: buildReviewFormData(payload),
+          body: buildCreateReviewFormData(payload),
         }
       : {
           method: "POST",
@@ -118,9 +116,42 @@ export async function createReview(
   return normalizeReview(data);
 }
 
+export async function getMyReviews(
+  page = 0,
+  size = 5
+): Promise<ReviewPage> {
+  const response = await apiFetchWithAuth(
+    `/api/v1/users/me/reviews?page=${page}&size=${size}`,
+    {
+      method: "GET",
+    }
+  );
+
+  if (response.status === 401) {
+    throw new Error("로그인이 필요합니다.");
+  }
+
+  if (!response.ok) {
+    throw new Error("내 리뷰 목록 조회 실패");
+  }
+
+  const data = await parseApiData<any>(response);
+
+  return {
+    content: Array.isArray(data?.content)
+      ? data.content.map(normalizeReview)
+      : [],
+    page: Number(data?.page ?? page),
+    size: Number(data?.size ?? size),
+    totalElements: Number(data?.totalElements ?? 0),
+    totalPages: Number(data?.totalPages ?? 0),
+    hasNext: Boolean(data?.hasNext ?? false),
+  };
+}
+
 export async function getReview(
   reviewId: number | string
-): Promise<ReviewResponse> {
+): Promise<Review> {
   const response = await apiFetchWithAuth(`/api/v1/reviews/${reviewId}`, {
     method: "GET",
   });
@@ -140,30 +171,32 @@ export async function getReview(
 export async function updateReview(
   reviewId: number | string,
   payload: UpdateReviewRequest
-): Promise<ReviewResponse> {
-  const hasImages = !!payload.images?.length;
-
-  const response = await apiFetchWithAuth(
-    `/api/v1/reviews/${reviewId}`,
-    hasImages
-      ? {
-          method: "PATCH",
-          body: buildReviewFormData(payload),
-        }
-      : {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            rating: payload.rating,
-            comment: payload.comment,
-          }),
-        }
-  );
+): Promise<Review> {
+  const response = await apiFetchWithAuth(`/api/v1/reviews/${reviewId}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      rating: payload.rating,
+      content: payload.content,
+      visitDate: payload.visitDate,
+      waitingTime: payload.waitingTime,
+      purchases: payload.purchases ?? [],
+      imageUrls: payload.imageUrls ?? [],
+    }),
+  });
 
   if (response.status === 401) {
     throw new Error("로그인이 필요합니다.");
+  }
+
+  if (response.status === 403) {
+    throw new Error("수정 권한이 없습니다.");
+  }
+
+  if (response.status === 404) {
+    throw new Error("리뷰를 찾을 수 없습니다.");
   }
 
   if (!response.ok) {
@@ -189,6 +222,5 @@ export async function deleteReview(
     throw new Error("리뷰 삭제 실패");
   }
 
-  // 응답 body가 있든 없든 안전하게 소비
   await response.text().catch(() => {});
 }

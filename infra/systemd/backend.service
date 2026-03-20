@@ -1,7 +1,7 @@
 [Unit]
 Description=EvenOven Spring Boot Backend
-Wants=network.target postgresql.service
-After=network.target postgresql.service
+Wants=network.target redis-server.service
+After=network.target redis-server.service
 
 [Service]
 Type=simple
@@ -9,8 +9,7 @@ User=ubuntu
 Group=ubuntu
 WorkingDirectory=/home/ubuntu/apps/S14P21B209/backend
 EnvironmentFile=/home/ubuntu/apps/S14P21B209/backend/.env
-Environment=SPRING_PROFILES_ACTIVE=local
-ExecStart=/usr/bin/java -jar /home/ubuntu/apps/S14P21B209/backend/target/backend-current.jar --spring.profiles.active=local --server.port=8080
+ExecStart=/usr/bin/java -jar /home/ubuntu/apps/S14P21B209/backend/target/backend-current.jar --server.port=8080
 SuccessExitStatus=143
 Restart=always
 RestartSec=5
