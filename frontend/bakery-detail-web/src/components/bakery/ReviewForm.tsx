@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import type { Review } from "../../types/review";
+import type { ReviewFormValue } from "../../types/review";
 
 type ReviewFormProps = {
   mode: "create" | "edit";
-  initialValue?: Pick<Review, "rating" | "comment">;
+  initialValue?: ReviewFormValue;
   isSubmitting?: boolean;
   onSubmit: (payload: { rating: number; comment: string }) => Promise<void>;
   onCancel?: () => void;
@@ -44,7 +44,10 @@ export default function ReviewForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 border border-primary/15 bg-white p-4 rounded-sm">
+    <form
+      onSubmit={handleSubmit}
+      className="space-y-4 border border-primary/15 bg-white p-4 rounded-sm"
+    >
       <div>
         <label className="block text-xs font-bold text-primary/70 mb-2 uppercase">
           Rating
@@ -77,9 +80,7 @@ export default function ReviewForm({
         />
       </div>
 
-      {error && (
-        <p className="text-sm text-red-500">{error}</p>
-      )}
+      {error && <p className="text-sm text-red-500">{error}</p>}
 
       <div className="flex gap-2">
         <button
