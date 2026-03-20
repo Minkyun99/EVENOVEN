@@ -1,11 +1,11 @@
 "use client";
 
 import type { CurrentUser } from "../../types/auth";
-import type { Review } from "../../types/review";
+import type { ReviewSummary } from "../../types/review";
 import ReviewItem from "./ReviewItem";
 
 type ReviewSectionProps = {
-  initialReviews: Review[];
+  initialReviews: ReviewSummary[];
   currentUser: CurrentUser | null;
   redirectUrl: string;
 };
