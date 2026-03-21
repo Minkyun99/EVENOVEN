@@ -59,13 +59,10 @@ public class BakeryController {
             | 404 | BAKERY_NOT_FOUND | 존재하지 않는 빵집 |
             | 500 | COMMON_INTERNAL_SERVER_ERROR | 서버 내부 오류 |
             """)
-    @GetMapping("/{bakerySlug}/{bakeryId}")
+    @GetMapping("/{bakeryId}")
     public ResponseEntity<ApiResponse<BakeryDetailResponse>> getBakeryDetail(
             @Parameter(description = "빵집 ID(UUID)", example = "550e8400-e29b-41d4-a716-446655440000")
-            @PathVariable UUID bakeryId,
-
-            @Parameter(description = "빵집 슬러그", example = "mongsim")
-            @PathVariable String bakerySlug
+            @PathVariable UUID bakeryId
     ) {
         BakeryDetailResponse response = bakeryService.getBakeryDetail(bakeryId);
 

@@ -5,9 +5,14 @@ set -Eeuo pipefail
 APP_ROOT="/home/ubuntu/apps/S14P21B209"
 BACKEND_DIR="${APP_ROOT}/backend"
 FRONTEND_DIR="${APP_ROOT}/frontend"
+DETAIL_FRONTEND_DIR="${FRONTEND_DIR}/bakery-detail-web"
 BACKEND_ENV="${BACKEND_DIR}/.env"
 FRONTEND_ENV="${FRONTEND_DIR}/.env.production.local"
 FRONTEND_ENV_FALLBACK="${FRONTEND_DIR}/frontend.env"
+DETAIL_FRONTEND_ENV="${DETAIL_FRONTEND_DIR}/.env.production.local"
+DETAIL_FRONTEND_ENV_FALLBACK="${DETAIL_FRONTEND_DIR}/bakery-detail-web.env.local"
+FRONTEND_DIST_DIR="${FRONTEND_DIR}/dist"
+FRONTEND_WEB_ROOT="/var/www/evenoven-frontend"
 BACKEND_SERVICE="backend.service"
 FRONTEND_SERVICE="frontend.service"
 BACKEND_CURRENT_JAR="${BACKEND_DIR}/target/backend-current.jar"
@@ -16,6 +21,7 @@ NGINX_AVAILABLE_DIR="/etc/nginx/sites-available"
 NGINX_ENABLED_DIR="/etc/nginx/sites-enabled"
 HAS_BACKEND=false
 HAS_FRONTEND=false
+HAS_DETAIL_FRONTEND=false
 
 log() {
   printf '[deploy] %s\n' "$1"
@@ -69,9 +75,49 @@ validate_jwt_secret() {
   fi
 }
 
+get_env_value() {
+  local file="$1"
+  local key="$2"
+  grep -E "^${key}=" "$file" | tail -n 1 | cut -d '=' -f 2-
+}
+
+validate_redis_config() {
+  local redis_host
+  local redis_port
+
+  redis_host="$(get_env_value "$BACKEND_ENV" "REDIS_HOST")"
+  redis_port="$(get_env_value "$BACKEND_ENV" "REDIS_PORT")"
+
+  if [[ -z "$redis_host" ]]; then
+    printf '[deploy] REDIS_HOST is missing in %s\n' "$BACKEND_ENV" >&2
+    exit 1
+  fi
+
+  if [[ -z "$redis_port" ]]; then
+    printf '[deploy] REDIS_PORT is missing in %s\n' "$BACKEND_ENV" >&2
+    exit 1
+  fi
+}
+
+ensure_local_redis() {
+  local redis_host
+
+  redis_host="$(get_env_value "$BACKEND_ENV" "REDIS_HOST")"
+
+  case "$redis_host" in
+    localhost|127.0.0.1)
+      log "Start local redis-server"
+      sudo /usr/bin/systemctl start redis-server
+      log "Verify local redis-server"
+      sudo /usr/bin/systemctl is-active --quiet redis-server
+      ;;
+  esac
+}
+
 detect_components() {
   HAS_BACKEND=false
   HAS_FRONTEND=false
+  HAS_DETAIL_FRONTEND=false
 
   if [[ -d "$BACKEND_DIR" && -f "${BACKEND_DIR}/pom.xml" ]]; then
     HAS_BACKEND=true
@@ -79,6 +125,10 @@ detect_components() {
 
   if [[ -d "$FRONTEND_DIR" && -f "${FRONTEND_DIR}/package.json" ]]; then
     HAS_FRONTEND=true
+  fi
+
+  if [[ -d "$DETAIL_FRONTEND_DIR" && -f "${DETAIL_FRONTEND_DIR}/package.json" ]]; then
+    HAS_DETAIL_FRONTEND=true
   fi
 }
 
@@ -97,6 +147,21 @@ prepare_frontend_env() {
   exit 1
 }
 
+prepare_detail_frontend_env() {
+  if [[ -f "$DETAIL_FRONTEND_ENV" ]]; then
+    return
+  fi
+
+  if [[ -f "$DETAIL_FRONTEND_ENV_FALLBACK" ]]; then
+    log "Copy bakery-detail-web.env.local to .env.production.local for Next build"
+    cp "$DETAIL_FRONTEND_ENV_FALLBACK" "$DETAIL_FRONTEND_ENV"
+    return
+  fi
+
+  printf '[deploy] missing detail frontend env file: %s or %s\n' "$DETAIL_FRONTEND_ENV" "$DETAIL_FRONTEND_ENV_FALLBACK" >&2
+  exit 1
+}
+
 sync_runtime_configs() {
   log "Sync systemd service files"
   sudo install -m 0644 "${APP_ROOT}/infra/systemd/${BACKEND_SERVICE}" "${SYSTEMD_DIR}/${BACKEND_SERVICE}"
@@ -111,6 +176,28 @@ sync_runtime_configs() {
   sudo /usr/sbin/nginx -t
 }
 
+sync_frontend_assets() {
+  require_dir "$FRONTEND_DIST_DIR"
+
+  log "Sync frontend static assets"
+  sudo rm -rf "$FRONTEND_WEB_ROOT"
+  sudo install -d -m 0755 "$FRONTEND_WEB_ROOT"
+
+  while IFS= read -r -d '' dir; do
+    local rel_path
+    rel_path="${dir#${FRONTEND_DIST_DIR}/}"
+    if [[ "$rel_path" != "$dir" ]]; then
+      sudo install -d -m 0755 "${FRONTEND_WEB_ROOT}/${rel_path}"
+    fi
+  done < <(find "$FRONTEND_DIST_DIR" -type d -print0)
+
+  while IFS= read -r -d '' file; do
+    local rel_path
+    rel_path="${file#${FRONTEND_DIST_DIR}/}"
+    sudo install -m 0644 "$file" "${FRONTEND_WEB_ROOT}/${rel_path}"
+  done < <(find "$FRONTEND_DIST_DIR" -type f -print0)
+}
+
 prepare_worktree() {
   log "Reset deployment worktree"
   git reset --hard HEAD
@@ -118,12 +205,15 @@ prepare_worktree() {
     -e backend/.env \
     -e frontend/.env.production.local \
     -e frontend/frontend.env \
+    -e frontend/bakery-detail-web/.env.production.local \
+    -e frontend/bakery-detail-web/bakery-detail-web.env.local \
     -e ai/chatbot/.env
 }
 
 trap 'printf "[deploy] failed at line %s\n" "${LINENO}" >&2' ERR
 
 require_command git
+require_command find
 require_command sed
 require_command install
 
@@ -141,7 +231,7 @@ git pull --ff-only origin main
 
 detect_components
 
-if [[ "$HAS_BACKEND" == false && "$HAS_FRONTEND" == false ]]; then
+if [[ "$HAS_BACKEND" == false && "$HAS_FRONTEND" == false && "$HAS_DETAIL_FRONTEND" == false ]]; then
   log "No backend/frontend app directories found on this branch; syncing infra only"
 fi
 
@@ -152,6 +242,7 @@ if [[ "$HAS_BACKEND" == true ]]; then
   sed -i 's/\r$//' "$BACKEND_ENV"
   log "Validate backend runtime prerequisites"
   validate_jwt_secret
+  validate_redis_config
 fi
 
 if [[ "$HAS_FRONTEND" == true ]]; then
@@ -168,7 +259,22 @@ if [[ "$HAS_FRONTEND" == true ]]; then
   validate_node
 fi
 
+if [[ "$HAS_DETAIL_FRONTEND" == true ]]; then
+  require_command node
+  require_command npm
+  prepare_detail_frontend_env
+  require_file "$DETAIL_FRONTEND_ENV"
+  log "Normalize detail frontend env line endings"
+  sed -i 's/\r$//' "$DETAIL_FRONTEND_ENV"
+  if [[ -f "$DETAIL_FRONTEND_ENV_FALLBACK" ]]; then
+    sed -i 's/\r$//' "$DETAIL_FRONTEND_ENV_FALLBACK"
+  fi
+  log "Validate detail frontend runtime prerequisites"
+  validate_node
+fi
+
 if [[ "$HAS_BACKEND" == true ]]; then
+  ensure_local_redis
   log "Build backend"
   (
     cd "$BACKEND_DIR"
@@ -193,8 +299,20 @@ if [[ "$HAS_FRONTEND" == true ]]; then
     npm ci
     npm run build
   )
+  sync_frontend_assets
 else
   log "Skip frontend build"
+fi
+
+if [[ "$HAS_DETAIL_FRONTEND" == true ]]; then
+  log "Build detail frontend"
+  (
+    cd "$DETAIL_FRONTEND_DIR"
+    npm ci
+    npm run build
+  )
+else
+  log "Skip detail frontend build"
 fi
 
 sync_runtime_configs
@@ -207,8 +325,8 @@ if [[ "$HAS_BACKEND" == true ]]; then
   sudo /usr/bin/systemctl restart "$BACKEND_SERVICE"
 fi
 
-if [[ "$HAS_FRONTEND" == true ]]; then
-  log "Restart frontend service"
+if [[ "$HAS_DETAIL_FRONTEND" == true ]]; then
+  log "Restart frontend detail service"
   sudo /usr/bin/systemctl restart "$FRONTEND_SERVICE"
 fi
 
@@ -220,8 +338,8 @@ if [[ "$HAS_BACKEND" == true ]]; then
   sudo /usr/bin/systemctl is-active --quiet "$BACKEND_SERVICE"
 fi
 
-if [[ "$HAS_FRONTEND" == true ]]; then
-  log "Verify frontend service"
+if [[ "$HAS_DETAIL_FRONTEND" == true ]]; then
+  log "Verify frontend detail service"
   sudo /usr/bin/systemctl is-active --quiet "$FRONTEND_SERVICE"
 fi
 

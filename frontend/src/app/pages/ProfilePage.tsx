@@ -2,15 +2,15 @@ import { useNavigate } from "react-router";
 import { motion, AnimatePresence } from "motion/react";
 import { useState, useEffect, useCallback, useRef } from "react";
 import Header from "../components/Header";
-import { deleteReview } from "../api/Review";
+import BakeryReviewWriteModal from "../components/BakeryReviewWriteModal";
+import { deleteReview, getMyReviews, updateReview } from "../api/Review";
 import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
-import type { ReviewResponse } from "../api/Review";
+import type { Review } from "../types/Review";
 import { useUserStore } from "../../store/User";
 import { tokenStorage } from "../../shared/auth/tokenStorage";
 import { mockMyReviewPage } from "../../mock/reviews.mock";
-import BakeryReviewWriteModal from "../components/BakeryReviewWriteModal";
 
-type MyReviewItem = ReviewResponse;
+type MyReviewItem = Review;
 
 const USE_MOCK_REVIEWS = true;
 
@@ -56,8 +56,9 @@ export default function ProfilePage() {
           return;
         }
 
-        setMyReviews([]);
-        setTotalPages(0);
+        const reviewPage = await getMyReviews(targetPage, size);
+        setMyReviews(reviewPage.content);
+        setTotalPages(reviewPage.totalPages);
       } catch (error) {
         console.error("내 리뷰 목록 조회 실패:", error);
 
@@ -74,7 +75,7 @@ export default function ProfilePage() {
         setTotalPages(0);
       }
     },
-    [clearUser, moveToLogin]
+    [clearUser, moveToLogin, size]
   );
 
   useEffect(() => {
@@ -138,59 +139,18 @@ export default function ProfilePage() {
       return;
     }
 
-    const response = await apiFetchWithAuth(
-      `/api/v1/reviews/${selectedReview.reviewId}`,
-      {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          rating: payload.rating,
-          content: payload.comment,
-          visitDate: selectedReview.visitDate,
-          waitingTime: selectedReview.waitingTime,
-          purchases: selectedReview.purchases ?? [],
-          imageUrls: selectedReview.images ?? [],
-        }),
-      }
-    );
-
-    if (response.status === 401) {
-      clearUser();
-      moveToLogin();
-      return;
-    }
-
-    if (response.status === 403) {
-      throw new Error("수정 권한이 없습니다.");
-    }
-
-    if (response.status === 404) {
-      throw new Error("리뷰를 찾을 수 없습니다.");
-    }
-
-    if (!response.ok) {
-      throw new Error("리뷰 수정 실패");
-    }
-
-    const json = await response.json();
-    const updated = json?.data;
+    const updated = await updateReview(selectedReview.reviewId, {
+      rating: payload.rating,
+      content: payload.comment,
+      visitDate: selectedReview.visitDate,
+      waitingTime: selectedReview.waitingTime,
+      purchases: selectedReview.purchases ?? [],
+      imageUrls: selectedReview.images ?? [],
+    });
 
     setMyReviews((prev) =>
       prev.map((review) =>
-        review.reviewId === selectedReview.reviewId
-          ? {
-              ...review,
-              rating: updated?.rating ?? payload.rating,
-              comment: updated?.content ?? payload.comment,
-              visitDate: updated?.visitDate ?? review.visitDate,
-              waitingTime: updated?.waitingTime ?? review.waitingTime,
-              purchases: updated?.purchases ?? review.purchases,
-              images: updated?.imageUrls ?? review.images,
-              updatedAt: updated?.updatedAt ?? new Date().toISOString(),
-            }
-          : review
+        review.reviewId === selectedReview.reviewId ? updated : review
       )
     );
   };
@@ -449,19 +409,13 @@ export default function ProfilePage() {
                                       `빵집 ID: ${review.bakeryId ?? "-"}`}
                                   </h4>
                                   <span className="text-[10px] px-1.5 py-0.5 border border-primary/30 text-primary/40 font-mono">
-                                    NO.
-                                    {String(index + 1 + page * size).padStart(
-                                      4,
-                                      "0"
-                                    )}
+                                    NO.{String(index + 1 + page * size).padStart(4, "0")}
                                   </span>
                                 </div>
 
                                 <p className="text-xs text-primary/60">
                                   {review.createdAt
-                                    ? new Date(
-                                        review.createdAt
-                                      ).toLocaleDateString("ko-KR")
+                                    ? new Date(review.createdAt).toLocaleDateString("ko-KR")
                                     : "작성일 정보 없음"}
                                 </p>
 

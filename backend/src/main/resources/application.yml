@@ -2,4 +2,4 @@ spring:
     application:
         name: evenoven-api
     profiles:
-        active: local
+        active: ${SPRING_PROFILES_ACTIVE:local}

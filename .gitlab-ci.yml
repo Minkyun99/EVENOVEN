@@ -11,6 +11,7 @@ stages:
 variables:
   BACKEND_DIR: "backend"
   FRONTEND_DIR: "frontend"
+  DETAIL_FRONTEND_DIR: "frontend/bakery-detail-web"
   MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
   npm_config_cache: "$CI_PROJECT_DIR/.npm"
   DEPLOY_HOST: "j14b209.p.ssafy.io"
@@ -58,7 +59,7 @@ backend_build:
     paths:
       - backend/target/*.jar
 
-frontend_linux_build:
+frontend_main_build:
   stage: verify
   image: node:20-bookworm
   cache:
@@ -75,6 +76,23 @@ frontend_linux_build:
     - printf "VITE_API_BASE_URL=https://j14b209.p.ssafy.io/api\nVITE_BAKERY_DETAIL_BASE_URL=https://j14b209.p.ssafy.io\nVITE_KAKAO_REDIRECT_URI=https://j14b209.p.ssafy.io/auth/kakao/callback\n" > .env.production.local
     - npm run build
 
+frontend_detail_build:
+  stage: verify
+  image: node:20-bookworm
+  cache:
+    key: npm-cache
+    paths:
+      - .npm
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  script:
+    - if [ ! -d "$DETAIL_FRONTEND_DIR" ] || [ ! -f "$DETAIL_FRONTEND_DIR/package.json" ]; then echo "detail frontend not present on this branch, skipping"; exit 0; fi
+    - cd "$DETAIL_FRONTEND_DIR"
+    - node -e "const major = Number(process.versions.node.split('.')[0]); if (major < 20) { throw new Error('Node 20+ is required'); }"
+    - npm ci
+    - printf "NEXT_PUBLIC_API_BASE_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_SITE_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_APP_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_REACT_APP_URL=https://j14b209.p.ssafy.io\nNEXT_PUBLIC_USE_MOCK=false\n" > .env.production.local
+    - npm run build
+
 deploy_main:
   stage: deploy
   rules:
@@ -87,7 +105,7 @@ deploy_main:
         set -Eeuo pipefail
         cd /home/ubuntu/apps/S14P21B209
         git reset --hard HEAD
-        git clean -fd -e backend/.env -e frontend/.env.production.local -e frontend/frontend.env -e ai/chatbot/.env
+        git clean -fd -e backend/.env -e frontend/.env.production.local -e frontend/frontend.env -e frontend/bakery-detail-web/.env.production.local -e frontend/bakery-detail-web/bakery-detail-web.env.local -e ai/chatbot/.env
         git fetch origin main
         git checkout main
         git pull --ff-only origin main

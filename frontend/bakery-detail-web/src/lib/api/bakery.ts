@@ -1,32 +1,41 @@
-import type { Bakery } from "../../types/bakery";
+import type { BakeryDetail, BakeryDetailApiResponse } from "../../types/bakery";
 
-const mockBakery: Bakery = {
+const mockBakery: BakeryDetail = {
   id: "550e8400-e29b-41d4-a716-446655440000",
   name: "성심당 본점",
   slug: "sungsimdang-bonjeom",
-  address: "대전광역시 중구 대종로 480",
-  rating: 4.9,
-  keywords: "튀김소보로, 판타롱부추빵",
-  hours: "08:00 - 22:00",
+  category: "베이커리",
+  district: "중구",
+  roadAddress: "대전광역시 중구 대종로 480",
+  jibunAddress: "대전광역시 중구 은행동 145",
   phone: "1588-8069",
-  waitingTime: {
-    평일: "15분",
-    주말: "40분",
+  url: "https://place.naver.com/restaurant/example",
+  latitude: 36.3274,
+  longitude: 127.4279,
+  businessHours: {
+    monday: "08:00 - 22:00",
+    tuesday: "08:00 - 22:00",
+    wednesday: "08:00 - 22:00",
+    thursday: "08:00 - 22:00",
+    friday: "08:00 - 22:00",
+    saturday: "08:00 - 22:00",
+    sunday: "08:00 - 22:00",
   },
-  tags: ["대전빵집", "튀김소보로", "성심당"],
-  description:
-    "대전을 대표하는 베이커리로, 다양한 시그니처 빵과 높은 방문 수요를 자랑합니다.",
-  images: [],
+  waitingPrediction: 15,
+  rating: 4.9,
+  keywordDetails: {
+    튀김소보로: "바삭하고 달콤함",
+    판타롱부추빵: "짭짤한 풍미",
+  },
+  createdAt: "2026-03-06T10:00:00",
+  updatedAt: "2026-03-06T10:20:00",
 };
 
-export async function getBakery(id: string): Promise<Bakery | null> {
+export async function getBakery(id: string): Promise<BakeryDetail | null> {
   const useMock = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
   if (useMock) {
-    return {
-      ...mockBakery,
-      id,
-    };
+    return { ...mockBakery, id };
   }
 
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -41,11 +50,6 @@ export async function getBakery(id: string): Promise<Bakery | null> {
   if (res.status === 404) return null;
   if (!res.ok) throw new Error("빵집 상세 조회 실패");
 
-  const json = await res.json();
-
-  if ("data" in json) {
-    return json.data;
-  }
-
-  return json;
+  const json: BakeryDetailApiResponse = await res.json();
+  return json.data;
 }
