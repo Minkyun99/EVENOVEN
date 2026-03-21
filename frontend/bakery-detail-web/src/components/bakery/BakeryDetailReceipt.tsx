@@ -23,6 +23,96 @@ const DAY_LABELS: Array<{
   { key: "sunday", label: "일" },
 ];
 
+function stringifyKeywordValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => stringifyKeywordValue(item))
+      .filter(Boolean)
+      .join(", ");
+  }
+
+  if (value && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+
+    const preferredKeys = [
+      "label",
+      "name",
+      "keyword",
+      "description",
+      "summary",
+      "text",
+      "value",
+      "topKeyword",
+      "representativeKeyword",
+    ];
+
+    for (const key of preferredKeys) {
+      const candidate = obj[key];
+      if (
+        typeof candidate === "string" ||
+        typeof candidate === "number" ||
+        typeof candidate === "boolean"
+      ) {
+        return String(candidate);
+      }
+    }
+
+    return Object.entries(obj)
+      .map(([k, v]) => {
+        if (
+          typeof v === "string" ||
+          typeof v === "number" ||
+          typeof v === "boolean"
+        ) {
+          return `${k}: ${String(v)}`;
+        }
+
+        if (Array.isArray(v)) {
+          const joined = v
+            .map((item) => stringifyKeywordValue(item))
+            .filter(Boolean)
+            .join(", ");
+          return joined ? `${k}: ${joined}` : "";
+        }
+
+        return "";
+      })
+      .filter(Boolean)
+      .join(", ");
+  }
+
+  return "";
+}
+
+function normalizeKeywordEntries(
+  raw: unknown
+): Array<{ label: string; value: string }> {
+  if (!raw) return [];
+
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item, index) => ({
+        label: `키워드 ${index + 1}`,
+        value: stringifyKeywordValue(item),
+      }))
+      .filter((item) => item.value);
+  }
+
+  if (typeof raw !== "object") return [];
+
+  return Object.entries(raw as Record<string, unknown>)
+    .map(([label, value]) => ({
+      label,
+      value: stringifyKeywordValue(value),
+    }))
+    .filter((item) => item.label && item.value);
+}
+
 export default function BakeryDetailReceipt({
   bakery,
   reviews,
@@ -45,10 +135,13 @@ export default function BakeryDetailReceipt({
   const address =
     bakery.roadAddress || bakery.jibunAddress || "주소 정보 없음";
 
-  const keywordEntries = Object.entries(bakery.keywordDetails ?? {});
+  const keywordEntries = normalizeKeywordEntries(bakery.keywordDetails);
+
   const keywordText =
     keywordEntries.length > 0
-      ? keywordEntries.map(([menu, desc]) => `${menu} · ${desc}`).join(", ")
+      ? keywordEntries
+          .map(({ label, value }) => `${label} · ${value}`)
+          .join(", ")
       : "대표 메뉴 정보 없음";
 
   const waitingText =
@@ -191,12 +284,12 @@ export default function BakeryDetailReceipt({
                       Signature Keywords
                     </h2>
                     <div className="flex flex-wrap gap-2">
-                      {keywordEntries.map(([menu, desc]) => (
+                      {keywordEntries.map(({ label, value }, index) => (
                         <span
-                          key={menu}
+                          key={`${label}-${index}`}
                           className="px-3 py-1 text-xs border border-primary/10 rounded-full text-primary"
                         >
-                          #{menu} {desc}
+                          #{label} {value}
                         </span>
                       ))}
                     </div>

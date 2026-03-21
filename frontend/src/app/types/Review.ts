@@ -20,7 +20,7 @@ export interface UpdateReviewRequest {
 
 export interface Review {
   reviewId: number;
-  bakeryId?: string | number;
+  bakeryId?: string;
   bakeryName?: string;
   userId?: number;
   username?: string;

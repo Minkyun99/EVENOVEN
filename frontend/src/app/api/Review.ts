@@ -80,7 +80,7 @@ async function parseApiData<T>(response: Response): Promise<T> {
 }
 
 export async function createReview(
-  bakeryId: number | string,
+  bakeryId: string,
   payload: CreateReviewRequest
 ): Promise<Review> {
   const hasImages = !!payload.images?.length;
