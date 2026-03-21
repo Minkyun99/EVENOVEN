@@ -3,36 +3,29 @@ export interface PurchaseItem {
   price: number;
 }
 
-export interface CreateReviewRequest {
-  rating: number;
-  comment: string;
-  images?: File[];
-}
+export type WaitingTime =
+  | "NONE"
+  | "UNDER_10_MIN"
+  | "MIN_10_TO_30"
+  | "MIN_30_TO_60"
+  | "OVER_60_MIN";
 
-export interface UpdateReviewRequest {
-  rating?: number;
-  content?: string;
-  visitDate?: string;
-  waitingTime?: string;
-  purchases?: PurchaseItem[];
-  imageUrls?: string[];
-}
 
 export interface Review {
   reviewId: number;
-  bakeryId?: string;
+  bakeryId: string;
   bakeryName?: string;
-  userId?: number;
+  userId?: string | number;
   username?: string;
   nickname?: string;
   rating: number;
   comment: string;
-  visitDate?: string;
-  waitingTime?: string;
+  visitDate?: string | null;
+  waitingTime?: WaitingTime | null;
   purchases?: PurchaseItem[];
   createdAt?: string;
   updatedAt?: string;
-  images?: string[];
+  images: string[];
 }
 
 export interface ReviewPage {
@@ -42,4 +35,22 @@ export interface ReviewPage {
   totalElements: number;
   totalPages: number;
   hasNext: boolean;
+}
+
+export interface CreateReviewRequest {
+  rating: number;
+  content: string;
+  visitDate: string;
+  waitingTime: WaitingTime;
+  purchases?: PurchaseItem[];
+  imageUrls: string[];
+}
+
+export interface UpdateReviewRequest {
+  rating?: number;
+  content?: string;
+  visitDate?: string | null;
+  waitingTime?: WaitingTime | null;
+  purchases?: PurchaseItem[];
+  imageUrls?: string[];
 }

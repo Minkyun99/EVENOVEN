@@ -1,19 +1,14 @@
 "use client";
 
-import type { CurrentUser } from "../../types/auth";
 import type { ReviewSummary } from "../../types/review";
 import ReviewItem from "./ReviewItem";
 
 type ReviewSectionProps = {
   initialReviews: ReviewSummary[];
-  currentUser: CurrentUser | null;
-  redirectUrl: string;
 };
 
 export default function ReviewSection({
   initialReviews,
-  currentUser,
-  redirectUrl,
 }: ReviewSectionProps) {
   return (
     <section className="pb-4 space-y-3">
@@ -23,8 +18,6 @@ export default function ReviewSection({
             <ReviewItem
               key={review.reviewId}
               review={review}
-              currentUser={currentUser}
-              redirectUrl={redirectUrl}
             />
           ))
         ) : (

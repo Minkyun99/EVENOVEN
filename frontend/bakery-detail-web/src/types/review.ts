@@ -1,12 +1,15 @@
+export type ReviewImageUrl = string;
+
 export type ReviewSummary = {
   reviewId: number;
+  bakeryId: string;
   userId: number;
   nickname: string;
   rating: number;
   comment: string;
   createdAt: string;
   updatedAt: string;
-  images?: string[];
+  images: ReviewImageUrl[];
 };
 
 export type ReviewPurchase = {
@@ -24,12 +27,13 @@ export type ReviewDetail = {
   reviewId: number;
   bakeryId: string;
   userId: number;
+  nickname: string;
   rating: number;
   content: string;
   visitDate: string;
   waitingTime: ReviewWaitingTime;
   purchases: ReviewPurchase[];
-  imageUrls: string[];
+  imageUrls: ReviewImageUrl[];
   createdAt: string;
   updatedAt: string;
 };
@@ -61,14 +65,17 @@ export type ReviewDetailApiResponse = {
 export type ReviewFormValue = {
   rating: number;
   comment: string;
+  imageUrls?: ReviewImageUrl[];
 };
 
 export type CreateReviewRequest = {
   rating: number;
-  content: string;
+  comment: string;
+  imageUrls: ReviewImageUrl[];
 };
 
 export type UpdateReviewRequest = {
   rating?: number;
   content?: string;
+  imageUrls?: ReviewImageUrl[];
 };

@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth/getCurrentUser";
 import { getBakery } from "@/lib/api/bakery";
 import { getBakeryReviews } from "@/lib/api/reviews.server";
 import BakeryDetailReceipt from "@/components/bakery/BakeryDetailReceipt";
@@ -181,9 +180,8 @@ export default async function BakeryPage({ params }: Props) {
     notFound();
   }
 
-  const [bakery, currentUser, reviews] = await Promise.all([
+  const [bakery, reviews] = await Promise.all([
     getBakery(id),
-    getCurrentUser(),
     getBakeryReviews(id),
   ]);
 
@@ -228,11 +226,7 @@ export default async function BakeryPage({ params }: Props) {
         }}
       />
 
-      <BakeryDetailReceipt
-        bakery={bakery}
-        reviews={reviews}
-        currentUser={currentUser}
-      />
+      <BakeryDetailReceipt bakery={bakery} reviews={reviews} />
     </>
   );
 }

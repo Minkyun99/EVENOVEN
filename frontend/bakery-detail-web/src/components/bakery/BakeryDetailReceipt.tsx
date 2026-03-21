@@ -1,5 +1,4 @@
 import type { BakeryDetail } from "@/types/bakery";
-import type { CurrentUser } from "@/types/auth";
 import type { ReviewSummary } from "@/types/review";
 import Header from "@/components/Header";
 import ReviewSection from "./ReviewSection";
@@ -7,7 +6,6 @@ import ReviewSection from "./ReviewSection";
 type BakeryDetailReceiptProps = {
   bakery: BakeryDetail;
   reviews: ReviewSummary[];
-  currentUser: CurrentUser | null;
 };
 
 const DAY_LABELS: Array<{
@@ -116,21 +114,9 @@ function normalizeKeywordEntries(
 export default function BakeryDetailReceipt({
   bakery,
   reviews,
-  currentUser,
 }: BakeryDetailReceiptProps) {
   const reactAppUrl =
     process.env.NEXT_PUBLIC_REACT_APP_URL || "http://localhost:5173";
-
-  const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
-
-  const detailRedirectUrl = `${siteUrl}/bakeries/${bakery.slug}/${bakery.id}`;
-
-  const reviewWriteUrl =
-    `${reactAppUrl}/review/write` +
-    `?bakeryId=${encodeURIComponent(String(bakery.id))}` +
-    `&bakeryName=${encodeURIComponent(bakery.name)}` +
-    `&redirect=${encodeURIComponent(detailRedirectUrl)}`;
 
   const address =
     bakery.roadAddress || bakery.jibunAddress || "주소 정보 없음";
@@ -297,24 +283,11 @@ export default function BakeryDetailReceipt({
                 )}
 
                 <div className="border-t-2 border-primary pt-6">
-                  <div className="flex items-center justify-between gap-4 mb-4">
-                    <h2 className="text-lg font-black text-primary uppercase tracking-tighter">
-                      Customer Reviews
-                    </h2>
+                  <h2 className="text-lg font-black text-primary uppercase tracking-tighter mb-4">
+                    Customer Reviews
+                  </h2>
 
-                    <a
-                      href={reviewWriteUrl}
-                      className="shrink-0 px-4 py-2 border-2 border-primary text-primary text-sm font-bold rounded-none hover:bg-primary/5 transition-colors"
-                    >
-                      리뷰 작성하기
-                    </a>
-                  </div>
-
-                  <ReviewSection
-                    initialReviews={reviews}
-                    currentUser={currentUser}
-                    redirectUrl={detailRedirectUrl}
-                  />
+                  <ReviewSection initialReviews={reviews} />
                 </div>
               </div>
             </div>
