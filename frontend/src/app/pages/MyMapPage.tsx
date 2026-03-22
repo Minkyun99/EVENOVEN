@@ -52,8 +52,8 @@ const userRoutesMap: Record<string | number, Route[]> = {
             date: "2026.03.01",
             isPublic: true,
             bakeries: [
-                { id: "101", name: "르뺑", slug: "lepain", roadAddress: "서울시 마포구 홍대입구 123", category: "바게트", rating: 4.6, latitude: 37.5563, longitude: 126.9236 },
-                { id: "102", name: "홍대 크로와상", slug: "hongdae-croissant", roadAddress: "서울시 마포구 서교동 456", category: "크로와상", rating: 4.8, latitude: 37.5543, longitude: 126.9256 },
+                { id: "33333333-3333-4333-8333-333333333333", name: "르뺑", slug: "lepain", roadAddress: "서울시 마포구 홍대입구 123", category: "바게트", rating: 4.6, latitude: 37.5563, longitude: 126.9236 },
+                { id: "33333333-3333-4333-8333-333333333334", name: "홍대 크로와상", slug: "hongdae-croissant", roadAddress: "서울시 마포구 서교동 456", category: "크로와상", rating: 4.8, latitude: 37.5543, longitude: 126.9256 },
             ]
         },
         {
@@ -63,7 +63,7 @@ const userRoutesMap: Record<string | number, Route[]> = {
             date: "2026.02.15",
             isPublic: true,
             bakeries: [
-                { id: "103", name: "마포 베이커리", slug: "mapo-bakery", roadAddress: "서울시 마포구 공덕동 789", category: "식빵", rating: 4.3, latitude: 37.5447, longitude: 126.9506 },
+                { id: "33333333-3333-4333-8333-333333333335", name: "마포 베이커리", slug: "mapo-bakery", roadAddress: "서울시 마포구 공덕동 789", category: "식빵", rating: 4.3, latitude: 37.5447, longitude: 126.9506 },
             ]
         },
     ],
@@ -75,9 +75,9 @@ const userRoutesMap: Record<string | number, Route[]> = {
             date: "2026.02.28",
             isPublic: true,
             bakeries: [
-                { id: "201", name: "삼청동 베이커리", slug: "samcheong-bakery", roadAddress: "서울시 종로구 삼청동 123", category: "스콘", rating: 4.9, latitude: 37.5849, longitude: 126.9819 },
-                { id: "202", name: "북촌 브레드", slug: "bukchon-bread", roadAddress: "서울시 종로구 북촌로 456", category: "식빵", rating: 4.5, latitude: 37.5819, longitude: 126.9839 },
-                { id: "203", name: "경복궁 옆 카페", slug: "gyeongbokgung-cafe", roadAddress: "서울시 종로구 사직로 789", category: "타르트", rating: 4.7, latitude: 37.5799, longitude: 126.9769 },
+                { id: "33333333-3333-4333-8333-333333333336", name: "삼청동 베이커리", slug: "samcheong-bakery", roadAddress: "서울시 종로구 삼청동 123", category: "스콘", rating: 4.9, latitude: 37.5849, longitude: 126.9819 },
+                { id: "33333333-3333-4333-8333-333333333337", name: "북촌 브레드", slug: "bukchon-bread", roadAddress: "서울시 종로구 북촌로 456", category: "식빵", rating: 4.5, latitude: 37.5819, longitude: 126.9839 },
+                { id: "33333333-3333-4333-8333-333333333338", name: "경복궁 옆 카페", slug: "gyeongbokgung-cafe", roadAddress: "서울시 종로구 사직로 789", category: "타르트", rating: 4.7, latitude: 37.5799, longitude: 126.9769 },
             ]
         },
     ],
@@ -91,10 +91,10 @@ const mockRoutes: Route[] = [
         date: "2026.02.24",
         isPublic: true,
         bakeries: [
-            { id: "1", name: "어니언 성수", slug: "onion-seongsu", roadAddress: "서울시 성동구 성수동 123", category: "팡도르", rating: 4.5, latitude: 37.5447, longitude: 127.0567 },
-            { id: "2", name: "밀도", slug: "meal-do", roadAddress: "서울시 성동구 성수동 456", category: "식빵", rating: 4.7, latitude: 37.5487, longitude: 127.0467 },
-            { id: "3", name: "슈밤", slug: "shubam", roadAddress: "서울시 성동구 성수동1가 685-458", category: "에그타르트", rating: 4.9, latitude: 37.5480, longitude: 127.0444 },
-            { id: "4", name: "키베이커리", slug: "key-bakery", roadAddress: "서울시 성동구 성수동1가 656-93", category: "에그타르트", rating: 4.5, latitude: 37.5407, longitude: 127.0407 },
+            { id: "33333333-3333-4333-8333-333333333331", name: "어니언 성수", slug: "onion-seongsu", roadAddress: "서울시 성동구 성수동 123", category: "팡도르", rating: 4.5, latitude: 37.5447, longitude: 127.0567 },
+            { id: "33333333-3333-4333-8333-333333333332", name: "밀도", slug: "meal-do", roadAddress: "서울시 성동구 성수동 456", category: "식빵", rating: 4.7, latitude: 37.5487, longitude: 127.0467 },
+            { id: "33333333-3333-4333-8333-333333333333", name: "슈밤", slug: "shubam", roadAddress: "서울시 성동구 성수동1가 685-458", category: "에그타르트", rating: 4.9, latitude: 37.5480, longitude: 127.0444 },
+            { id: "33333333-3333-4333-8333-333333333334", name: "키베이커리", slug: "key-bakery", roadAddress: "서울시 성동구 성수동1가 656-93", category: "에그타르트", rating: 4.5, latitude: 37.5407, longitude: 127.0407 },
         ]
     },
     {
@@ -104,8 +104,8 @@ const mockRoutes: Route[] = [
         date: "2026.02.20",
         isPublic: false,
         bakeries: [
-            { id: "5", name: "달콤한 아침 베이커리", slug: "sweet-morning", roadAddress: "서울시 강남구 테헤란로 123", category: "크로와상", rating: 4.8, latitude: 37.4979, longitude: 127.0276 },
-            { id: "6", name: "타르트 타임", slug: "tarte-time", roadAddress: "서울시 강남구 역삼동 456", category: "에그타르트", rating: 4.6, latitude: 37.5009, longitude: 127.0306 },
+            { id: "33333333-3333-4333-8333-333333333335", name: "달콤한 아침 베이커리", slug: "sweet-morning", roadAddress: "서울시 강남구 테헤란로 123", category: "크로와상", rating: 4.8, latitude: 37.4979, longitude: 127.0276 },
+            { id: "33333333-3333-4333-8333-333333333336", name: "타르트 타임", slug: "tarte-time", roadAddress: "서울시 강남구 역삼동 456", category: "에그타르트", rating: 4.6, latitude: 37.5009, longitude: 127.0306 },
         ]
     }
 ];
@@ -264,14 +264,14 @@ export default function MyMapPage() {
 
     // 검색 가능한 전체 빵집 풀 (실제로는 API, 여기선 mock)
     const allBakeryPool: Bakery[] = [
-        { id: "101", name: "성심당", slug: "sungsimdang", roadAddress: "대전시 중구 은행동", category: "크로와상", rating: 4.9, latitude: 36.3279, longitude: 127.4271 },
-        { id: "102", name: "뚜레쥬르 강남", slug: "tous-les-jours-gangnam", roadAddress: "서울시 강남구 역삼동", category: "식빵", rating: 4.2, latitude: 37.5000, longitude: 127.0274 },
-        { id: "103", name: "파리바게뜨 홍대", slug: "paris-baguette-hongdae", roadAddress: "서울시 마포구 서교동", category: "단팥빵", rating: 4.1, latitude: 37.5563, longitude: 126.9236 },
-        { id: "104", name: "브레드피트", slug: "bread-pitt", roadAddress: "서울시 성동구 성수동", category: "소금빵", rating: 4.8, latitude: 37.5440, longitude: 127.0557 },
-        { id: "105", name: "오월의 종", slug: "may-bell", roadAddress: "서울시 종로구 계동", category: "타르트", rating: 4.7, latitude: 37.5803, longitude: 126.9852 },
-        { id: "106", name: "라뺑", slug: "le-pain", roadAddress: "서울시 용산구 이태원동", category: "바게트", rating: 4.5, latitude: 37.5344, longitude: 126.9943 },
-        { id: "107", name: "밀탑", slug: "mealtop", roadAddress: "서울시 서대문구 연희동", category: "카스테라", rating: 4.3, latitude: 37.5722, longitude: 126.9306 },
-        { id: "108", name: "오봉빵집", slug: "obong-bakery", roadAddress: "서울시 마포구 합정동", category: "소금빵", rating: 4.6, latitude: 37.5494, longitude: 126.9138 },
+        { id: "33333333-3333-4333-8333-333333333311", name: "성심당", slug: "sungsimdang", roadAddress: "대전시 중구 은행동", category: "크로와상", rating: 4.9, latitude: 36.3279, longitude: 127.4271 },
+        { id: "33333333-3333-4333-8333-333333333312", name: "뚜레쥬르 강남", slug: "tous-les-jours-gangnam", roadAddress: "서울시 강남구 역삼동", category: "식빵", rating: 4.2, latitude: 37.5000, longitude: 127.0274 },
+        { id: "33333333-3333-4333-8333-333333333313", name: "파리바게뜨 홍대", slug: "paris-baguette-hongdae", roadAddress: "서울시 마포구 서교동", category: "단팥빵", rating: 4.1, latitude: 37.5563, longitude: 126.9236 },
+        { id: "33333333-3333-4333-8333-333333333314", name: "브레드피트", slug: "bread-pitt", roadAddress: "서울시 성동구 성수동", category: "소금빵", rating: 4.8, latitude: 37.5440, longitude: 127.0557 },
+        { id: "33333333-3333-4333-8333-333333333315", name: "오월의 종", slug: "may-bell", roadAddress: "서울시 종로구 계동", category: "타르트", rating: 4.7, latitude: 37.5803, longitude: 126.9852 },
+        { id: "33333333-3333-4333-8333-333333333316", name: "라뺑", slug: "le-pain", roadAddress: "서울시 용산구 이태원동", category: "바게트", rating: 4.5, latitude: 37.5344, longitude: 126.9943 },
+        { id: "33333333-3333-4333-8333-333333333317", name: "밀탑", slug: "mealtop", roadAddress: "서울시 서대문구 연희동", category: "카스테라", rating: 4.3, latitude: 37.5722, longitude: 126.9306 },
+        { id: "33333333-3333-4333-8333-333333333318", name: "오봉빵집", slug: "obong-bakery", roadAddress: "서울시 마포구 합정동", category: "소금빵", rating: 4.6, latitude: 37.5494, longitude: 126.9138 },
     ];
 
     const controls = useAnimation();

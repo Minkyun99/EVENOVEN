@@ -106,7 +106,7 @@ export default function ChatPage() {
     };
   };
 
-  const buildBakeryDetailUrl = (slug: string, id: string | number) => {
+  const buildBakeryDetailUrl = (slug: string, id: string) => {
     const currentPath =
       window.location.pathname +
       window.location.search +
