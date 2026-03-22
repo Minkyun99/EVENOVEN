@@ -9,30 +9,47 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
-@Entity
-@Table(name = "chat_sessions")
-@Getter
-@NoArgsConstructor(access = AccessLevel.PROTECTED)
-@AllArgsConstructor(access = AccessLevel.PRIVATE)
-@Builder
-@EntityListeners(AuditingEntityListener.class)
-public class ChatSession {
+    @Entity
+    @Table(name = "chat_sessions")
+    @Getter
+    @NoArgsConstructor(access = AccessLevel.PROTECTED)
+    @AllArgsConstructor(access = AccessLevel.PRIVATE)
+    @Builder
+    @EntityListeners(AuditingEntityListener.class)
+    public class ChatSession {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
-    private UUID id;
+        @Id
+        @GeneratedValue(strategy = GenerationType.UUID)
+        private UUID id;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "user_id", nullable = false)
-    private User user;
+        // 회원이면 값 있음, 게스트면 null
+        @ManyToOne(fetch = FetchType.LAZY)
+        @JoinColumn(name = "user_id")
+        private User user;
 
-    @Column(name = "created_at", nullable = false, updatable = false)
-    @CreatedDate
-    private LocalDateTime createdAt;
+        // 게스트용 임시 식별 키 -> 이건 redis에 uuid로 관리 안해도 되는건가?
+        @Column(name = "guest_session_key", length = 100)
+        private String guestSessionKey;
 
-    public static ChatSession create(User user) {
-        return ChatSession.builder()
-                .user(user)
-                .build();
-    }
+        @Enumerated(EnumType.STRING)
+        @Column(name = "status", nullable = false, length = 20)
+        @Builder.Default
+        private ChatSessionStatus status = ChatSessionStatus.ACTIVE;
+
+        // 단기 요약 저장
+        private String summary;
+
+        private LocalDateTime claimedAt;
+
+        private LocalDateTime lastMessageAt;
+
+        @Column(name = "created_at", nullable = false, updatable = false)
+        @CreatedDate
+        private LocalDateTime createdAt;
+
+        public static ChatSession create(User user) {
+            return ChatSession.builder()
+                    .user(user)
+                    .build();
+        }
 }

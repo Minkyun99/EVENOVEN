@@ -1,8 +1,7 @@
 import type { Bakery } from "../app/types/Bakery";
 
-export const getBakeryId = (bakery: Bakery, index?: number) => {
-  if (typeof bakery.id === "number") return bakery.id;
-  return (index ?? 0) + 1;
+export const getBakeryId = (bakery: Bakery) => {
+  return bakery.id;
 };
 
 export const getBakerySlug = (bakery: Bakery) => {
@@ -10,11 +9,11 @@ export const getBakerySlug = (bakery: Bakery) => {
 };
 
 export const getBakeryAddress = (bakery: Bakery) => {
-  return bakery.road_address || bakery.jibun_address || "주소 정보 없음";
+  return bakery.roadAddress || bakery.jibunAddress || "주소 정보 없음";
 };
 
 export const getBakeryKeywordList = (bakery: Bakery) => {
-  return bakery.keyword_details?.final_keywords ?? [];
+  return bakery.keywordDetails ? Object.keys(bakery.keywordDetails) : [];
 };
 
 export const getBakeryKeywordText = (bakery: Bakery) => {
@@ -38,8 +37,11 @@ export const getBakeryEmoji = (rawKeyword?: string) => {
 };
 
 export const getBakeryBestWaitMessage = (bakery: Bakery) => {
-  const recommendations = bakery.waiting_prediction?.recommendations ?? [];
-  return recommendations[0]?.message ?? "";
+  if (typeof bakery.waitingPrediction !== "number") {
+    return "";
+  }
+
+  return `예상 대기 ${bakery.waitingPrediction}분`;
 };
 
 export const shuffleAndPickBakeries = (
@@ -51,8 +53,7 @@ export const shuffleAndPickBakeries = (
 
 export const buildBakeryDetailUrl = (
   baseUrl: string,
-  bakery: Bakery,
-  index?: number
+  bakery: Bakery
 ) => {
   const currentPath =
     window.location.pathname +
@@ -63,7 +64,7 @@ export const buildBakeryDetailUrl = (
   const encodedReturnTo = encodeURIComponent(currentPath);
 
   const slug = getBakerySlug(bakery);
-  const id = getBakeryId(bakery, index);
+  const id = getBakeryId(bakery);
 
   return `${normalizedBaseUrl}/bakeries/${slug}/${id}?returnTo=${encodedReturnTo}`;
 };

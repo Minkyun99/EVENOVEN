@@ -1,0 +1,1307 @@
+{
+  "thresholds": {
+    "menu": 0.55,
+    "taste": 0.55,
+    "texture": 0.55,
+    "topping": 0.55,
+    "store": 0.55
+  },
+  "micro": {
+    "precision": 0.8197841726618705,
+    "recall": 0.8162607449856734,
+    "f1": 0.8180186647523331
+  },
+  "macro": {
+    "precision": 0.4795501360134596,
+    "recall": 0.4577628680172811,
+    "f1": 0.4447859042082902
+  },
+  "rows": [
+    {
+      "label": "가성비 좋아요",
+      "category": "store",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 4
+    },
+    {
+      "label": "감성",
+      "category": "menu",
+      "precision": 1.0,
+      "recall": 0.2916666666666667,
+      "f1": 0.45161290322580644,
+      "support": 24
+    },
+    {
+      "label": "감자",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 18
+    },
+    {
+      "label": "건강한",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 18
+    },
+    {
+      "label": "겉바속촉",
+      "category": "texture",
+      "precision": 0.6976744186046512,
+      "recall": 1.0,
+      "f1": 0.821917808219178,
+      "support": 30
+    },
+    {
+      "label": "고구마",
+      "category": "topping",
+      "precision": 0.8333333333333334,
+      "recall": 0.9375,
+      "f1": 0.8823529411764706,
+      "support": 16
+    },
+    {
+      "label": "고소한",
+      "category": "taste",
+      "precision": 0.881578947368421,
+      "recall": 0.6907216494845361,
+      "f1": 0.7745664739884393,
+      "support": 97
+    },
+    {
+      "label": "구운",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "까눌레",
+      "category": "menu",
+      "precision": 0.6428571428571429,
+      "recall": 0.9473684210526315,
+      "f1": 0.7659574468085106,
+      "support": 19
+    },
+    {
+      "label": "꽈배기",
+      "category": "menu",
+      "precision": 0.6956521739130435,
+      "recall": 0.9411764705882353,
+      "f1": 0.8,
+      "support": 17
+    },
+    {
+      "label": "꾸덕한",
+      "category": "texture",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 13
+    },
+    {
+      "label": "단호박",
+      "category": "topping",
+      "precision": 0.3333333333333333,
+      "recall": 0.16666666666666666,
+      "f1": 0.2222222222222222,
+      "support": 6
+    },
+    {
+      "label": "달콤한",
+      "category": "taste",
+      "precision": 0.5882352941176471,
+      "recall": 0.9090909090909091,
+      "f1": 0.7142857142857143,
+      "support": 11
+    },
+    {
+      "label": "담백한",
+      "category": "taste",
+      "precision": 1.0,
+      "recall": 0.25,
+      "f1": 0.4,
+      "support": 8
+    },
+    {
+      "label": "도넛",
+      "category": "menu",
+      "precision": 0.7142857142857143,
+      "recall": 0.3333333333333333,
+      "f1": 0.45454545454545453,
+      "support": 15
+    },
+    {
+      "label": "딸기",
+      "category": "topping",
+      "precision": 0.9032258064516129,
+      "recall": 1.0,
+      "f1": 0.9491525423728814,
+      "support": 56
+    },
+    {
+      "label": "땅콩",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "레몬",
+      "category": "topping",
+      "precision": 0.95,
+      "recall": 0.9047619047619048,
+      "f1": 0.926829268292683,
+      "support": 21
+    },
+    {
+      "label": "롤케이크",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 3
+    },
+    {
+      "label": "마늘",
+      "category": "menu",
+      "precision": 1.0,
+      "recall": 0.10714285714285714,
+      "f1": 0.1935483870967742,
+      "support": 28
+    },
+    {
+      "label": "마들렌",
+      "category": "menu",
+      "precision": 0.9,
+      "recall": 0.5625,
+      "f1": 0.6923076923076923,
+      "support": 16
+    },
+    {
+      "label": "마시멜로",
+      "category": "topping",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 4
+    },
+    {
+      "label": "마카롱",
+      "category": "menu",
+      "precision": 0.7142857142857143,
+      "recall": 0.45454545454545453,
+      "f1": 0.5555555555555556,
+      "support": 11
+    },
+    {
+      "label": "말차",
+      "category": "topping",
+      "precision": 0.6666666666666666,
+      "recall": 0.8333333333333334,
+      "f1": 0.7407407407407407,
+      "support": 12
+    },
+    {
+      "label": "맘모스빵",
+      "category": "menu",
+      "precision": 1.0,
+      "recall": 0.2222222222222222,
+      "f1": 0.36363636363636365,
+      "support": 9
+    },
+    {
+      "label": "망고",
+      "category": "topping",
+      "precision": 0.7142857142857143,
+      "recall": 1.0,
+      "f1": 0.8333333333333334,
+      "support": 5
+    },
+    {
+      "label": "매콤한",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "머핀",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "모찌",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 6
+    },
+    {
+      "label": "몽블랑",
+      "category": "menu",
+      "precision": 0.8181818181818182,
+      "recall": 0.5,
+      "f1": 0.6206896551724138,
+      "support": 18
+    },
+    {
+      "label": "무화과",
+      "category": "topping",
+      "precision": 1.0,
+      "recall": 0.8888888888888888,
+      "f1": 0.9411764705882353,
+      "support": 18
+    },
+    {
+      "label": "바게트",
+      "category": "menu",
+      "precision": 0.8103448275862069,
+      "recall": 0.8867924528301887,
+      "f1": 0.8468468468468469,
+      "support": 53
+    },
+    {
+      "label": "바나나",
+      "category": "topping",
+      "precision": 0.8333333333333334,
+      "recall": 0.8333333333333334,
+      "f1": 0.8333333333333334,
+      "support": 6
+    },
+    {
+      "label": "바닐라",
+      "category": "topping",
+      "precision": 0.5555555555555556,
+      "recall": 1.0,
+      "f1": 0.7142857142857143,
+      "support": 5
+    },
+    {
+      "label": "바삭한",
+      "category": "texture",
+      "precision": 0.8390804597701149,
+      "recall": 0.9864864864864865,
+      "f1": 0.906832298136646,
+      "support": 74
+    },
+    {
+      "label": "바질",
+      "category": "topping",
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "support": 22
+    },
+    {
+      "label": "베이글",
+      "category": "menu",
+      "precision": 0.92,
+      "recall": 0.8518518518518519,
+      "f1": 0.8846153846153846,
+      "support": 27
+    },
+    {
+      "label": "부드러운",
+      "category": "texture",
+      "precision": 0.7669902912621359,
+      "recall": 0.9404761904761905,
+      "f1": 0.8449197860962567,
+      "support": 84
+    },
+    {
+      "label": "분위기 좋아요",
+      "category": "store",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 7
+    },
+    {
+      "label": "브라우니",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "블루베리",
+      "category": "topping",
+      "precision": 0.7142857142857143,
+      "recall": 0.7142857142857143,
+      "f1": 0.7142857142857143,
+      "support": 7
+    },
+    {
+      "label": "뺑오쇼콜라",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "사과",
+      "category": "topping",
+      "precision": 0.75,
+      "recall": 0.75,
+      "f1": 0.75,
+      "support": 8
+    },
+    {
+      "label": "산도",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 4
+    },
+    {
+      "label": "상큼한",
+      "category": "taste",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "상하이 버터떡",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "새로운",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 9
+    },
+    {
+      "label": "샌드위치",
+      "category": "menu",
+      "precision": 0.7325581395348837,
+      "recall": 0.8873239436619719,
+      "f1": 0.802547770700637,
+      "support": 71
+    },
+    {
+      "label": "소금빵",
+      "category": "menu",
+      "precision": 0.9216300940438872,
+      "recall": 0.98989898989899,
+      "f1": 0.9545454545454546,
+      "support": 297
+    },
+    {
+      "label": "소시지",
+      "category": "topping",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 7
+    },
+    {
+      "label": "수플레",
+      "category": "menu",
+      "precision": 1.0,
+      "recall": 0.3333333333333333,
+      "f1": 0.5,
+      "support": 3
+    },
+    {
+      "label": "스콘",
+      "category": "menu",
+      "precision": 0.7619047619047619,
+      "recall": 0.7272727272727273,
+      "f1": 0.7441860465116279,
+      "support": 22
+    },
+    {
+      "label": "식빵",
+      "category": "menu",
+      "precision": 0.8165137614678899,
+      "recall": 0.9081632653061225,
+      "f1": 0.8599033816425121,
+      "support": 98
+    },
+    {
+      "label": "앙버터",
+      "category": "topping",
+      "precision": 0.625,
+      "recall": 1.0,
+      "f1": 0.7692307692307693,
+      "support": 10
+    },
+    {
+      "label": "애견동반",
+      "category": "store",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1
+    },
+    {
+      "label": "얼그레이",
+      "category": "topping",
+      "precision": 0.8,
+      "recall": 0.8,
+      "f1": 0.8,
+      "support": 10
+    },
+    {
+      "label": "에그타르트",
+      "category": "menu",
+      "precision": 0.7611940298507462,
+      "recall": 0.9622641509433962,
+      "f1": 0.85,
+      "support": 53
+    },
+    {
+      "label": "오렌지",
+      "category": "topping",
+      "precision": 1.0,
+      "recall": 0.75,
+      "f1": 0.8571428571428571,
+      "support": 8
+    },
+    {
+      "label": "올리브",
+      "category": "menu",
+      "precision": 1.0,
+      "recall": 0.09090909090909091,
+      "f1": 0.16666666666666666,
+      "support": 11
+    },
+    {
+      "label": "우유 크림",
+      "category": "topping",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 3
+    },
+    {
+      "label": "유행 중",
+      "category": "store",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 8
+    },
+    {
+      "label": "인기",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 25
+    },
+    {
+      "label": "인기 메뉴",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 0
+    },
+    {
+      "label": "자몽",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1
+    },
+    {
+      "label": "재방문 의사",
+      "category": "store",
+      "precision": 0.6,
+      "recall": 0.4166666666666667,
+      "f1": 0.4918032786885246,
+      "support": 36
+    },
+    {
+      "label": "주차 가능",
+      "category": "store",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 8
+    },
+    {
+      "label": "짭짤한",
+      "category": "taste",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 5
+    },
+    {
+      "label": "쫀득쿠키",
+      "category": "menu",
+      "precision": 0.9642857142857143,
+      "recall": 0.84375,
+      "f1": 0.9,
+      "support": 32
+    },
+    {
+      "label": "쫀득한",
+      "category": "texture",
+      "precision": 0.9302325581395349,
+      "recall": 0.8333333333333334,
+      "f1": 0.8791208791208791,
+      "support": 48
+    },
+    {
+      "label": "쫄깃한",
+      "category": "texture",
+      "precision": 0.82,
+      "recall": 0.8723404255319149,
+      "f1": 0.845360824742268,
+      "support": 47
+    },
+    {
+      "label": "체리",
+      "category": "topping",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "초코맛",
+      "category": "topping",
+      "precision": 0.9365079365079365,
+      "recall": 0.9365079365079365,
+      "f1": 0.9365079365079365,
+      "support": 63
+    },
+    {
+      "label": "초코크림",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "촉촉한",
+      "category": "texture",
+      "precision": 0.8115942028985508,
+      "recall": 0.9655172413793104,
+      "f1": 0.8818897637795275,
+      "support": 58
+    },
+    {
+      "label": "치아바타",
+      "category": "menu",
+      "precision": 0.7608695652173914,
+      "recall": 0.9722222222222222,
+      "f1": 0.8536585365853658,
+      "support": 36
+    },
+    {
+      "label": "치즈",
+      "category": "topping",
+      "precision": 0.9172932330827067,
+      "recall": 0.991869918699187,
+      "f1": 0.953125,
+      "support": 123
+    },
+    {
+      "label": "친절해요",
+      "category": "store",
+      "precision": 0.6410256410256411,
+      "recall": 0.6944444444444444,
+      "f1": 0.6666666666666666,
+      "support": 36
+    },
+    {
+      "label": "카다이프",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 7
+    },
+    {
+      "label": "커스터드",
+      "category": "topping",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 4
+    },
+    {
+      "label": "케이크",
+      "category": "menu",
+      "precision": 0.9148936170212766,
+      "recall": 0.9772727272727273,
+      "f1": 0.945054945054945,
+      "support": 176
+    },
+    {
+      "label": "쾌적한 공간",
+      "category": "store",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 0
+    },
+    {
+      "label": "쿠키",
+      "category": "menu",
+      "precision": 0.7789473684210526,
+      "recall": 0.925,
+      "f1": 0.8457142857142858,
+      "support": 80
+    },
+    {
+      "label": "크로와상",
+      "category": "menu",
+      "precision": 0.8372093023255814,
+      "recall": 1.0,
+      "f1": 0.9113924050632911,
+      "support": 36
+    },
+    {
+      "label": "크룽지",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1
+    },
+    {
+      "label": "크림",
+      "category": "menu",
+      "precision": 0.6886446886446886,
+      "recall": 0.9306930693069307,
+      "f1": 0.791578947368421,
+      "support": 202
+    },
+    {
+      "label": "크림치즈",
+      "category": "topping",
+      "precision": 0.7540983606557377,
+      "recall": 0.9787234042553191,
+      "f1": 0.8518518518518519,
+      "support": 47
+    },
+    {
+      "label": "타르트",
+      "category": "menu",
+      "precision": 0.9859154929577465,
+      "recall": 0.958904109589041,
+      "f1": 0.9722222222222222,
+      "support": 73
+    },
+    {
+      "label": "파운드",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 8
+    },
+    {
+      "label": "파이",
+      "category": "menu",
+      "precision": 0.8165137614678899,
+      "recall": 0.9368421052631579,
+      "f1": 0.8725490196078431,
+      "support": 95
+    },
+    {
+      "label": "페스츄리",
+      "category": "menu",
+      "precision": 1.0,
+      "recall": 0.3888888888888889,
+      "f1": 0.56,
+      "support": 18
+    },
+    {
+      "label": "포도",
+      "category": "topping",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1
+    },
+    {
+      "label": "폭신한",
+      "category": "texture",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 9
+    },
+    {
+      "label": "푸딩",
+      "category": "menu",
+      "precision": 0.5909090909090909,
+      "recall": 0.8666666666666667,
+      "f1": 0.7027027027027027,
+      "support": 15
+    },
+    {
+      "label": "프레첼",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 9
+    },
+    {
+      "label": "프렌치토스트",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "피스타치오",
+      "category": "topping",
+      "precision": 0.8666666666666667,
+      "recall": 1.0,
+      "f1": 0.9285714285714286,
+      "support": 13
+    },
+    {
+      "label": "피스타치오 크림",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "피칸",
+      "category": "topping",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 0
+    },
+    {
+      "label": "핫플레이스",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 0
+    },
+    {
+      "label": "휘낭시에",
+      "category": "menu",
+      "precision": 0.6774193548387096,
+      "recall": 0.9333333333333333,
+      "f1": 0.7850467289719626,
+      "support": 45
+    }
+  ],
+  "top_f1": [
+    {
+      "label": "바질",
+      "category": "topping",
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "support": 22
+    },
+    {
+      "label": "타르트",
+      "category": "menu",
+      "precision": 0.9859154929577465,
+      "recall": 0.958904109589041,
+      "f1": 0.9722222222222222,
+      "support": 73
+    },
+    {
+      "label": "소금빵",
+      "category": "menu",
+      "precision": 0.9216300940438872,
+      "recall": 0.98989898989899,
+      "f1": 0.9545454545454546,
+      "support": 297
+    },
+    {
+      "label": "치즈",
+      "category": "topping",
+      "precision": 0.9172932330827067,
+      "recall": 0.991869918699187,
+      "f1": 0.953125,
+      "support": 123
+    },
+    {
+      "label": "딸기",
+      "category": "topping",
+      "precision": 0.9032258064516129,
+      "recall": 1.0,
+      "f1": 0.9491525423728814,
+      "support": 56
+    },
+    {
+      "label": "케이크",
+      "category": "menu",
+      "precision": 0.9148936170212766,
+      "recall": 0.9772727272727273,
+      "f1": 0.945054945054945,
+      "support": 176
+    },
+    {
+      "label": "무화과",
+      "category": "topping",
+      "precision": 1.0,
+      "recall": 0.8888888888888888,
+      "f1": 0.9411764705882353,
+      "support": 18
+    },
+    {
+      "label": "초코맛",
+      "category": "topping",
+      "precision": 0.9365079365079365,
+      "recall": 0.9365079365079365,
+      "f1": 0.9365079365079365,
+      "support": 63
+    },
+    {
+      "label": "피스타치오",
+      "category": "topping",
+      "precision": 0.8666666666666667,
+      "recall": 1.0,
+      "f1": 0.9285714285714286,
+      "support": 13
+    },
+    {
+      "label": "레몬",
+      "category": "topping",
+      "precision": 0.95,
+      "recall": 0.9047619047619048,
+      "f1": 0.926829268292683,
+      "support": 21
+    },
+    {
+      "label": "크로와상",
+      "category": "menu",
+      "precision": 0.8372093023255814,
+      "recall": 1.0,
+      "f1": 0.9113924050632911,
+      "support": 36
+    },
+    {
+      "label": "바삭한",
+      "category": "texture",
+      "precision": 0.8390804597701149,
+      "recall": 0.9864864864864865,
+      "f1": 0.906832298136646,
+      "support": 74
+    },
+    {
+      "label": "쫀득쿠키",
+      "category": "menu",
+      "precision": 0.9642857142857143,
+      "recall": 0.84375,
+      "f1": 0.9,
+      "support": 32
+    },
+    {
+      "label": "베이글",
+      "category": "menu",
+      "precision": 0.92,
+      "recall": 0.8518518518518519,
+      "f1": 0.8846153846153846,
+      "support": 27
+    },
+    {
+      "label": "고구마",
+      "category": "topping",
+      "precision": 0.8333333333333334,
+      "recall": 0.9375,
+      "f1": 0.8823529411764706,
+      "support": 16
+    },
+    {
+      "label": "촉촉한",
+      "category": "texture",
+      "precision": 0.8115942028985508,
+      "recall": 0.9655172413793104,
+      "f1": 0.8818897637795275,
+      "support": 58
+    },
+    {
+      "label": "쫀득한",
+      "category": "texture",
+      "precision": 0.9302325581395349,
+      "recall": 0.8333333333333334,
+      "f1": 0.8791208791208791,
+      "support": 48
+    },
+    {
+      "label": "파이",
+      "category": "menu",
+      "precision": 0.8165137614678899,
+      "recall": 0.9368421052631579,
+      "f1": 0.8725490196078431,
+      "support": 95
+    },
+    {
+      "label": "식빵",
+      "category": "menu",
+      "precision": 0.8165137614678899,
+      "recall": 0.9081632653061225,
+      "f1": 0.8599033816425121,
+      "support": 98
+    },
+    {
+      "label": "오렌지",
+      "category": "topping",
+      "precision": 1.0,
+      "recall": 0.75,
+      "f1": 0.8571428571428571,
+      "support": 8
+    }
+  ],
+  "bottom_f1": [
+    {
+      "label": "인기 메뉴",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 0
+    },
+    {
+      "label": "쾌적한 공간",
+      "category": "store",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 0
+    },
+    {
+      "label": "피칸",
+      "category": "topping",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 0
+    },
+    {
+      "label": "핫플레이스",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 0
+    },
+    {
+      "label": "애견동반",
+      "category": "store",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1
+    },
+    {
+      "label": "자몽",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1
+    },
+    {
+      "label": "크룽지",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1
+    },
+    {
+      "label": "포도",
+      "category": "topping",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1
+    },
+    {
+      "label": "구운",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "땅콩",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "매콤한",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "머핀",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "브라우니",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "뺑오쇼콜라",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "상큼한",
+      "category": "taste",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "상하이 버터떡",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "체리",
+      "category": "topping",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "초코크림",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "프렌치토스트",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    },
+    {
+      "label": "피스타치오 크림",
+      "category": "menu",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 2
+    }
+  ],
+  "top_support": [
+    {
+      "label": "소금빵",
+      "category": "menu",
+      "precision": 0.9216300940438872,
+      "recall": 0.98989898989899,
+      "f1": 0.9545454545454546,
+      "support": 297
+    },
+    {
+      "label": "크림",
+      "category": "menu",
+      "precision": 0.6886446886446886,
+      "recall": 0.9306930693069307,
+      "f1": 0.791578947368421,
+      "support": 202
+    },
+    {
+      "label": "케이크",
+      "category": "menu",
+      "precision": 0.9148936170212766,
+      "recall": 0.9772727272727273,
+      "f1": 0.945054945054945,
+      "support": 176
+    },
+    {
+      "label": "치즈",
+      "category": "topping",
+      "precision": 0.9172932330827067,
+      "recall": 0.991869918699187,
+      "f1": 0.953125,
+      "support": 123
+    },
+    {
+      "label": "식빵",
+      "category": "menu",
+      "precision": 0.8165137614678899,
+      "recall": 0.9081632653061225,
+      "f1": 0.8599033816425121,
+      "support": 98
+    },
+    {
+      "label": "고소한",
+      "category": "taste",
+      "precision": 0.881578947368421,
+      "recall": 0.6907216494845361,
+      "f1": 0.7745664739884393,
+      "support": 97
+    },
+    {
+      "label": "파이",
+      "category": "menu",
+      "precision": 0.8165137614678899,
+      "recall": 0.9368421052631579,
+      "f1": 0.8725490196078431,
+      "support": 95
+    },
+    {
+      "label": "부드러운",
+      "category": "texture",
+      "precision": 0.7669902912621359,
+      "recall": 0.9404761904761905,
+      "f1": 0.8449197860962567,
+      "support": 84
+    },
+    {
+      "label": "쿠키",
+      "category": "menu",
+      "precision": 0.7789473684210526,
+      "recall": 0.925,
+      "f1": 0.8457142857142858,
+      "support": 80
+    },
+    {
+      "label": "바삭한",
+      "category": "texture",
+      "precision": 0.8390804597701149,
+      "recall": 0.9864864864864865,
+      "f1": 0.906832298136646,
+      "support": 74
+    },
+    {
+      "label": "타르트",
+      "category": "menu",
+      "precision": 0.9859154929577465,
+      "recall": 0.958904109589041,
+      "f1": 0.9722222222222222,
+      "support": 73
+    },
+    {
+      "label": "샌드위치",
+      "category": "menu",
+      "precision": 0.7325581395348837,
+      "recall": 0.8873239436619719,
+      "f1": 0.802547770700637,
+      "support": 71
+    },
+    {
+      "label": "초코맛",
+      "category": "topping",
+      "precision": 0.9365079365079365,
+      "recall": 0.9365079365079365,
+      "f1": 0.9365079365079365,
+      "support": 63
+    },
+    {
+      "label": "촉촉한",
+      "category": "texture",
+      "precision": 0.8115942028985508,
+      "recall": 0.9655172413793104,
+      "f1": 0.8818897637795275,
+      "support": 58
+    },
+    {
+      "label": "딸기",
+      "category": "topping",
+      "precision": 0.9032258064516129,
+      "recall": 1.0,
+      "f1": 0.9491525423728814,
+      "support": 56
+    },
+    {
+      "label": "바게트",
+      "category": "menu",
+      "precision": 0.8103448275862069,
+      "recall": 0.8867924528301887,
+      "f1": 0.8468468468468469,
+      "support": 53
+    },
+    {
+      "label": "에그타르트",
+      "category": "menu",
+      "precision": 0.7611940298507462,
+      "recall": 0.9622641509433962,
+      "f1": 0.85,
+      "support": 53
+    },
+    {
+      "label": "쫀득한",
+      "category": "texture",
+      "precision": 0.9302325581395349,
+      "recall": 0.8333333333333334,
+      "f1": 0.8791208791208791,
+      "support": 48
+    },
+    {
+      "label": "쫄깃한",
+      "category": "texture",
+      "precision": 0.82,
+      "recall": 0.8723404255319149,
+      "f1": 0.845360824742268,
+      "support": 47
+    },
+    {
+      "label": "크림치즈",
+      "category": "topping",
+      "precision": 0.7540983606557377,
+      "recall": 0.9787234042553191,
+      "f1": 0.8518518518518519,
+      "support": 47
+    }
+  ]
+}
