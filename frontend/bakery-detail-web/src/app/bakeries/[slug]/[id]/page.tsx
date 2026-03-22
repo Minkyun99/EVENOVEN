@@ -27,27 +27,34 @@ export async function generateMetadata({
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
   const canonical = `${siteUrl}/bakeries/${bakery.slug}/${bakery.id}`;
 
+  const address =
+    bakery.roadAddress || bakery.jibunAddress || "주소 정보 없음";
+
+  const keywordText = bakery.keywordDetails
+    ? Object.keys(bakery.keywordDetails).join(", ")
+    : "";
+
+  const description =
+    `${bakery.name}의 위치, 운영시간, 대표 메뉴와 리뷰를 확인해보세요.` +
+    (address ? ` 주소: ${address}.` : "") +
+    (keywordText ? ` 대표 키워드: ${keywordText}.` : "");
+
   return {
     title: `${bakery.name} | EvenOven`,
-    description:
-      bakery.description ||
-      `${bakery.name}의 위치, 운영시간, 대표 메뉴와 리뷰를 확인해보세요.`,
+    description,
     alternates: {
       canonical,
     },
     openGraph: {
       title: `${bakery.name} | EvenOven`,
-      description:
-        bakery.description ||
-        `${bakery.name}의 위치, 운영시간, 대표 메뉴와 리뷰를 확인해보세요.`,
+      description,
       url: canonical,
-      images: bakery.images?.length ? [bakery.images[0]] : [],
     },
   };
 }
 
 export default async function BakeryPage({ params }: Props) {
-  const { id, slug } = await params;
+  const { id } = await params;
 
   const [bakery, currentUser, reviews] = await Promise.all([
     getBakery(id),
@@ -57,17 +64,8 @@ export default async function BakeryPage({ params }: Props) {
 
   if (!bakery) notFound();
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
-  const reactAppUrl =
-    process.env.NEXT_PUBLIC_REACT_APP_URL || "http://localhost:5173";
-
-  const currentDetailUrl = `${siteUrl}/bakeries/${slug}/${id}`;
-
-  const reviewWriteUrl =
-    `${reactAppUrl}/review/write` +
-    `?bakeryId=${encodeURIComponent(String(bakery.id))}` +
-    `&bakeryName=${encodeURIComponent(bakery.name)}` +
-    `&redirect=${encodeURIComponent(currentDetailUrl)}`;
+  const address =
+    bakery.roadAddress || bakery.jibunAddress || "주소 정보 없음";
 
   return (
     <>
@@ -78,14 +76,21 @@ export default async function BakeryPage({ params }: Props) {
             "@context": "https://schema.org",
             "@type": "Bakery",
             name: bakery.name,
-            address: bakery.address,
+            address,
             telephone: bakery.phone,
-            image: bakery.images?.[0],
-            description: bakery.description,
+            url: bakery.url,
+            geo:
+              typeof bakery.latitude === "number" &&
+              typeof bakery.longitude === "number"
+                ? {
+                    "@type": "GeoCoordinates",
+                    latitude: bakery.latitude,
+                    longitude: bakery.longitude,
+                  }
+                : undefined,
           }),
         }}
       />
-
 
       <BakeryDetailReceipt
         bakery={bakery}

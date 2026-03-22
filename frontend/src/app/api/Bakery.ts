@@ -1,13 +1,10 @@
-// src/api/Bakery.ts
 import { buildAuthHeaders } from "./Common";
-import type { BakeryDetail } from "../types/Bakery";
+import type { ApiResponse, BakeryDetail } from "../types/Bakery";
 
 export const fetchBakeryDetail = async (
-  id: number | string,
-  slug?: string
+  id: string
 ): Promise<BakeryDetail> => {
-  const query = slug ? `?slug=${encodeURIComponent(slug)}` : "";
-  const response = await fetch(`/api/v1/bakeries/${id}${query}`, {
+  const response = await fetch(`/api/v1/bakeries/${id}`, {
     method: "GET",
     headers: buildAuthHeaders(),
   });
@@ -16,18 +13,6 @@ export const fetchBakeryDetail = async (
     throw new Error("빵집 상세 정보 불러오기 실패");
   }
 
-  return response.json();
-};
-
-export const fetchBakeryList = async (): Promise<BakeryDetail[]> => {
-  const response = await fetch("/api/v1/bakeries", {
-    method: "GET",
-    headers: buildAuthHeaders(),
-  });
-
-  if (!response.ok) {
-    throw new Error("빵집 목록 불러오기 실패");
-  }
-
-  return response.json();
+  const json: ApiResponse<BakeryDetail> = await response.json();
+  return json.data;
 };

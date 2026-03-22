@@ -1,0 +1,434 @@
+{
+  "added_new": {
+    "menu": [
+      "두바이초콜릿",
+      "연탄빵",
+      "코코넛연탄빵",
+      "훗카이도 스노우볼",
+      "땅콩빵",
+      "까먹는 바나나 모양빵",
+      "두바이 빵",
+      "튀김소보로",
+      "딸기시루",
+      "생망고 위에 그릭요거트",
+      "호랑이 바나나 글라세",
+      "물방울떡",
+      "쑥인절미",
+      "쑥개떡",
+      "진해땅콩빵"
+    ],
+    "taste": [],
+    "texture": [],
+    "topping": [
+      "자몽 알갱이",
+      "카다이프",
+      "카이막"
+    ],
+    "store": []
+  },
+  "mapped_to_base": {
+    "menu": [
+      {
+        "candidate": "상하이 버터떡",
+        "mapped_to": "상하이 버터떡"
+      },
+      {
+        "candidate": "두쫀쿠",
+        "mapped_to": "쫀득쿠키"
+      },
+      {
+        "candidate": "크로와상모찌",
+        "mapped_to": "크로와상"
+      },
+      {
+        "candidate": "사워도우",
+        "mapped_to": "치아바타"
+      },
+      {
+        "candidate": "치아바타",
+        "mapped_to": "치아바타"
+      },
+      {
+        "candidate": "바나나 빵",
+        "mapped_to": "바나나"
+      },
+      {
+        "candidate": "두바이 초콜릿",
+        "mapped_to": "초콜릿"
+      },
+      {
+        "candidate": "쫀득 쿠키",
+        "mapped_to": "쿠키"
+      },
+      {
+        "candidate": "토스티",
+        "mapped_to": "프렌치토스트"
+      },
+      {
+        "candidate": "초코버터샌드위치",
+        "mapped_to": "앙버터"
+      },
+      {
+        "candidate": "버터떡",
+        "mapped_to": "앙버터"
+      },
+      {
+        "candidate": "초코바게트",
+        "mapped_to": "바게트"
+      },
+      {
+        "candidate": "앙버터",
+        "mapped_to": "앙버터"
+      }
+    ],
+    "taste": [
+      {
+        "candidate": "고소한",
+        "mapped_to": "고소한"
+      },
+      {
+        "candidate": "달콤한",
+        "mapped_to": "달콤한"
+      },
+      {
+        "candidate": "달달한",
+        "mapped_to": "달콤한"
+      },
+      {
+        "candidate": "진한",
+        "mapped_to": "진한"
+      },
+      {
+        "candidate": "짭짤한",
+        "mapped_to": "짭짤한"
+      },
+      {
+        "candidate": "상큼한",
+        "mapped_to": "상큼한"
+      }
+    ],
+    "texture": [
+      {
+        "candidate": "겉바속촉",
+        "mapped_to": "겉바속촉"
+      },
+      {
+        "candidate": "쫄깃한",
+        "mapped_to": "쫀득한"
+      },
+      {
+        "candidate": "바삭한",
+        "mapped_to": "바삭한"
+      },
+      {
+        "candidate": "쫀득한",
+        "mapped_to": "쫀득한"
+      },
+      {
+        "candidate": "부드러운",
+        "mapped_to": "부드러운"
+      },
+      {
+        "candidate": "바삭쫀득",
+        "mapped_to": "바삭한"
+      },
+      {
+        "candidate": "쫄깃쫄깃한",
+        "mapped_to": "쫄깃한"
+      },
+      {
+        "candidate": "바삭",
+        "mapped_to": "바삭한"
+      },
+      {
+        "candidate": "촉촉한",
+        "mapped_to": "촉촉한"
+      }
+    ],
+    "topping": [
+      {
+        "candidate": "올리브 딥 소스",
+        "mapped_to": "바질"
+      },
+      {
+        "candidate": "커스터드",
+        "mapped_to": "커스터드"
+      },
+      {
+        "candidate": "크림치즈",
+        "mapped_to": "크림치즈"
+      },
+      {
+        "candidate": "피칸",
+        "mapped_to": "피칸"
+      },
+      {
+        "candidate": "피스타치오 페이스트",
+        "mapped_to": "피스타치오"
+      },
+      {
+        "candidate": "마시멜로",
+        "mapped_to": "초코"
+      },
+      {
+        "candidate": "그릭요거트",
+        "mapped_to": "치즈"
+      },
+      {
+        "candidate": "코누 초코",
+        "mapped_to": "초코"
+      },
+      {
+        "candidate": "말차",
+        "mapped_to": "말차"
+      },
+      {
+        "candidate": "글라세 코팅",
+        "mapped_to": "쏠티카라멜"
+      },
+      {
+        "candidate": "마시멜로우",
+        "mapped_to": "초코"
+      },
+      {
+        "candidate": "피스타치오",
+        "mapped_to": "피스타치오"
+      },
+      {
+        "candidate": "생망고",
+        "mapped_to": "망고"
+      },
+      {
+        "candidate": "피스타치오 카다이프 면",
+        "mapped_to": "피스타치오"
+      },
+      {
+        "candidate": "코코아 번",
+        "mapped_to": "초코"
+      }
+    ],
+    "store": [
+      {
+        "candidate": "빵굽는집",
+        "mapped_to": "None"
+      }
+    ]
+  },
+  "rejected": {
+    "menu": [
+      {
+        "candidate": "몬가",
+        "reason": "gemini_validation_error: Expecting ',' delimiter: line 6 column 17 (char 115)"
+      },
+      {
+        "candidate": "수건케이크",
+        "reason": "수건 케이크는 실제 메뉴명이 아니며, 특정 빵이나 케이크 종류를 지칭하는 용어가 아니므로 메뉴 카테고리로 적합하지 않습니다. 해당 키워드는 단순히 '수건'이라는 사물과 '케이크'라는 단어를 조합한 것으로 보입니다."
+      },
+      {
+        "candidate": "마시멜루우피",
+        "reason": "ingredient_like_menu"
+      }
+    ],
+    "taste": [],
+    "texture": [],
+    "topping": [],
+    "store": [
+      {
+        "candidate": "오도막베이커리",
+        "reason": "일반 명사이므로 베이커리 이름으로 볼 수 있습니다. 그러나 '오도막'이라는 단어 자체로는 구체적인 베이커리 메뉴나 특징을 나타내지 않으며, 맥락이 주어지지 않으면 신규 키워드로 판단하기 어렵습니다. '오도막 베이커리'라는 고유 상호명으로 사용될 가능성이 높지만, 제공된 기존 키워드 목록에는 'store' 카테고리에 해당하는 매장 특징 키워드만 포함되어 있어, '오도막 베이커리'가 이러한 특징을 나타내는지는 판단할 수 없습니다. 따라서 신규 키워드 후보로 부적절하며, 'store' 카테고리로 분류하기에는 명확한 근거가 부족합니다."
+      },
+      {
+        "candidate": "인더매스",
+        "reason": "인더매스는 특정 매장을 지칭하는 고유명사로 보이며, 베이커리 메뉴, 맛, 식감, 토핑과 직접적인 관련이 없습니다. 'store' 카테고리에 포함되기에는 매장 자체의 특징을 설명하는 키워드가 아닙니다."
+      },
+      {
+        "candidate": "알콩달콩",
+        "reason": "알콩달콩은 베이커리 메뉴나 특징과 직접적인 관련이 없는 감성적인 표현으로, 매장 특징을 나타내는 키워드로 부적절합니다."
+      },
+      {
+        "candidate": "이마트",
+        "reason": "이마트는 베이커리 메뉴나 특징과 직접적인 관련이 없는 일반적인 마트 이름이므로 베이커리 키워드로 부적절합니다."
+      },
+      {
+        "candidate": "빵공방",
+        "reason": "not_store_feature"
+      },
+      {
+        "candidate": "베르",
+        "reason": "베르는 베이커리 메뉴나 맛, 식감, 토핑과는 관련이 없는 단어이며, 기존 store 키워드와도 연관성이 낮아 신규 키워드로 적절하지 않습니다."
+      },
+      {
+        "candidate": "밀빛",
+        "reason": "밀빛은 빵집 이름의 일부로 사용될 수 있으나, 단독으로는 매장 특징을 나타내는 '친절해요'와 유사한 의미를 가집니다."
+      },
+      {
+        "candidate": "CU편의점",
+        "reason": "CU편의점은 베이커리 메뉴나 맛, 식감, 토핑에 대한 키워드가 아니며, 매장 특징을 나타내는 키워드도 아닙니다. 특정 편의점 브랜드명으로 베이커리 관련성이 부족하여 부적절합니다."
+      },
+      {
+        "candidate": "압구정 로데오",
+        "reason": "압구정 로데오'는 매장의 위치를 나타내는 지역명으로, 매장 특징을 나타내는 store 카테고리에 부합하지 않습니다."
+      },
+      {
+        "candidate": "홍대 연남",
+        "reason": "홍대 연남은 지역명으로, 베이커리 메뉴, 맛, 식감, 토핑, 매장 특징 등과 직접적인 관련이 없어 키워드로 부적절합니다."
+      },
+      {
+        "candidate": "부천",
+        "reason": "키워드는 '부천'으로 베이커리 메뉴, 맛, 식감, 토핑과 관련성이 낮고, store 카테고리에 포함될 만한 매장 특징을 나타내지 않습니다. 지역명은 베이커리 관련 키워드로 부적절합니다."
+      },
+      {
+        "candidate": "수유역",
+        "reason": "지역명은 베이커리 메뉴나 특징과 관련이 없어 부적절합니다."
+      },
+      {
+        "candidate": "서울",
+        "reason": "지역명은 매장 특징을 나타내는 키워드로 적절하지 않습니다."
+      }
+    ]
+  },
+  "reclassified": [
+    {
+      "keyword": "올리브 딥 소스",
+      "from": "menu",
+      "to": "topping"
+    },
+    {
+      "keyword": "자몽 알갱이",
+      "from": "menu",
+      "to": "topping"
+    },
+    {
+      "keyword": "버터떡",
+      "from": "topping",
+      "to": "menu"
+    },
+    {
+      "keyword": "초코바게트",
+      "from": "topping",
+      "to": "menu"
+    },
+    {
+      "keyword": "앙버터",
+      "from": "topping",
+      "to": "menu"
+    },
+    {
+      "keyword": "진해땅콩빵",
+      "from": "store",
+      "to": "menu"
+    }
+  ],
+  "alias_added": {
+    "menu": [
+      {
+        "alias": "두쫀쿠",
+        "canonical": "쫀득쿠키"
+      },
+      {
+        "alias": "크로와상모찌",
+        "canonical": "크로와상"
+      },
+      {
+        "alias": "사워도우",
+        "canonical": "치아바타"
+      },
+      {
+        "alias": "바나나 빵",
+        "canonical": "바나나"
+      },
+      {
+        "alias": "두바이 초콜릿",
+        "canonical": "초콜릿"
+      },
+      {
+        "alias": "쫀득 쿠키",
+        "canonical": "쿠키"
+      },
+      {
+        "alias": "토스티",
+        "canonical": "프렌치토스트"
+      },
+      {
+        "alias": "초코버터샌드위치",
+        "canonical": "앙버터"
+      },
+      {
+        "alias": "버터떡",
+        "canonical": "앙버터"
+      },
+      {
+        "alias": "초코바게트",
+        "canonical": "바게트"
+      }
+    ],
+    "taste": [
+      {
+        "alias": "달달한",
+        "canonical": "달콤한"
+      }
+    ],
+    "texture": [
+      {
+        "alias": "쫄깃한",
+        "canonical": "쫀득한"
+      },
+      {
+        "alias": "바삭쫀득",
+        "canonical": "바삭한"
+      },
+      {
+        "alias": "쫄깃쫄깃한",
+        "canonical": "쫄깃한"
+      }
+    ],
+    "topping": [
+      {
+        "alias": "올리브 딥 소스",
+        "canonical": "바질"
+      },
+      {
+        "alias": "피스타치오 페이스트",
+        "canonical": "피스타치오"
+      },
+      {
+        "alias": "마시멜로",
+        "canonical": "초코"
+      },
+      {
+        "alias": "그릭요거트",
+        "canonical": "치즈"
+      },
+      {
+        "alias": "코누 초코",
+        "canonical": "초코"
+      },
+      {
+        "alias": "글라세 코팅",
+        "canonical": "쏠티카라멜"
+      },
+      {
+        "alias": "마시멜로우",
+        "canonical": "초코"
+      },
+      {
+        "alias": "생망고",
+        "canonical": "망고"
+      },
+      {
+        "alias": "피스타치오 카다이프 면",
+        "canonical": "피스타치오"
+      },
+      {
+        "alias": "코코아 번",
+        "canonical": "초코"
+      }
+    ],
+    "store": [
+      {
+        "alias": "빵굽는집",
+        "canonical": "None"
+      }
+    ]
+  }
+}

@@ -4,7 +4,6 @@ import { buildBakeryDetailUrl } from "./bakeries";
 export const goToBakeryDetail = (
   bakery: Bakery,
   options?: {
-    index?: number;
     baseUrl?: string;
     onBeforeNavigate?: (bakery: Bakery) => void;
   }
@@ -18,6 +17,6 @@ export const goToBakeryDetail = (
     options.onBeforeNavigate(bakery);
   }
 
-  const url = buildBakeryDetailUrl(baseUrl, bakery, options?.index);
+  const url = buildBakeryDetailUrl(baseUrl, bakery);
   window.location.href = url;
 };
