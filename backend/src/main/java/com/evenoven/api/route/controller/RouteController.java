@@ -3,32 +3,36 @@ package com.evenoven.api.route.controller;
 import com.evenoven.api.global.response.ApiResponse;
 import com.evenoven.api.route.dto.request.RouteRequest;
 import com.evenoven.api.route.dto.response.RouteResponse;
+import com.evenoven.api.route.service.RouteService;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.media.Content;
-import io.swagger.v3.oas.annotations.media.Schema;
-import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @Tag(name = "Route", description = "루트 API")
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api/v1/routes")
 public class RouteController {
+
+    private final RouteService routeService;
+
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
             summary = "AI 추천 루트 저장(생성)",
             description = """
                 AI 추천 또는 사용자가 구성한 빵집 루트를 저장합니다.
-                                
+
                 ### 제약사항
                 - 인증이 필요합니다.
                 - bakeryIds는 루트에 포함할 빵집 UUID 목록입니다.
                 - title은 최대 50자입니다.
                 - bakeryIds는 최소 1개 이상, 최대 15개까지 가능합니다.
-                                
+
                 ### 에러 코드
                 | HTTP 상태 | 에러 코드 | 설명 |
                 |---|---|---|
@@ -39,19 +43,21 @@ public class RouteController {
                 | 500 | COMMON_INTERNAL_SERVER_ERROR | 서버 내부 오류 |
                 """
     )
-    @PostMapping()
+    @PostMapping
     public ResponseEntity<ApiResponse<RouteResponse>> createRoute(
-            @RequestBody RouteRequest request
+            @RequestAttribute("userId") Long userId,
+            @Valid @RequestBody RouteRequest request
     ) {
-        return ResponseEntity.status(HttpStatus.CREATED).build();  // 201로 성공하게 구현하기
+        RouteResponse response = routeService.createRoute(userId, request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(response));
     }
 
     @Operation(summary = "루트 상세 조회", description = """
             특정 루트의 상세 정보를 조회합니다.
-                        
+
             ### 제약사항
             - routeId는 존재하는 루트 ID여야 합니다.
-                        
+
             ### 에러 코드
             | HTTP 상태 | 에러 코드 | 설명 |
             |---|---|---|
@@ -60,17 +66,18 @@ public class RouteController {
             """)
     @GetMapping("/{routeId}")
     public ResponseEntity<ApiResponse<RouteResponse>> getRouteDetail(@PathVariable Long routeId) {
-        return ResponseEntity.ok().build();
+        RouteResponse response = routeService.getRouteDetail(routeId);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "루트 수정", description = """
             기존 루트를 수정합니다.
-                        
+
             ### 제약사항
             - 인증이 필요합니다.
             - 본인이 생성한 루트만 수정할 수 있습니다.
-                        
+
             ### 에러 코드
             | HTTP 상태 | 에러 코드 | 설명 |
             |---|---|---|
@@ -81,19 +88,22 @@ public class RouteController {
             """)
     @PatchMapping("/{routeId}")
     public ResponseEntity<ApiResponse<RouteResponse>> updateRoute(
-            @RequestBody RouteRequest request,
-            @PathVariable Long routeId) {
-        return ResponseEntity.ok().build();
+            @RequestAttribute("userId") Long userId,
+            @Valid @RequestBody RouteRequest request,
+            @PathVariable Long routeId
+    ) {
+        RouteResponse response = routeService.updateRoute(userId, routeId, request);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "루트 삭제", description = """
             기존 루트를 삭제합니다.
-                        
+
             ### 제약사항
             - 인증이 필요합니다.
             - 본인이 생성한 루트만 삭제할 수 있습니다.
-                        
+
             ### 에러 코드
             | HTTP 상태 | 에러 코드 | 설명 |
             |---|---|---|
@@ -103,7 +113,11 @@ public class RouteController {
             | 500 | COMMON_INTERNAL_SERVER_ERROR | 서버 내부 오류 |
             """)
     @DeleteMapping("/{routeId}")
-    public ResponseEntity<ApiResponse<Void>> deleteRoute(@PathVariable Long routeId) {
-        return ResponseEntity.ok().build();
+    public ResponseEntity<ApiResponse<Void>> deleteRoute(
+            @RequestAttribute("userId") Long userId,
+            @PathVariable Long routeId
+    ) {
+        routeService.deleteRoute(userId, routeId);
+        return ResponseEntity.ok(ApiResponse.success(null));
     }
 }
