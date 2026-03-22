@@ -1,34 +1,12 @@
 "use client";
 
-import type { CurrentUser } from "../../types/auth";
 import type { ReviewSummary } from "../../types/review";
 
 type ReviewItemProps = {
   review: ReviewSummary;
-  currentUser: CurrentUser | null;
-  redirectUrl: string;
 };
 
-export default function ReviewItem({
-  review,
-  currentUser,
-  redirectUrl,
-}: ReviewItemProps) {
-  const reactAppUrl =
-    process.env.NEXT_PUBLIC_REACT_APP_URL || "http://localhost:5173";
-
-  const isMyReview = currentUser?.userId === review.userId;
-
-  const reviewEditUrl =
-    `${reactAppUrl}/review/edit` +
-    `?reviewId=${encodeURIComponent(String(review.reviewId))}` +
-    `&redirect=${encodeURIComponent(redirectUrl)}`;
-
-  const reviewDeleteUrl =
-    `${reactAppUrl}/review/delete` +
-    `?reviewId=${encodeURIComponent(String(review.reviewId))}` +
-    `&redirect=${encodeURIComponent(redirectUrl)}`;
-
+export default function ReviewItem({ review }: ReviewItemProps) {
   return (
     <div className="group border-t border-primary/10 pt-5">
       <div className="flex justify-between items-center mb-2">
@@ -44,28 +22,19 @@ export default function ReviewItem({
         {review.comment}
       </p>
 
-      <div className="flex items-center justify-between">
-        <p className="text-[10px] text-gray-400">
-          {new Date(review.createdAt).toLocaleDateString("ko-KR")}
-        </p>
-
-        {isMyReview && (
-          <div className="flex gap-2">
-            <a
-              href={reviewEditUrl}
-              className="text-xs text-primary/70 hover:text-primary"
-            >
-              수정
-            </a>
-            <a
-              href={reviewDeleteUrl}
-              className="text-xs text-red-500 hover:opacity-80"
-            >
-              삭제
-            </a>
-          </div>
-        )}
-      </div>
+      {review.images.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto mb-3 pb-1">
+          {review.images.map((imageUrl, index) => (
+            <img
+              key={`${imageUrl}-${index}`}
+              src={imageUrl}
+              alt={`review-${index + 1}`}
+              className="w-24 h-24 object-cover rounded border border-primary/10 shrink-0 bg-white"
+              loading="lazy"
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
