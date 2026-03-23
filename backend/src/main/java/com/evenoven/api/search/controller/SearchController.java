@@ -1,8 +1,6 @@
 package com.evenoven.api.search.controller;
 
 import com.evenoven.api.bakery.dto.response.BakerySummaryPageResponse;
-import com.evenoven.api.bakery.dto.response.BakerySummaryResponse;
-import com.evenoven.api.bakery.repository.BakeryRepository;
 import com.evenoven.api.global.response.ApiResponse;
 import com.evenoven.api.search.service.SearchService;
 import com.evenoven.api.user.dto.response.UserSummaryPageResponse;
@@ -95,7 +93,8 @@ public class SearchController {
             @RequestParam(defaultValue = "5")
             int size
     ) {
-        return ResponseEntity.ok().build();
+        UserSummaryPageResponse response = searchService.searchUsers(keyword, page, size);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @Operation(summary = "자동완성", description = """
@@ -122,6 +121,7 @@ public class SearchController {
             @Parameter(description = "자동완성 결과 개수", example = "5")
             @RequestParam(defaultValue = "5") int size
     ) {
-        return ResponseEntity.ok().build();
+        List<String> suggestions = searchService.getSearchSuggestions(keyword, size);
+        return ResponseEntity.ok(ApiResponse.success(suggestions));
     }
 }

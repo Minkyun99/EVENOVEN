@@ -28,7 +28,7 @@ public record ReviewRequest(
         String content,
 
         @NotNull(message = "visitDate는 필수입니다.")
-        @Schema(description = "방문일", example = "2026-03-08", format = "date")
+        @Schema(description = "방문일", example = "2026-03-23", format = "date")
         LocalDate visitDate,
 
         @NotNull(message = "waitingTime은 필수입니다.")
@@ -44,7 +44,8 @@ public record ReviewRequest(
         List<PurchaseRequest> purchases,
 
         @Size(max = 5, message = "imageUrls는 최대 5개까지 가능합니다.")
-        @Schema(description = "프론트에서 Cloudinary 등 외부 스토리지에 업로드한 리뷰 이미지 URL 목록(최대 5개)")
+        @Schema(description = "프론트에서 Cloudinary 등 외부 스토리지에 업로드한 리뷰 이미지 URL 목록(최대 5개)",
+                example = "[\"https://cdn.evenoven.com/review/101-1.jpg\"]")
         List<String> imageUrls
 ) {
 }
