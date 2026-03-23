@@ -2,7 +2,7 @@ import type { Bakery } from "../app/types/Bakery";
 
 export const mockBakeries: Bakery[] = [
   {
-    id: "1",
+    id: "550e8400-e29b-41d4-a716-446655440000",
     name: "파티세리율",
     category: "제과,제빵",
     district: "서구",
@@ -27,7 +27,7 @@ export const mockBakeries: Bakery[] = [
     keywordDetails: {고소한: "", 달달한: "", 달콤한: "", 레몬: "", 마카롱: "", 말차: "", 바닐라: "", 상큼한: "", 슈: "", 은은한: "", 초코: "", 치아바타: "", 쿠키: ""},
   },
   {
-    id: "2",
+    id: "22222222-2222-4222-8222-222222222222",
     name: "냠냠빵집",
     category: "제과,제빵",
     district: "유성구",
@@ -52,7 +52,7 @@ export const mockBakeries: Bakery[] = [
     keywordDetails: {소금빵: "", 바삭한: "", 고소한: ""},
   },
   {
-    id: "3",
+    id: "33333333-3333-4333-8333-333333333333",
     name: "구름빵집",
     category: "제과,제빵",
     district: "송파구",

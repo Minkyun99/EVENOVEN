@@ -8,7 +8,11 @@ export type BakeryBusinessHours = {
   sunday?: string;
 };
 
-export type BakeryKeywordDetails = Record<string, string>;
+export type BakeryKeywordDetails =
+  | Record<string, unknown>
+  | unknown[]
+  | null
+  | undefined;
 
 export type BakeryDetail = {
   id: string;

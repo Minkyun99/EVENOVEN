@@ -5,10 +5,11 @@ import Header from "../components/Header";
 import BakeryReviewWriteModal from "../components/BakeryReviewWriteModal";
 import { deleteReview, getMyReviews, updateReview } from "../api/Review";
 import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
-import type { Review } from "../types/Review";
+import type { Review, WaitingTime } from "../../types/Review";
 import { useUserStore } from "../../store/User";
 import { tokenStorage } from "../../shared/auth/tokenStorage";
 import { mockMyReviewPage } from "../../mock/reviews.mock";
+import { uploadImagesToCloudinary } from "../../shared/lib/cloudinary";
 
 type MyReviewItem = Review;
 
@@ -37,7 +38,9 @@ export default function ProfilePage() {
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [selectedReview, setSelectedReview] = useState<MyReviewItem | null>(null);
+  const [selectedReview, setSelectedReview] = useState<MyReviewItem | null>(
+    null
+  );
 
   const moveToLogin = useCallback(() => {
     const currentPath = window.location.pathname + window.location.search;
@@ -118,19 +121,29 @@ export default function ProfilePage() {
 
   const handleEditSubmit = async (payload: {
     rating: number;
-    comment: string;
-    images: File[];
+    content: string;
+    visitDate: string;
+    waitingTime: WaitingTime;
+    existingImageUrls: string[];
+    newImages: File[];
   }) => {
     if (!selectedReview) return;
 
     if (USE_MOCK_REVIEWS) {
+      const newImageUrls = payload.newImages.map((file) =>
+        URL.createObjectURL(file)
+      );
+
       setMyReviews((prev) =>
         prev.map((review) =>
           review.reviewId === selectedReview.reviewId
             ? {
                 ...review,
                 rating: payload.rating,
-                comment: payload.comment,
+                comment: payload.content,
+                visitDate: payload.visitDate,
+                waitingTime: payload.waitingTime,
+                images: [...payload.existingImageUrls, ...newImageUrls],
                 updatedAt: new Date().toISOString(),
               }
             : review
@@ -139,13 +152,17 @@ export default function ProfilePage() {
       return;
     }
 
+    const uploadedNewImageUrls = await uploadImagesToCloudinary(
+      payload.newImages
+    );
+
     const updated = await updateReview(selectedReview.reviewId, {
       rating: payload.rating,
-      content: payload.comment,
-      visitDate: selectedReview.visitDate,
-      waitingTime: selectedReview.waitingTime,
+      content: payload.content,
+      visitDate: payload.visitDate,
+      waitingTime: payload.waitingTime,
       purchases: selectedReview.purchases ?? [],
-      imageUrls: selectedReview.images ?? [],
+      imageUrls: [...payload.existingImageUrls, ...uploadedNewImageUrls],
     });
 
     setMyReviews((prev) =>
@@ -409,13 +426,19 @@ export default function ProfilePage() {
                                       `빵집 ID: ${review.bakeryId ?? "-"}`}
                                   </h4>
                                   <span className="text-[10px] px-1.5 py-0.5 border border-primary/30 text-primary/40 font-mono">
-                                    NO.{String(index + 1 + page * size).padStart(4, "0")}
+                                    NO.
+                                    {String(index + 1 + page * size).padStart(
+                                      4,
+                                      "0"
+                                    )}
                                   </span>
                                 </div>
 
                                 <p className="text-xs text-primary/60">
                                   {review.createdAt
-                                    ? new Date(review.createdAt).toLocaleDateString("ko-KR")
+                                    ? new Date(
+                                        review.createdAt
+                                      ).toLocaleDateString("ko-KR")
                                     : "작성일 정보 없음"}
                                 </p>
 
@@ -467,7 +490,9 @@ export default function ProfilePage() {
                               </button>
 
                               <button
-                                onClick={() => handleDeleteReview(review.reviewId)}
+                                onClick={() =>
+                                  handleDeleteReview(review.reviewId)
+                                }
                                 disabled={deletingReviewId === review.reviewId}
                                 className="px-3 py-1.5 text-xs font-bold border border-red-200 text-red-500 hover:bg-red-50 rounded-md transition-colors disabled:opacity-60"
                               >
@@ -537,6 +562,9 @@ export default function ProfilePage() {
         initialReview={{
           rating: selectedReview?.rating,
           comment: selectedReview?.comment,
+          visitDate: selectedReview?.visitDate ?? null,
+          waitingTime:
+            (selectedReview?.waitingTime as WaitingTime | null) ?? "NO_WAIT",
           imageUrls: selectedReview?.images ?? [],
         }}
         onSubmit={handleEditSubmit}
