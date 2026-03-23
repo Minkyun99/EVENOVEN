@@ -283,7 +283,7 @@ export default function MyMapPage() {
 
     const getSheetHeights = () => {
         if (!selectedRoute) return { default: 0, max: 0, min: 100 };
-        const count = selectedRoute.bakeries.length;
+        const count = orderedBakeries.length;
         const screenHeight = window.innerHeight;
         const defaultH = ITEM_HEIGHT * Math.min(count, DEFAULT_VISIBLE_ITEMS) + HANDLE_HEIGHT;
         const maxH = Math.min(screenHeight * 0.85, ITEM_HEIGHT * count + HANDLE_HEIGHT);
@@ -307,13 +307,42 @@ export default function MyMapPage() {
         setAllRoutes([...saved, ...mockRoutes]);
     }, []);
 
+    const lastRouteId = useRef<number | string | null>(null);
     useEffect(() => {
-        if (selectedRoute) {
+        if (selectedRoute && selectedRoute.id !== lastRouteId.current) {
+            lastRouteId.current = selectedRoute.id;
             setOrderedBakeries([...selectedRoute.bakeries] as any);
             controls.set({ y: 0 });
             dragY.set(0);
         }
     }, [selectedRoute]);
+
+    // ─── 편집 변경사항 저장 (Persistence) ───────────────────────────────────────
+    useEffect(() => {
+        if (selectedRoute && !isOtherUser) {
+            const updatedRoutes = allRoutes.map(route => 
+                String(route.id) === String(selectedRoute.id) 
+                ? { ...route, bakeries: orderedBakeries } 
+                : route
+            );
+            
+            // 전역 상태 업데이트
+            setAllRoutes(updatedRoutes as any);
+            
+            // localStorage 업데이트 (우리 서비스 루트인 경우에만)
+            const saved = JSON.parse(localStorage.getItem("saved_routes") || "[]");
+            const isSavedRoute = saved.some((r: any) => String(r.id) === String(selectedRoute.id));
+            
+            if (isSavedRoute) {
+                const updatedSaved = saved.map((r: any) => 
+                    String(r.id) === String(selectedRoute.id) 
+                    ? { ...r, bakeries: orderedBakeries } 
+                    : r
+                );
+                localStorage.setItem("saved_routes", JSON.stringify(updatedSaved));
+            }
+        }
+    }, [orderedBakeries]);
 
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
@@ -585,6 +614,7 @@ export default function MyMapPage() {
                                                         <KakaoMap
                                                             bakeries={route.bakeries}
                                                             className="w-full h-full"
+                                                            showRoute={true}
                                                         />
                                                     </div>
 
@@ -684,11 +714,18 @@ export default function MyMapPage() {
                             </div>
                         </motion.div>
                     ) : (
-                        <div className="flex-1 relative overflow-hidden bg-primary/5">
+                        <motion.div
+                            key="detail"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            className="flex-1 relative overflow-hidden bg-white h-full flex flex-col"
+                        >
                             <KakaoMap
-                                bakeries={selectedRoute.bakeries as any}
-                                className="absolute inset-0 z-10"
+                                bakeries={orderedBakeries as any}
+                                className="flex-1"
                                 onMarkerClick={(bakery) => setSelectedBakery(bakery)}
+                                showRoute={true}
                             />
 
                             <motion.div
@@ -826,7 +863,7 @@ export default function MyMapPage() {
                                     </div>
                                 </motion.div>
                             </motion.div>
-                        </div>
+                        </motion.div>
                     )}
                 </AnimatePresence>
             </div>
