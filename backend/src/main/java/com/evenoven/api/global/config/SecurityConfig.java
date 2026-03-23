@@ -62,6 +62,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/reviews/*").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/reviews/*").authenticated()
 
+                        .requestMatchers(HttpMethod.GET, "/api/v1/routes/*").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/routes").authenticated()
+                        .requestMatchers(HttpMethod.PATCH, "/api/v1/routes/*").authenticated()
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/routes/*").authenticated()
+
                         .anyRequest().permitAll()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
