@@ -1,42 +1,66 @@
 import { buildAuthHeaders } from "./Common";
-import type { SessionResponse } from "../types/Session";
+import type {
+  ClaimSessionResponse,
+  CreateSessionResponse,
+} from "../types/Session";
 
-export const createSession = async (): Promise<string> => {
-  const response = await fetch("/api/v1/sessions", {
+interface CreateSessionParams {
+  guestSessionKey?: string;
+}
+
+export const createSession = async (
+  params?: CreateSessionParams
+): Promise<string> => {
+  const response = await fetch("/api/v1/chat/sessions", {
     method: "POST",
     headers: buildAuthHeaders(),
+    body: JSON.stringify(
+      params?.guestSessionKey ? { guestSessionKey: params.guestSessionKey } : {}
+    ),
   });
 
   if (!response.ok) {
     throw new Error("세션 생성 실패");
   }
 
-  const data: SessionResponse = await response.json();
-  const sessionId = data.session_id ?? data.id;
+  const data: CreateSessionResponse = await response.json();
+  const sessionId = data?.data?.sessionId;
 
   if (!sessionId) {
-    throw new Error("세션 id가 없습니다.");
+    throw new Error("sessionId가 응답에 없습니다.");
   }
 
   return sessionId;
 };
 
-export const refreshSession = async (): Promise<string> => {
-  const response = await fetch("/api/v1/sessions", {
+export const refreshSession = async (
+  params?: CreateSessionParams
+): Promise<string> => {
+  return createSession(params);
+};
+
+export const claimGuestSession = async (
+  guestSessionKey: string
+): Promise<{ sessionId: string; merged: boolean }> => {
+  const response = await fetch("/api/v1/chat/sessions/claim", {
     method: "POST",
     headers: buildAuthHeaders(),
+    body: JSON.stringify({ guestSessionKey }),
   });
 
   if (!response.ok) {
-    throw new Error("세션 재발급 실패");
+    throw new Error("게스트 세션 귀속 실패");
   }
 
-  const data: SessionResponse = await response.json();
-  const sessionId = data.session_id ?? data.id;
+  const data: ClaimSessionResponse = await response.json();
+  const sessionId = data?.data?.sessionId;
 
   if (!sessionId) {
-    throw new Error("새 session_id가 없습니다.");
+    throw new Error("claim 응답에 sessionId가 없습니다.");
   }
 
-  return sessionId;
+  return {
+    sessionId,
+    merged: Boolean(data.data.merged),
+  };
 };
