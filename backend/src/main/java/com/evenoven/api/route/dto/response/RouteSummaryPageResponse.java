@@ -1,5 +1,6 @@
 package com.evenoven.api.route.dto.response;
 
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.List;
@@ -7,6 +8,7 @@ import java.util.List;
 @Schema(description = "루트 목록 페이지 응답")
 public record RouteSummaryPageResponse(
 
+        @ArraySchema(schema = @Schema(implementation = RouteSummaryResponse.class))
         @Schema(description = "현재 페이지의 루트 목록")
         List<RouteSummaryResponse> content,
 
