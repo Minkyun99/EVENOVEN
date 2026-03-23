@@ -165,19 +165,52 @@ export async function getBakeryReviews(
 
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
   if (!apiBaseUrl) {
-    throw new Error("NEXT_PUBLIC_API_BASE_URL이 설정되지 않았습니다.");
+    console.error("[getBakeryReviews] API BASE URL 없음");
+    return [];
   }
 
-  const res = await fetch(`${apiBaseUrl}/api/v1/bakeries/${bakeryId}/reviews`, {
-    next: { revalidate: 60 },
-  });
+  try {
+    const res = await fetch(
+      `${apiBaseUrl}/api/v1/bakeries/${encodeURIComponent(bakeryId)}/reviews`,
+      {
+        next: { revalidate: 60 },
+      }
+    );
 
-  if (!res.ok) {
-    throw new Error("리뷰 목록 조회 실패");
+    // 🔥 여기 핵심 변경
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      console.error("[getBakeryReviews] 리뷰 조회 실패", {
+        status: res.status,
+        statusText: res.statusText,
+        bodyPreview: text.slice(0, 200),
+      });
+      return [];
+    }
+
+    // 🔥 JSON 안전 파싱
+    const text = await res.text();
+
+    if (!text) {
+      console.error("[getBakeryReviews] 응답 body 없음");
+      return [];
+    }
+
+    let json: ReviewListApiResponse;
+    try {
+      json = JSON.parse(text);
+    } catch (e) {
+      console.error("[getBakeryReviews] JSON 파싱 실패", {
+        textPreview: text.slice(0, 200),
+      });
+      return [];
+    }
+
+    return extractReviewList(json);
+  } catch (error) {
+    console.error("[getBakeryReviews] fetch 예외", error);
+    return [];
   }
-
-  const json: ReviewListApiResponse = await res.json();
-  return extractReviewList(json);
 }
 
 export async function getReviewDetail(
