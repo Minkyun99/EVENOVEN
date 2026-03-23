@@ -33,7 +33,7 @@ public record ChatMessageSendResponse(
 
         @Schema(
                 description = "응답 생성 시간",
-                example = "2026-03-09T14:30:00"
+                example = "2026-03-23T14:30:00"
         )
         LocalDateTime createdAt
 ) {

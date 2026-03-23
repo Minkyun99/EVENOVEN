@@ -22,7 +22,7 @@ public record ChatSessionResponse(
         @Schema(description = "대화 메시지 목록")
         List<ChatMessageResponse> messages,
 
-        @Schema(description = "세션 생성 시간", example = "2026-03-09T14:20:00")
+        @Schema(description = "세션 생성 시간", example = "2026-03-23T14:20:00")
         LocalDateTime createdAt
 
 ) {

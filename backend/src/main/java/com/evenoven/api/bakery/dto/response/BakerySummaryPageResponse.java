@@ -34,6 +34,7 @@ public record BakerySummaryPageResponse(
                         .page(bakeryPage.getNumber())
                         .size(bakeryPage.getSize())
                         .totalElements(bakeryPage.getTotalElements())
+                        .totalPages(bakeryPage.getTotalPages())
                         .hasNext(bakeryPage.hasNext())
                         .build();
         }

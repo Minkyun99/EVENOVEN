@@ -21,7 +21,7 @@ public record ReviewResponse(
 
         @Schema(
                 description = "빵집 ID(UUID)",
-                example = "550e8400-e29b-41d4-a716-446655440000"
+                example = "11111111-1111-1111-1111-111111111111"
         )
         UUID bakeryId,
 
@@ -45,7 +45,7 @@ public record ReviewResponse(
 
         @Schema(
                 description = "방문일",
-                example = "2026-03-08",
+                example = "2026-03-23",
                 type = "string",
                 format = "date"
         )
@@ -75,13 +75,13 @@ public record ReviewResponse(
 
         @Schema(
                 description = "작성 시간",
-                example = "2026-03-06T10:15:30"
+                example = "2026-03-23T10:15:30"
         )
         LocalDateTime createdAt,
 
         @Schema(
                 description = "수정 시간",
-                example = "2026-03-06T10:20:00"
+                example = "2026-03-23T10:20:00"
         )
         LocalDateTime updatedAt
 ) {

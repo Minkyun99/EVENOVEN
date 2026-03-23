@@ -5,6 +5,7 @@ import com.evenoven.api.route.dto.request.RouteRequest;
 import com.evenoven.api.route.dto.response.RouteResponse;
 import com.evenoven.api.route.service.RouteService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -65,7 +66,9 @@ public class RouteController {
             | 500 | COMMON_INTERNAL_SERVER_ERROR | 서버 내부 오류 |
             """)
     @GetMapping("/{routeId}")
-    public ResponseEntity<ApiResponse<RouteResponse>> getRouteDetail(@PathVariable Long routeId) {
+    public ResponseEntity<ApiResponse<RouteResponse>> getRouteDetail(
+            @Parameter(description = "루트 ID", example = "55")
+            @PathVariable Long routeId) {
         RouteResponse response = routeService.getRouteDetail(routeId);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
@@ -90,6 +93,7 @@ public class RouteController {
     public ResponseEntity<ApiResponse<RouteResponse>> updateRoute(
             @RequestAttribute("userId") Long userId,
             @Valid @RequestBody RouteRequest request,
+            @Parameter(description = "루트 ID", example = "55")
             @PathVariable Long routeId
     ) {
         RouteResponse response = routeService.updateRoute(userId, routeId, request);
@@ -115,6 +119,7 @@ public class RouteController {
     @DeleteMapping("/{routeId}")
     public ResponseEntity<ApiResponse<Void>> deleteRoute(
             @RequestAttribute("userId") Long userId,
+            @Parameter(description = "루트 ID", example = "55")
             @PathVariable Long routeId
     ) {
         routeService.deleteRoute(userId, routeId);

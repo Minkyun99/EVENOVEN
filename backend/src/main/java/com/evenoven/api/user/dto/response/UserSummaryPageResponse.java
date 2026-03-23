@@ -1,6 +1,7 @@
 package com.evenoven.api.user.dto.response;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.springframework.data.domain.Page;
 
 import java.util.List;
 
@@ -25,4 +26,14 @@ public record UserSummaryPageResponse(
         @Schema(description = "다음 페이지 존재 여부", example = "true")
         boolean hasNext
 ) {
+    public static UserSummaryPageResponse from(Page<UserSummaryResponse> userPage) {
+        return new UserSummaryPageResponse(
+                userPage.getContent(),
+                userPage.getNumber(),
+                userPage.getSize(),
+                userPage.getTotalElements(),
+                userPage.getTotalPages(),
+                userPage.hasNext()
+        );
+    }
 }
