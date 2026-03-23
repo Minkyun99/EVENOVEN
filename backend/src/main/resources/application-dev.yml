@@ -9,3 +9,7 @@ spring:
     hibernate:
       ddl-auto: validate
     show-sql: false
+
+ai:
+  chatbot:
+    url: ${AI_CHATBOT_URL}

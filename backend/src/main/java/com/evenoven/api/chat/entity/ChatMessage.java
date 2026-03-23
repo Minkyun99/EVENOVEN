@@ -27,9 +27,9 @@ public class ChatMessage {
     @Column(name = "content", columnDefinition = "TEXT", nullable = false)
     private String content;
 
-    // 이거 role enum으로 바꾸기
-    @Column(name = "role", columnDefinition = "TEXT", nullable = false)
-    private String role;
+    @Enumerated(EnumType.STRING)
+    @Column(name = "role", nullable = false)
+    private ChatMessageRole role;
 
     @Column(name = "keywords", columnDefinition = "TEXT")
     private String keywords;
@@ -37,4 +37,21 @@ public class ChatMessage {
     @Column(name = "created_at", nullable = false, updatable = false)
     @CreatedDate
     private LocalDateTime createdAt;
+
+    public static ChatMessage user(ChatSession chatSession, String content, String keywords) {
+        return ChatMessage.builder()
+                .chatSession(chatSession)
+                .content(content)
+                .role(ChatMessageRole.USER)
+                .keywords(keywords)
+                .build();
+    }
+
+    public static ChatMessage assistant(ChatSession chatSession, String content) {
+        return ChatMessage.builder()
+                .chatSession(chatSession)
+                .content(content)
+                .role(ChatMessageRole.ASSISTANT)
+                .build();
+    }
 }
