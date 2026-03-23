@@ -19,6 +19,11 @@ spring:
         highlight_sql: true
         use_sql_comments: true
 
+  flyway:
+    enabled: true
+    baseline-on-migrate: true  # 이미 존재하는 DB에 Flyway 첫 적용 시 baseline으로 처리
+    baseline-version: 1
+
   data:
     redis:
       host: localhost
