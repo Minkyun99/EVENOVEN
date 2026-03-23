@@ -12,8 +12,8 @@ export interface RecommendationBakery {
   name: string;
   slug?: string;
   rating?: number;
-  road_address?: string;
-  jibun_address?: string;
+  roadAddress?: string;
+  jibunAddress?: string;
   specialty?: string;
   category?: string;
   district?: string;
@@ -31,21 +31,40 @@ export interface Message {
   isSaved?: boolean;
 }
 
-export interface ChatMemory {
-  id: number;
+export interface ChatHistoryItem {
+  role: string; // USER | ASSISTANT
   content: string;
-  role: "user" | "bot";
+  createdAt: string;
+}
+
+export interface ChatHistoryResponse {
+  success: boolean;
+  code: string;
+  message: string;
+  data: {
+    content: ChatHistoryItem[];
+    page: number;
+    size: number;
+    totalElements: number;
+    totalPages: number;
+    hasNext: boolean;
+  };
 }
 
 export interface SendChatMessageRequest {
-  content: string;
-  role: "user" | "bot";
-  keywords: ChatKeywords;
-  timestamp: Date;
+  message: string;
+  keyword: ChatKeywords;
 }
 
 export interface SendChatMessageResponse {
-  content?: string;
-  message?: string;
-  recommendations?: RecommendationBakery[];
+  success: boolean;
+  code: string;
+  message: string;
+  data: {
+    sessionId: string;
+    userMessage: string;
+    assistantMessage: string;
+    recommendedBakeries?: RecommendationBakery[];
+    createdAt?: string;
+  };
 }

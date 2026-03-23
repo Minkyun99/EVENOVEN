@@ -1,4 +1,8 @@
 spring:
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: false
+
   datasource:
     url: jdbc:postgresql://localhost:5432/evenoven
     username: postgres
@@ -14,6 +18,11 @@ spring:
         format_sql: true
         highlight_sql: true
         use_sql_comments: true
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: true  # 이미 존재하는 DB에 Flyway 첫 적용 시 baseline으로 처리
+    baseline-version: 1
 
   data:
     redis:

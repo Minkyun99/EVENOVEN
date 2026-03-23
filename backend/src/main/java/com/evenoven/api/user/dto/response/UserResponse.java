@@ -13,10 +13,10 @@ public record UserResponse(
         @Schema(description = "닉네임", example = "바삭한에그타르트")
         String nickname,
 
-        @Schema(description = "생성(가입) 시간", example = "2026-03-06T10:00:00")
+        @Schema(description = "생성(가입) 시간", example = "2026-03-23T10:00:00")
         LocalDateTime createdAt,
 
-        @Schema(description = "수정 시간", example = "2026-03-06T10:20:00")
+        @Schema(description = "수정 시간", example = "2026-03-23T10:20:00")
         LocalDateTime updatedAt
 
 ) {}

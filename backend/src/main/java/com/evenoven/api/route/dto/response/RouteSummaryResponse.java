@@ -39,7 +39,7 @@ public record RouteSummaryResponse(
 
         @Schema(
                 description = "생성 시간",
-                example = "2026-03-06T10:00:00"
+                example = "2026-03-23T10:00:00"
         )
         LocalDateTime createdAt
 ) {

@@ -12,55 +12,55 @@ public record BakerySummaryResponse(
 
         @Schema(
                 description = "빵집 ID(UUID)",
-                example = "550e8400-e29b-41d4-a716-446655440000"
+                example = "11111111-1111-1111-1111-111111111111"
         )
         UUID id,
 
         @Schema(
                 description = "빵집 이름",
-                example = "몽심 베이커리"
+                example = "성심당 본점"
         )
         String name,
 
         @Schema(
-                description = "slug",
-                example = "mongsim_bakery"
+                description = "빵집 슬러그(노출용 식별자)",
+                example = "sungsimdang-main"
         )
         String slug,
 
         @Schema(
                 description = "카테고리",
-                example = "카페,디저트"
+                example = "베이커리,카페"
         )
         String category,
 
         @Schema(
                 description = "지역구",
-                example = "성동구"
+                example = "중구"
         )
         String district,
 
         @Schema(
                 description = "도로명 주소",
-                example = "서울 성동구 성수이로 123"
+                example = "대전 중구 대종로 480"
         )
         String roadAddress,
 
         @Schema(
                 description = "위도",
-                example = "37.5445"
+                example = "36.3277"
         )
         Double latitude,
 
         @Schema(
                 description = "경도",
-                example = "127.0557"
+                example = "127.4275"
         )
         Double longitude,
 
         @Schema(
                 description = "별점",
-                example = "4.7"
+                example = "4.8"
         )
         Double rating
 ) {

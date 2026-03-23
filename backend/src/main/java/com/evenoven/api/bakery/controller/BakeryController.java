@@ -61,7 +61,7 @@ public class BakeryController {
             """)
     @GetMapping("/{bakeryId}")
     public ResponseEntity<ApiResponse<BakeryDetailResponse>> getBakeryDetail(
-            @Parameter(description = "빵집 ID(UUID)", example = "550e8400-e29b-41d4-a716-446655440000")
+            @Parameter(description = "빵집 ID(UUID)", example = "11111111-1111-1111-1111-111111111111")
             @PathVariable UUID bakeryId
     ) {
         BakeryDetailResponse response = bakeryService.getBakeryDetail(bakeryId);

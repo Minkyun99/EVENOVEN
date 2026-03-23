@@ -26,7 +26,7 @@ public record ChatSessionCreateResponse(
 
         @Schema(
                 description = "세션 생성 시간",
-                example = "2026-03-09T14:20:00"
+                example = "2026-03-23T14:20:00"
         )
         LocalDateTime createdAt
 

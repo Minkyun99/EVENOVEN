@@ -54,4 +54,5 @@ export interface KakaoMapProps {
   className?: string;
   onMarkerClick?: (bakery: Bakery) => void;
   showRoute?: boolean;
+  hideControls?: boolean;
 }

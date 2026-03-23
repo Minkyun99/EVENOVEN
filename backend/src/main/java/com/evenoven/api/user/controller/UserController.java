@@ -62,7 +62,9 @@ public class UserController {
             | 500 | COMMON_INTERNAL_SERVER_ERROR | 서버 내부 오류 |
             """)
     @GetMapping("/{userId}")
-    public ResponseEntity<ApiResponse<UserResponse>> getUserProfile(@PathVariable Long userId) {
+    public ResponseEntity<ApiResponse<UserResponse>> getUserProfile(
+            @Parameter(description = "사용자 ID", example = "12")
+            @PathVariable Long userId) {
         UserResponse response = userService.getUserProfile(userId);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
@@ -190,6 +192,7 @@ public class UserController {
     @GetMapping("/me/routes/{routeId}")
     public ResponseEntity<ApiResponse<RouteResponse>> getMyRouteDetail(
             @RequestAttribute("userId") Long userId,
+            @Parameter(description = "루트 ID", example = "55")
             @PathVariable Long routeId
     ) {
         RouteResponse response = userService.getMyRouteDetail(userId, routeId);

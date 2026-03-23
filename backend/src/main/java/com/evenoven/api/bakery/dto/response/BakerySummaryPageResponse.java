@@ -1,5 +1,6 @@
 package com.evenoven.api.bakery.dto.response;
 
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import org.springframework.data.domain.Page;
@@ -10,6 +11,7 @@ import java.util.List;
 @Builder
 public record BakerySummaryPageResponse(
 
+        @ArraySchema(schema = @Schema(implementation = BakerySummaryResponse.class))
         @Schema(description = "현재 페이지의 빵집 목록")
         List<BakerySummaryResponse> content,
 
@@ -34,6 +36,7 @@ public record BakerySummaryPageResponse(
                         .page(bakeryPage.getNumber())
                         .size(bakeryPage.getSize())
                         .totalElements(bakeryPage.getTotalElements())
+                        .totalPages(bakeryPage.getTotalPages())
                         .hasNext(bakeryPage.hasNext())
                         .build();
         }

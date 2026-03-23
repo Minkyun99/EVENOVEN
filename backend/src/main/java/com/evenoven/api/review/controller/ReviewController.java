@@ -58,7 +58,7 @@ public class ReviewController {
     )
     @PostMapping("/bakeries/{bakeryId}/reviews")
     public ResponseEntity<ApiResponse<ReviewResponse>> createReview(
-            @Parameter(description = "빵집 ID(UUID)", example = "550e8400-e29b-41d4-a716-446655440000")
+            @Parameter(description = "빵집 ID(UUID)", example = "11111111-1111-1111-1111-111111111111")
             @PathVariable UUID bakeryId,
             @RequestAttribute("userId") Long userId,
             @Valid @RequestBody ReviewRequest request
@@ -82,7 +82,7 @@ public class ReviewController {
             """)
     @GetMapping("/bakeries/{bakeryId}/reviews")
     public ResponseEntity<ApiResponse<ReviewPageResponse>> getBakeryReviews(
-            @Parameter(description = "빵집 ID(UUID)", example = "550e8400-e29b-41d4-a716-446655440000")
+            @Parameter(description = "빵집 ID(UUID)", example = "11111111-1111-1111-1111-111111111111")
             @PathVariable UUID bakeryId,
 
             @Parameter(description = "페이지 번호(0부터 시작)", example = "0")
@@ -108,7 +108,9 @@ public class ReviewController {
             | 500 | COMMON_INTERNAL_SERVER_ERROR | 서버 내부 오류 |
             """)
     @GetMapping("/reviews/{reviewId}")
-    public ResponseEntity<ApiResponse<ReviewResponse>> getReviewDetail(@PathVariable Long reviewId) {
+    public ResponseEntity<ApiResponse<ReviewResponse>> getReviewDetail(
+            @Parameter(description = "리뷰 ID", example = "101")
+            @PathVariable Long reviewId) {
         ReviewResponse response = reviewService.getReviewDetail(reviewId);
 
         return ResponseEntity.ok(ApiResponse.success(response));
@@ -144,6 +146,7 @@ public class ReviewController {
             """)
     @PatchMapping("/reviews/{reviewId}")
     public ResponseEntity<ApiResponse<ReviewResponse>> updateReview(
+            @Parameter(description = "리뷰 ID", example = "101")
             @PathVariable Long reviewId,
             @RequestAttribute("userId") Long userId,
             @Valid @RequestBody ReviewRequest request
@@ -170,6 +173,7 @@ public class ReviewController {
             """)
     @DeleteMapping("/reviews/{reviewId}")
     public ResponseEntity<ApiResponse<Void>> deleteReview(
+            @Parameter(description = "리뷰 ID", example = "101")
             @PathVariable Long reviewId,
             @RequestAttribute("userId") Long userId
     ) {

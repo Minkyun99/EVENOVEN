@@ -22,7 +22,8 @@ public record RouteRequest(
 
         @NotEmpty(message = "bakeryIds는 최소 1개 이상이어야 합니다.")
         @Size(min = 1, max = 15, message = "bakeryIds는 최대 15개까지 가능합니다.")
-        @Schema(description = "루트에 포함할 빵집 ID(UUID) 목록")
+        @Schema(description = "루트에 포함할 빵집 ID(UUID) 목록",
+                example = "[\"11111111-1111-1111-1111-111111111111\", \"22222222-2222-2222-2222-222222222222\", \"33333333-3333-3333-3333-333333333333\"]")
         List<UUID> bakeryIds
 ) {
 }

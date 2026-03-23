@@ -1,5 +1,6 @@
 package com.evenoven.api.review.dto.response;
 
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.List;
@@ -7,6 +8,7 @@ import java.util.List;
 @Schema(description = "리뷰 목록 페이지 응답")
 public record ReviewPageResponse(
 
+        @ArraySchema(schema = @Schema(implementation = ReviewResponse.class))
         @Schema(description = "현재 페이지의 리뷰 목록")
         List<ReviewResponse> content,
 

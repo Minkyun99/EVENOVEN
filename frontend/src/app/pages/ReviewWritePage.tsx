@@ -167,10 +167,10 @@ export default function ReviewWritePage() {
   };
 
   return (
-    <div className="min-h-screen bg-transparent">
+    <div className="min-h-screen bg-transparent flex flex-col">
       <Header title="리뷰 작성" />
 
-      <div className="max-w-3xl mx-auto px-4 py-8">
+      <div className="px-4 py-8">
         <motion.div
           initial={{ opacity: 0, y: 24 }}
           animate={{ opacity: 1, y: 0 }}
@@ -370,8 +370,8 @@ export default function ReviewWritePage() {
                   {isProcessingImages
                     ? "이미지 압축 중..."
                     : isSubmitting
-                    ? "이미지 업로드 중..."
-                    : "리뷰 등록"}
+                      ? "이미지 업로드 중..."
+                      : "리뷰 등록"}
                 </button>
               </div>
             </div>

@@ -1,6 +1,7 @@
 package com.evenoven.api.chat.dto.response;
 
 import com.evenoven.api.bakery.dto.response.BakerySummaryResponse;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDateTime;
@@ -28,12 +29,13 @@ public record ChatMessageSendResponse(
         )
         String assistantMessage,
 
+        @ArraySchema(schema = @Schema(implementation = BakerySummaryResponse.class))
         @Schema(description = "추천된 빵집 목록")
         List<BakerySummaryResponse> recommendedBakeries,
 
         @Schema(
                 description = "응답 생성 시간",
-                example = "2026-03-09T14:30:00"
+                example = "2026-03-23T14:30:00"
         )
         LocalDateTime createdAt
 ) {
