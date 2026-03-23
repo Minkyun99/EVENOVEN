@@ -3,6 +3,7 @@ package com.evenoven.api.chat.client;
 import com.evenoven.api.global.error.ErrorCode;
 import com.evenoven.api.global.exception.CustomException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -11,6 +12,7 @@ import org.springframework.web.client.RestClientException;
 
 import java.util.UUID;
 
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class AiChatbotClient {
@@ -46,6 +48,10 @@ public class AiChatbotClient {
         } catch (CustomException e) {
             throw e;
         } catch (RestClientException e) {
+            log.error("[AiChatbotClient] RestClientException: {}", e.getMessage(), e);
+            throw new CustomException(ErrorCode.AI_SERVICE_UNAVAILABLE);
+        } catch (Exception e) {
+            log.error("[AiChatbotClient] Unexpected exception: {}", e.getMessage(), e);
             throw new CustomException(ErrorCode.AI_SERVICE_UNAVAILABLE);
         }
     }

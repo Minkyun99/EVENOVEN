@@ -1,7 +1,9 @@
 package com.evenoven.api.chat.client;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record AiChatbotResponse(
 
         boolean success,
