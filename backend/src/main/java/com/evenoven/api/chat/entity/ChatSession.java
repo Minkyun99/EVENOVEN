@@ -27,9 +27,9 @@ import java.util.UUID;
         @JoinColumn(name = "user_id")
         private User user;
 
-        // 게스트용 임시 식별 키 -> 이건 redis에 uuid로 관리 안해도 되는건가?
-        @Column(name = "guest_session_key", length = 100)
-        private String guestSessionKey;
+        // 게스트용 임시 식별 키
+        @Column(name = "guest_session_key")
+        private UUID guestSessionKey;
 
         @Enumerated(EnumType.STRING)
         @Column(name = "status", nullable = false, length = 20)
@@ -37,19 +37,44 @@ import java.util.UUID;
         private ChatSessionStatus status = ChatSessionStatus.ACTIVE;
 
         // 단기 요약 저장
+        @Column(name = "summary")
         private String summary;
 
+        @Column(name = "claimed_at")
         private LocalDateTime claimedAt;
 
+        @Column(name = "last_message_at")
         private LocalDateTime lastMessageAt;
 
         @Column(name = "created_at", nullable = false, updatable = false)
         @CreatedDate
         private LocalDateTime createdAt;
 
-        public static ChatSession create(User user) {
+        // ===== 생성 =====
+        public static ChatSession createGuest(UUID guestSessionKey) {
+            return ChatSession.builder()
+                    .guestSessionKey(guestSessionKey)
+                    .build();
+        }
+
+        public static ChatSession createUser(User user) {
             return ChatSession.builder()
                     .user(user)
                     .build();
+        }
+
+        // ===== 상태 변경 =====
+        public void claim(User user) {
+            this.user = user;
+            this.claimedAt = LocalDateTime.now();
+            this.guestSessionKey = null;
+        }
+
+        public void touchLastMessageAt() {
+            this.lastMessageAt = LocalDateTime.now();
+        }
+
+        public void end() {
+            this.status = ChatSessionStatus.ENDED;
         }
 }

@@ -6,6 +6,7 @@ import jakarta.validation.constraints.Size;
 
 @Schema(description = "채팅 메시지 전송 요청")
 public record ChatMessageRequest(
+
         @NotBlank
         @Size(min = 1, max = 1000)
         @Schema(
@@ -14,6 +15,13 @@ public record ChatMessageRequest(
                 minLength = 1,
                 maxLength = 1000
         )
-        String message
+        String message,
+
+        @Schema(
+                description = "키워드 조건. 자연어 문자열 또는 구조화된 KeywordPayload 객체. 선택 사항.",
+                nullable = true,
+                anyOf = {io.swagger.v3.oas.annotations.media.Schema.class}
+        )
+        Object keyword
 
 ) {}
