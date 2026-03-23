@@ -28,10 +28,10 @@ public class UserController {
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "내 정보 조회", description = """
             현재 로그인한 사용자의 정보를 조회합니다.
-                        
+
             ### 제약사항
             - 인증이 필요합니다.
-                        
+
             ### 에러 코드
             | HTTP 상태 | 에러 코드 | 설명 |
             |---|---|---|
@@ -40,17 +40,20 @@ public class UserController {
             | 500 | COMMON_INTERNAL_SERVER_ERROR | 서버 내부 오류 |
             """)
     @GetMapping("/me")
-    public ResponseEntity<ApiResponse<UserResponse>> getMyProfile() {
-        return ResponseEntity.ok().build();
+    public ResponseEntity<ApiResponse<UserResponse>> getMyProfile(
+            @RequestAttribute("userId") Long userId
+    ) {
+        UserResponse response = userService.getMyProfile(userId);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @Operation(summary = "특정 유저 정보 조회", description = """
             특정 사용자의 프로필 정보를 조회합니다.
-                        
+
             ### 제약사항
             - userId는 존재하는 사용자 ID여야 합니다.
             - 탈퇴한 사용자(DELETED)는 조회 대상에서 제외되거나 비공개 처리될 수 있습니다.
-                        
+
             ### 에러 코드
             | HTTP 상태 | 에러 코드 | 설명 |
             |---|---|---|
@@ -60,19 +63,20 @@ public class UserController {
             """)
     @GetMapping("/{userId}")
     public ResponseEntity<ApiResponse<UserResponse>> getUserProfile(@PathVariable Long userId) {
-        return ResponseEntity.ok().build();
+        UserResponse response = userService.getUserProfile(userId);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "회원 탈퇴", description = """
             현재 로그인한 사용자의 계정을 탈퇴 처리합니다.
-                        
+
             ### 제약사항
             - 인증이 필요합니다.
             - 사용자 상태는 ACTIVE/DELETED 정책을 따릅니다.
             - 탈퇴한 사용자는 사용자 검색 결과에서 제외됩니다.
             - 서비스 종료 정책에 따라 관련 세션/대화 데이터는 삭제될 수 있습니다.
-                        
+
             ### 에러 코드
             | HTTP 상태 | 에러 코드 | 설명 |
             |---|---|---|
@@ -81,19 +85,22 @@ public class UserController {
             | 500 | COMMON_INTERNAL_SERVER_ERROR | 서버 내부 오류 |
             """)
     @DeleteMapping("/me")
-    public ResponseEntity<ApiResponse<Void>> deleteMyAccount() {
-        return ResponseEntity.ok().build();
+    public ResponseEntity<ApiResponse<Void>> deleteMyAccount(
+            @RequestAttribute("userId") Long userId
+    ) {
+        userService.deleteMyAccount(userId);
+        return ResponseEntity.ok(ApiResponse.success(null));
     }
 
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "랜덤 닉네임 생성",
             description = """
                     회원가입 또는 프로필 설정 시 사용할 랜덤 닉네임을 생성합니다.
-                                        
+
                     ### 제약사항
                     - 별도의 요청 바디는 없습니다.
                     - 인증이 필요합니다.
-                                        
+
                     ### 에러 코드
                     | HTTP 상태 | 에러 코드 | 설명 |
                     |---|---|---|
@@ -102,17 +109,18 @@ public class UserController {
                     """)
     @PostMapping("/nickname/random")
     public ResponseEntity<ApiResponse<String>> generateRandomNickname() {
-        return ResponseEntity.ok().build();
+        String nickname = userService.generateRandomNickname();
+        return ResponseEntity.ok(ApiResponse.success(nickname));
     }
 
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "내 리뷰 목록 조회", description = """
             현재 로그인한 사용자가 작성한 리뷰 목록을 조회합니다.
-                        
+
             ### 제약사항
             - 인증이 필요합니다.
             - 페이지네이션 size 기본값은 5입니다.
-                        
+
             ### 에러 코드
             | HTTP 상태 | 에러 코드 | 설명 |
             |---|---|---|
@@ -136,11 +144,11 @@ public class UserController {
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "내 루트 목록 조회", description = """
             현재 로그인한 사용자가 생성한 루트 목록을 조회합니다.
-                        
+
             ### 제약사항
             - 인증이 필요합니다.
             - 페이지네이션 size 기본값은 5입니다.
-                        
+
             ### 에러 코드
             | HTTP 상태 | 에러 코드 | 설명 |
             |---|---|---|
@@ -149,13 +157,16 @@ public class UserController {
             """)
     @GetMapping("/me/routes")
     public ResponseEntity<ApiResponse<RouteSummaryPageResponse>> getMyRoutes(
+            @RequestAttribute("userId") Long userId,
+
             @Parameter(description = "페이지 번호(0부터 시작)", example = "0")
             @RequestParam(defaultValue = "0") int page,
 
             @Parameter(description = "페이지당 조회 개수", example = "5")
             @RequestParam(defaultValue = "5") int size
     ) {
-        return ResponseEntity.ok().build();
+        RouteSummaryPageResponse response = userService.getMyRoutes(userId, page, size);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @SecurityRequirement(name = "bearerAuth")
@@ -163,11 +174,11 @@ public class UserController {
             summary = "내 루트 상세 조회",
             description = """
                 현재 로그인한 사용자의 특정 루트 상세 정보를 조회합니다.
-                                
+
                 ### 제약사항
                 - 인증이 필요합니다.
                 - routeId는 존재하는 루트 ID여야 합니다.
-                                
+
                 ### 에러 코드
                 | HTTP 상태 | 에러 코드 | 설명 |
                 |---|---|---|
@@ -178,19 +189,21 @@ public class UserController {
     )
     @GetMapping("/me/routes/{routeId}")
     public ResponseEntity<ApiResponse<RouteResponse>> getMyRouteDetail(
+            @RequestAttribute("userId") Long userId,
             @PathVariable Long routeId
     ) {
-        return ResponseEntity.ok().build();
+        RouteResponse response = userService.getMyRouteDetail(userId, routeId);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @Operation(summary = "특정 유저 루트 목록 조회", description = """
         특정 사용자가 생성한 루트 목록을 조회합니다.
-        
+
         ### 제약사항
         - userId는 존재하는 사용자 ID여야 합니다.
         - 탈퇴한 사용자(DELETED)는 조회 대상에서 제외되거나 비공개 처리될 수 있습니다.
         - 페이지네이션 size 기본값은 5입니다.
-        
+
         ### 에러 코드
         | HTTP 상태 | 에러 코드 | 설명 |
         |---|---|---|
@@ -209,6 +222,7 @@ public class UserController {
             @Parameter(description = "페이지당 조회 개수", example = "5")
             @RequestParam(defaultValue = "5") int size
     ) {
-        return ResponseEntity.ok().build();
+        RouteSummaryPageResponse response = userService.getUserRoutes(userId, page, size);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 }
