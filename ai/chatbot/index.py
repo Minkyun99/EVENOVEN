@@ -2,6 +2,8 @@
 import os
 import json
 import traceback
+import threading
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional, Union
 
@@ -89,6 +91,54 @@ class HealthResponse(BaseModel):
     dessert_path: Optional[str] = None
     base_keywords_path: Optional[str] = None
     vectordb_path: Optional[str] = None
+
+
+# =========================================================
+# Session Memory Store
+# =========================================================
+
+class SessionMemoryStore:
+    """
+    로컬 프로세스 메모리 저장소.
+    운영에서는 Redis/DB를 source of truth로 쓰고,
+    이 저장소는 테스트/보조 fallback 용도로만 사용하는 것이 안전합니다.
+    """
+
+    def __init__(self, max_sessions: int = 2000):
+        self.max_sessions = max_sessions
+        self._lock = threading.Lock()
+        self._store: "OrderedDict[str, str]" = OrderedDict()
+
+    def get(self, session_id: Optional[str]) -> Optional[str]:
+        if not session_id:
+            return None
+
+        with self._lock:
+            value = self._store.get(session_id)
+            if value is not None:
+                self._store.move_to_end(session_id)
+            return value
+
+    def set(self, session_id: Optional[str], memory: Optional[str]) -> None:
+        if not session_id or not memory:
+            return
+
+        with self._lock:
+            self._store[session_id] = memory
+            self._store.move_to_end(session_id)
+
+            while len(self._store) > self.max_sessions:
+                self._store.popitem(last=False)
+
+    def delete(self, session_id: Optional[str]) -> None:
+        if not session_id:
+            return
+
+        with self._lock:
+            self._store.pop(session_id, None)
+
+
+session_memory_store = SessionMemoryStore(max_sessions=2000)
 
 
 # =========================================================
@@ -505,6 +555,22 @@ class ChatbotService:
     def __init__(self, shared_container: AIContainer):
         self.container = shared_container
 
+    def _resolve_previous_memory(
+        self,
+        session_id: Optional[str],
+        request_short_memory: Optional[str],
+    ) -> Optional[str]:
+        # 1순위: 백엔드가 준 short_memory
+        if request_short_memory and request_short_memory.strip():
+            return request_short_memory.strip()
+
+        # 2순위: 서버 내부 session store
+        saved = session_memory_store.get(session_id)
+        if saved and saved.strip():
+            return saved.strip()
+
+        return None
+
     def answer(
         self,
         message: str,
@@ -516,6 +582,17 @@ class ChatbotService:
 
         try:
             normalized_keyword = normalize_keyword_input(keyword)
+            resolved_prev_memory = self._resolve_previous_memory(
+                session_id=session_id,
+                request_short_memory=prev_short_memory,
+            )
+
+            menu_keyword_set = getattr(self.container.rag, "menu_keywords_set", set()) or set()
+            effective_query = build_effective_query(
+                message=message,
+                normalized_keyword=normalized_keyword,
+                menu_keyword_set=menu_keyword_set,
+            )
 
             menu_keyword_set = getattr(self.container.rag, "menu_keywords_set", set()) or set()
             effective_query = build_effective_query(
@@ -525,6 +602,7 @@ class ChatbotService:
             )
 
             print("\n========== [CHATBOT REQUEST] ==========")
+            print(f"session_id: {session_id}")
             print(f"message: {message}")
             print(f"keyword: {normalized_keyword}")
             print(f"prev_short_memory: {_truncate_text(prev_short_memory, 200)}")
