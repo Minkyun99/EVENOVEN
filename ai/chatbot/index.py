@@ -1,5 +1,6 @@
-# main.py
+# index.py
 import os
+import json
 import traceback
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional, Union
@@ -8,6 +9,9 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from bakery_rag_chatbot import BakeryExpertRAG
+from location_module import extract_location_from_query, detect_transport_mode
+from ranking_module import extract_menu_keywords
+from time_module import parse_date_time_from_query
 
 
 # =========================================================
@@ -15,12 +19,12 @@ from bakery_rag_chatbot import BakeryExpertRAG
 # =========================================================
 
 class KeywordPayload(BaseModel):
-    region: Optional[str] = Field(default="서울", description="지역")
-    district: Optional[str] = Field(default="중구", description="구/군")
+    region: Optional[str] = Field(default=None, description="지역")
+    district: Optional[str] = Field(default=None, description="구/군")
     startDate: Optional[str] = Field(default=None, description="여행 시작일 YYYY-MM-DD")
     endDate: Optional[str] = Field(default=None, description="여행 종료일 YYYY-MM-DD")
     keywords: List[str] = Field(default_factory=list, description="사용자 선택 키워드 목록")
-    transport: Optional[str] = Field(default="대중교통", description="이동 수단")
+    transport: Optional[str] = Field(default=None, description="이동 수단")
 
 
 # =========================================================
@@ -31,7 +35,7 @@ class ChatRequest(BaseModel):
     message: str = Field(..., description="사용자 질문")
     user_id: Optional[str] = Field(default=None, description="사용자 ID")
     session_id: Optional[str] = Field(default=None, description="세션 ID")
-    short_memory: Optional[str] = Field(default=None, description="단기 메모리")
+    short_memory: Optional[str] = Field(default=None, description="이전까지 압축된 메모리")
     keyword: Optional[Union[str, KeywordPayload]] = Field(
         default=None,
         description="사용자 키워드. 자연어 문자열 또는 구조화된 검색 조건 객체",
@@ -45,6 +49,7 @@ class ChatResponse(BaseModel):
     answer: str
     normalized_keyword: Optional[Dict[str, Any]] = None
     final_query: Optional[str] = None
+    short_memory: Optional[str] = None
     model: str = "evenoven-bakery-rag"
     source: str = "fastapi-ai-server"
     error: Optional[str] = None
@@ -109,15 +114,346 @@ def normalize_keyword_input(keyword: Optional[Union[str, KeywordPayload]]) -> Di
         return normalized
 
     if isinstance(keyword, KeywordPayload):
-        normalized["region"] = keyword.region
-        normalized["district"] = keyword.district
-        normalized["startDate"] = keyword.startDate
-        normalized["endDate"] = keyword.endDate
-        normalized["keywords"] = keyword.keywords or []
-        normalized["transport"] = keyword.transport
+        normalized["region"] = keyword.region.strip() if keyword.region else None
+        normalized["district"] = keyword.district.strip() if keyword.district else None
+        normalized["startDate"] = keyword.startDate.strip() if keyword.startDate else None
+        normalized["endDate"] = keyword.endDate.strip() if keyword.endDate else None
+        normalized["keywords"] = [
+            str(k).strip() for k in (keyword.keywords or []) if str(k).strip()
+        ]
+        normalized["transport"] = keyword.transport.strip() if keyword.transport else None
         return normalized
 
     return normalized
+
+
+# =========================================================
+# Query Merge Helpers
+# =========================================================
+
+def _has_structured_schedule(dt_constraint: Any) -> bool:
+    if dt_constraint is None:
+        return False
+
+    return bool(
+        getattr(dt_constraint, "has_date_range", False)
+        or getattr(dt_constraint, "start_time", None) is not None
+        or getattr(dt_constraint, "end_time", None) is not None
+        or getattr(dt_constraint, "start_date", None) is not None
+        or getattr(dt_constraint, "end_date", None) is not None
+    )
+
+
+def _normalize_transport_label(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+
+    raw = value.strip()
+    if not raw:
+        return None
+
+    lowered = raw.lower()
+
+    mapping = {
+        "도보": "도보",
+        "걸어서": "도보",
+        "걷기": "도보",
+        "walk": "도보",
+
+        "지하철": "지하철",
+        "전철": "지하철",
+        "subway": "지하철",
+
+        "버스": "버스",
+        "bus": "버스",
+
+        "대중교통": "대중교통",
+        "public": "대중교통",
+        "publictransport": "대중교통",
+        "transit": "대중교통",
+
+        "자차": "자차",
+        "자동차": "자차",
+        "차": "자차",
+        "운전": "자차",
+        "car": "자차",
+        "drive": "자차",
+    }
+
+    return mapping.get(lowered, mapping.get(raw, raw))
+
+
+def _message_has_explicit_transport(message: str) -> bool:
+    compact = (message or "").replace(" ", "")
+    transport_tokens = [
+        "도보",
+        "걸어서",
+        "걷기",
+        "지하철",
+        "전철",
+        "버스",
+        "대중교통",
+        "자차",
+        "자동차",
+        "운전",
+        "차로",
+    ]
+    return any(token in compact for token in transport_tokens)
+
+
+def _message_has_explicit_location(message: str) -> bool:
+    if not message.strip():
+        return False
+
+    try:
+        loc_filter, _ = extract_location_from_query(message)
+        if loc_filter is None:
+            return False
+
+        kind = getattr(loc_filter, "kind", None)
+
+        if kind == "point":
+            return True
+
+        if kind == "district" and getattr(loc_filter, "district", None):
+            return True
+
+        if kind == "city":
+            city = getattr(loc_filter, "city", None)
+            if city and city != "대전":
+                return True
+
+        return False
+    except Exception:
+        return False
+
+
+def _keyword_fallback_parts(
+    normalized_keyword: Dict[str, Any],
+    message: str,
+    menu_keyword_set: set,
+) -> List[str]:
+    parts: List[str] = []
+
+    has_message_location = _message_has_explicit_location(message)
+
+    try:
+        dt_constraint = parse_date_time_from_query(message)
+    except Exception:
+        dt_constraint = None
+
+    has_message_schedule = _has_structured_schedule(dt_constraint)
+    has_message_transport = _message_has_explicit_transport(message)
+
+    try:
+        msg_menu_keywords = extract_menu_keywords(message, menu_keyword_set)
+    except Exception:
+        msg_menu_keywords = []
+
+    raw_text = normalized_keyword.get("raw_text")
+    if raw_text:
+        parts.append(raw_text)
+
+    if not has_message_location:
+        region = normalized_keyword.get("region")
+        district = normalized_keyword.get("district")
+
+        if region and district:
+            parts.append(f"{region} {district} 쪽으로")
+        elif district:
+            parts.append(f"{district} 쪽으로")
+        elif region:
+            parts.append(f"{region} 쪽으로")
+
+    if not has_message_schedule:
+        start_date = normalized_keyword.get("startDate")
+        end_date = normalized_keyword.get("endDate")
+
+        if start_date and end_date:
+            if start_date == end_date:
+                parts.append(f"{start_date}에 갈 예정이야")
+            else:
+                parts.append(f"{start_date}부터 {end_date}까지 갈 예정이야")
+        elif start_date:
+            parts.append(f"{start_date}에 갈 예정이야")
+        elif end_date:
+            parts.append(f"{end_date}까지 일정이 있어")
+
+    if not has_message_transport:
+        transport = _normalize_transport_label(normalized_keyword.get("transport"))
+        if transport:
+            if transport == "도보":
+                parts.append("도보로 이동할게")
+            elif transport == "자차":
+                parts.append("자차로 이동할게")
+            else:
+                parts.append(f"{transport}으로 이동할게")
+
+    if not msg_menu_keywords:
+        selected_keywords = normalized_keyword.get("keywords") or []
+        if selected_keywords:
+            parts.append("원하는 키워드는 " + ", ".join(selected_keywords))
+
+    return parts
+
+
+def build_effective_query(
+    message: str,
+    normalized_keyword: Dict[str, Any],
+    menu_keyword_set: set,
+) -> str:
+    base_message = (message or "").strip()
+    if not base_message:
+        base_message = "빵집 추천해줘"
+
+    parts = [base_message]
+    parts.extend(_keyword_fallback_parts(normalized_keyword, base_message, menu_keyword_set))
+    return " ".join(part.strip() for part in parts if str(part).strip()).strip()
+
+
+# =========================================================
+# Memory Compression Helpers
+# =========================================================
+
+def _truncate_text(text: Optional[str], max_len: int) -> str:
+    if not text:
+        return ""
+    text = str(text).strip().replace("\n", " ")
+    if len(text) <= max_len:
+        return text
+    return text[:max_len].rstrip() + "..."
+
+
+def _compact_keyword_text(normalized_keyword: Dict[str, Any]) -> str:
+    parts: List[str] = []
+
+    region = normalized_keyword.get("region")
+    district = normalized_keyword.get("district")
+    start_date = normalized_keyword.get("startDate")
+    end_date = normalized_keyword.get("endDate")
+    transport = normalized_keyword.get("transport")
+    keywords = normalized_keyword.get("keywords") or []
+    raw_text = normalized_keyword.get("raw_text")
+
+    if region:
+        parts.append(f"지역={region}")
+    if district:
+        parts.append(f"구역={district}")
+    if start_date:
+        if end_date and end_date != start_date:
+            parts.append(f"일정={start_date}~{end_date}")
+        else:
+            parts.append(f"일정={start_date}")
+    elif end_date:
+        parts.append(f"일정={end_date}")
+    if transport:
+        parts.append(f"이동수단={transport}")
+    if keywords:
+        parts.append("선택키워드=" + ", ".join([str(k) for k in keywords[:8]]))
+    if raw_text:
+        parts.append(f"raw={_truncate_text(raw_text, 80)}")
+
+    return "; ".join(parts)
+
+
+def _build_memory_fallback(
+    prev_short_memory: Optional[str],
+    message: str,
+    normalized_keyword: Dict[str, Any],
+    answer: str,
+    final_query: Optional[str],
+) -> str:
+    prev = _truncate_text(prev_short_memory, 220)
+    msg = _truncate_text(message, 160)
+    kw = _compact_keyword_text(normalized_keyword)
+    fq = _truncate_text(final_query, 180)
+    ans = _truncate_text(answer, 280)
+
+    parts: List[str] = []
+
+    if prev:
+        parts.append(f"이전 메모리: {prev}")
+
+    parts.append(f"이번 사용자 요청: {msg}")
+
+    if kw:
+        parts.append(f"선택 조건: {kw}")
+
+    if fq:
+        parts.append(f"최종 해석 질의: {fq}")
+
+    parts.append(f"최근 답변 요약: {ans}")
+
+    merged = " | ".join(parts)
+    return _truncate_text(merged, 900)
+
+
+def compress_long_term_memory(
+    rag: Optional[BakeryExpertRAG],
+    prev_short_memory: Optional[str],
+    message: str,
+    normalized_keyword: Dict[str, Any],
+    answer: str,
+    final_query: Optional[str],
+) -> str:
+    fallback = _build_memory_fallback(
+        prev_short_memory=prev_short_memory,
+        message=message,
+        normalized_keyword=normalized_keyword,
+        answer=answer,
+        final_query=final_query,
+    )
+
+    if rag is None:
+        return fallback
+
+    llm_client = getattr(rag, "llm_client", None)
+    llm_model = getattr(rag, "llm_knowledge_model", None) or getattr(rag, "llm_rerank_model", None)
+
+    if llm_client is None or not llm_model:
+        return fallback
+
+    keyword_text = _compact_keyword_text(normalized_keyword)
+
+    system_prompt = """
+당신은 대화 장기기억 압축기입니다.
+입력으로 이전 압축 메모리와 이번 턴 정보가 들어옵니다.
+해야 할 일:
+1. 사용자의 선호, 위치/일정/이동수단/빵 취향, 요청 맥락만 남깁니다.
+2. 장황한 문장, 인사, 중복 설명은 제거합니다.
+3. 추천 결과는 매장 전체 설명 대신 핵심만 남깁니다.
+4. 미래 턴에서 유용한 정보 위주로 유지합니다.
+5. 출력은 반드시 한국어 평문 한 단락입니다.
+6. 450자 이내로 압축합니다.
+7. JSON, 마크다운, 번호 목록을 쓰지 않습니다.
+"""
+
+    user_prompt = (
+        f"[이전 압축 메모리]\n{prev_short_memory or '(없음)'}\n\n"
+        f"[이번 사용자 message]\n{message}\n\n"
+        f"[이번 선택 keyword]\n{keyword_text or '(없음)'}\n\n"
+        f"[이번 최종 해석 질의]\n{final_query or '(없음)'}\n\n"
+        f"[이번 챗봇 답변]\n{answer}\n\n"
+        "위 내용을 바탕으로 다음 턴에서 참고할 장기기억 메모리 한 단락만 출력하세요."
+    )
+
+    try:
+        resp = llm_client.chat.completions.create(
+            model=llm_model,
+            messages=[
+                {"role": "system", "content": system_prompt.strip()},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.2,
+            max_tokens=300,
+        )
+        memory_text = (resp.choices[0].message.content or "").strip()
+        if not memory_text:
+            return fallback
+        return _truncate_text(memory_text, 450)
+    except Exception as e:
+        print(f"⚠️ short_memory 압축 실패, fallback 사용: {e}")
+        return fallback
 
 
 # =========================================================
@@ -173,6 +509,7 @@ class ChatbotService:
         self,
         message: str,
         keyword: Optional[Union[str, KeywordPayload]] = None,
+        prev_short_memory: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not self.container.loaded or self.container.rag is None:
             raise RuntimeError("AI 모델이 아직 로드되지 않았습니다.")
@@ -180,30 +517,49 @@ class ChatbotService:
         try:
             normalized_keyword = normalize_keyword_input(keyword)
 
+            menu_keyword_set = getattr(self.container.rag, "menu_keywords_set", set()) or set()
+            effective_query = build_effective_query(
+                message=message,
+                normalized_keyword=normalized_keyword,
+                menu_keyword_set=menu_keyword_set,
+            )
+
             print("\n========== [CHATBOT REQUEST] ==========")
             print(f"message: {message}")
             print(f"keyword: {normalized_keyword}")
+            print(f"prev_short_memory: {_truncate_text(prev_short_memory, 200)}")
+            print(f"effective_query: {effective_query}")
             print("=======================================\n")
 
             result = self.container.rag.answer_query(
-                query=message,
+                query=effective_query,
                 keyword=normalized_keyword,
             )
 
             if result is None:
                 answer = "추천 결과를 생성하지 못했습니다."
-                final_query = None
+                final_query = effective_query
             elif isinstance(result, dict):
                 answer = str(result.get("answer", "추천 결과를 생성하지 못했습니다."))
-                final_query = result.get("final_query")
+                final_query = result.get("final_query") or effective_query
             else:
                 answer = str(result)
-                final_query = None
+                final_query = effective_query
+
+            short_memory = compress_long_term_memory(
+                rag=self.container.rag,
+                prev_short_memory=prev_short_memory,
+                message=message,
+                normalized_keyword=normalized_keyword,
+                answer=answer,
+                final_query=final_query,
+            )
 
             return {
                 "answer": answer,
                 "normalized_keyword": normalized_keyword,
                 "final_query": final_query,
+                "short_memory": short_memory,
             }
 
         except Exception as e:
@@ -289,7 +645,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="EVENOVEN AI Server",
     description="BakeryExpertRAG 기반 FastAPI AI 서버",
-    version="1.3.0",
+    version="1.4.0",
     lifespan=lifespan,
 )
 
@@ -342,6 +698,7 @@ def chatbot(req: ChatRequest) -> ChatResponse:
         result = chatbot_service.answer(
             message=req.message.strip(),
             keyword=req.keyword,
+            prev_short_memory=req.short_memory,
         )
 
         return ChatResponse(
@@ -351,6 +708,7 @@ def chatbot(req: ChatRequest) -> ChatResponse:
             answer=result["answer"],
             normalized_keyword=result["normalized_keyword"],
             final_query=result.get("final_query"),
+            short_memory=result.get("short_memory"),
         )
 
     except Exception as e:
