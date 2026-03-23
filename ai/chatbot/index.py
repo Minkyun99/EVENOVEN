@@ -1,6 +1,5 @@
 # index.py
 import os
-import json
 import traceback
 import threading
 from collections import OrderedDict
@@ -11,7 +10,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from bakery_rag_chatbot import BakeryExpertRAG
-from location_module import extract_location_from_query, detect_transport_mode
+from location_module import extract_location_from_query
 from ranking_module import extract_menu_keywords
 from time_module import parse_date_time_from_query
 
@@ -37,7 +36,7 @@ class ChatRequest(BaseModel):
     message: str = Field(..., description="사용자 질문")
     user_id: Optional[str] = Field(default=None, description="사용자 ID")
     session_id: Optional[str] = Field(default=None, description="세션 ID")
-    short_memory: Optional[str] = Field(default=None, description="이전까지 압축된 메모리")
+    short_memory: Optional[str] = Field(default=None, description="백엔드가 전달한 이전 압축 메모리")
     keyword: Optional[Union[str, KeywordPayload]] = Field(
         default=None,
         description="사용자 키워드. 자연어 문자열 또는 구조화된 검색 조건 객체",
@@ -51,6 +50,7 @@ class ChatResponse(BaseModel):
     answer: str
     normalized_keyword: Optional[Dict[str, Any]] = None
     final_query: Optional[str] = None
+    answer_summary: Optional[str] = None
     short_memory: Optional[str] = None
     model: str = "evenoven-bakery-rag"
     source: str = "fastapi-ai-server"
@@ -236,17 +236,10 @@ def _normalize_transport_label(value: Optional[str]) -> Optional[str]:
 def _message_has_explicit_transport(message: str) -> bool:
     compact = (message or "").replace(" ", "")
     transport_tokens = [
-        "도보",
-        "걸어서",
-        "걷기",
-        "지하철",
-        "전철",
-        "버스",
-        "대중교통",
-        "자차",
-        "자동차",
-        "운전",
-        "차로",
+        "도보", "걸어서", "걷기",
+        "지하철", "전철",
+        "버스", "대중교통",
+        "자차", "자동차", "운전", "차로",
     ]
     return any(token in compact for token in transport_tokens)
 
@@ -362,16 +355,20 @@ def build_effective_query(
 
 
 # =========================================================
-# Memory Compression Helpers
+# Memory Helpers
 # =========================================================
+
+MEMORY_MAX_CHARS = 300
+
 
 def _truncate_text(text: Optional[str], max_len: int) -> str:
     if not text:
         return ""
-    text = str(text).strip().replace("\n", " ")
-    if len(text) <= max_len:
-        return text
-    return text[:max_len].rstrip() + "..."
+    cleaned = str(text).strip().replace("\n", " ")
+    cleaned = " ".join(cleaned.split())
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[:max_len].rstrip() + "..."
 
 
 def _compact_keyword_text(normalized_keyword: Dict[str, Any]) -> str:
@@ -399,9 +396,9 @@ def _compact_keyword_text(normalized_keyword: Dict[str, Any]) -> str:
     if transport:
         parts.append(f"이동수단={transport}")
     if keywords:
-        parts.append("선택키워드=" + ", ".join([str(k) for k in keywords[:8]]))
+        parts.append("키워드=" + ",".join([str(k) for k in keywords[:5]]))
     if raw_text:
-        parts.append(f"raw={_truncate_text(raw_text, 80)}")
+        parts.append(f"raw={_truncate_text(raw_text, 40)}")
 
     return "; ".join(parts)
 
@@ -410,32 +407,29 @@ def _build_memory_fallback(
     prev_short_memory: Optional[str],
     message: str,
     normalized_keyword: Dict[str, Any],
-    answer: str,
+    answer_summary: Optional[str],
     final_query: Optional[str],
 ) -> str:
-    prev = _truncate_text(prev_short_memory, 220)
-    msg = _truncate_text(message, 160)
-    kw = _compact_keyword_text(normalized_keyword)
-    fq = _truncate_text(final_query, 180)
-    ans = _truncate_text(answer, 280)
+    prev = _truncate_text(prev_short_memory, 90)
+    msg = _truncate_text(message, 60)
+    kw = _truncate_text(_compact_keyword_text(normalized_keyword), 90)
+    fq = _truncate_text(final_query, 80)
+    ans = _truncate_text(answer_summary, 90)
 
     parts: List[str] = []
 
     if prev:
-        parts.append(f"이전 메모리: {prev}")
-
-    parts.append(f"이번 사용자 요청: {msg}")
-
+        parts.append(f"이전: {prev}")
+    if msg:
+        parts.append(f"요청: {msg}")
     if kw:
-        parts.append(f"선택 조건: {kw}")
-
+        parts.append(f"조건: {kw}")
     if fq:
-        parts.append(f"최종 해석 질의: {fq}")
+        parts.append(f"해석: {fq}")
+    if ans:
+        parts.append(f"응답: {ans}")
 
-    parts.append(f"최근 답변 요약: {ans}")
-
-    merged = " | ".join(parts)
-    return _truncate_text(merged, 900)
+    return _truncate_text(" | ".join(parts), MEMORY_MAX_CHARS)
 
 
 def compress_long_term_memory(
@@ -443,14 +437,14 @@ def compress_long_term_memory(
     prev_short_memory: Optional[str],
     message: str,
     normalized_keyword: Dict[str, Any],
-    answer: str,
+    answer_summary: Optional[str],
     final_query: Optional[str],
 ) -> str:
     fallback = _build_memory_fallback(
         prev_short_memory=prev_short_memory,
         message=message,
         normalized_keyword=normalized_keyword,
-        answer=answer,
+        answer_summary=answer_summary,
         final_query=final_query,
     )
 
@@ -458,51 +452,66 @@ def compress_long_term_memory(
         return fallback
 
     llm_client = getattr(rag, "llm_client", None)
-    llm_model = getattr(rag, "llm_knowledge_model", None) or getattr(rag, "llm_rerank_model", None)
+    llm_model = (
+        getattr(rag, "llm_memory_model", None)
+        or getattr(rag, "llm_knowledge_model", None)
+        or getattr(rag, "llm_rerank_model", None)
+    )
 
     if llm_client is None or not llm_model:
         return fallback
 
     keyword_text = _compact_keyword_text(normalized_keyword)
 
-    system_prompt = """
+    system_prompt = f"""
 당신은 대화 장기기억 압축기입니다.
 입력으로 이전 압축 메모리와 이번 턴 정보가 들어옵니다.
-해야 할 일:
-1. 사용자의 선호, 위치/일정/이동수단/빵 취향, 요청 맥락만 남깁니다.
-2. 장황한 문장, 인사, 중복 설명은 제거합니다.
-3. 추천 결과는 매장 전체 설명 대신 핵심만 남깁니다.
-4. 미래 턴에서 유용한 정보 위주로 유지합니다.
-5. 출력은 반드시 한국어 평문 한 단락입니다.
-6. 450자 이내로 압축합니다.
-7. JSON, 마크다운, 번호 목록을 쓰지 않습니다.
-"""
 
-    user_prompt = (
-        f"[이전 압축 메모리]\n{prev_short_memory or '(없음)'}\n\n"
-        f"[이번 사용자 message]\n{message}\n\n"
-        f"[이번 선택 keyword]\n{keyword_text or '(없음)'}\n\n"
-        f"[이번 최종 해석 질의]\n{final_query or '(없음)'}\n\n"
-        f"[이번 챗봇 답변]\n{answer}\n\n"
-        "위 내용을 바탕으로 다음 턴에서 참고할 장기기억 메모리 한 단락만 출력하세요."
-    )
+목표:
+- 다음 턴에 필요한 사용자 선호/조건/맥락만 남깁니다.
+- 위치, 일정, 이동수단, 빵 취향, 제외 조건, 방금 추천한 핵심 결과만 유지합니다.
+- 장황한 설명, 동선 세부사항, 링크, 반복 문장은 제거합니다.
+- 출력은 반드시 한국어 평문 한 단락입니다.
+- 출력 길이는 반드시 {MEMORY_MAX_CHARS}자 이내입니다.
+- JSON, 마크다운, 번호 목록을 사용하지 마세요.
+""".strip()
+
+    user_prompt = f"""
+[이전 압축 메모리]
+{prev_short_memory or "(없음)"}
+
+[이번 사용자 message]
+{message}
+
+[이번 선택 keyword]
+{keyword_text or "(없음)"}
+
+[이번 최종 해석 질의]
+{final_query or "(없음)"}
+
+[이번 답변 요약]
+{answer_summary or "(없음)"}
+
+위 정보를 합쳐 다음 턴에서 참고할 장기기억 메모리 한 단락만 작성하세요.
+반드시 {MEMORY_MAX_CHARS}자 이내로 압축하세요.
+""".strip()
 
     try:
         resp = llm_client.chat.completions.create(
             model=llm_model,
             messages=[
-                {"role": "system", "content": system_prompt.strip()},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
             temperature=0.2,
-            max_tokens=300,
+            max_tokens=220,
         )
         memory_text = (resp.choices[0].message.content or "").strip()
         if not memory_text:
             return fallback
-        return _truncate_text(memory_text, 450)
+        return _truncate_text(memory_text, MEMORY_MAX_CHARS)
     except Exception as e:
-        print(f"⚠️ short_memory 압축 실패, fallback 사용: {e}")
+        print(f"⚠️ short_memory LLM 압축 실패, fallback 사용: {e}")
         return fallback
 
 
@@ -575,6 +584,7 @@ class ChatbotService:
         self,
         message: str,
         keyword: Optional[Union[str, KeywordPayload]] = None,
+        session_id: Optional[str] = None,
         prev_short_memory: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not self.container.loaded or self.container.rag is None:
@@ -605,7 +615,7 @@ class ChatbotService:
             print(f"session_id: {session_id}")
             print(f"message: {message}")
             print(f"keyword: {normalized_keyword}")
-            print(f"prev_short_memory: {_truncate_text(prev_short_memory, 200)}")
+            print(f"prev_short_memory: {_truncate_text(resolved_prev_memory, 150)}")
             print(f"effective_query: {effective_query}")
             print("=======================================\n")
 
@@ -617,26 +627,33 @@ class ChatbotService:
             if result is None:
                 answer = "추천 결과를 생성하지 못했습니다."
                 final_query = effective_query
+                answer_summary = "추천 결과 생성에 실패했습니다."
             elif isinstance(result, dict):
                 answer = str(result.get("answer", "추천 결과를 생성하지 못했습니다."))
                 final_query = result.get("final_query") or effective_query
+                answer_summary = result.get("answer_summary") or _truncate_text(answer, 120)
             else:
                 answer = str(result)
                 final_query = effective_query
+                answer_summary = _truncate_text(answer, 120)
 
             short_memory = compress_long_term_memory(
                 rag=self.container.rag,
-                prev_short_memory=prev_short_memory,
+                prev_short_memory=resolved_prev_memory,
                 message=message,
                 normalized_keyword=normalized_keyword,
-                answer=answer,
+                answer_summary=answer_summary,
                 final_query=final_query,
             )
+
+            # session 기반 누적 저장
+            session_memory_store.set(session_id, short_memory)
 
             return {
                 "answer": answer,
                 "normalized_keyword": normalized_keyword,
                 "final_query": final_query,
+                "answer_summary": answer_summary,
                 "short_memory": short_memory,
             }
 
@@ -723,7 +740,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="EVENOVEN AI Server",
     description="BakeryExpertRAG 기반 FastAPI AI 서버",
-    version="1.4.0",
+    version="1.5.0",
     lifespan=lifespan,
 )
 
@@ -776,6 +793,7 @@ def chatbot(req: ChatRequest) -> ChatResponse:
         result = chatbot_service.answer(
             message=req.message.strip(),
             keyword=req.keyword,
+            session_id=req.session_id,
             prev_short_memory=req.short_memory,
         )
 
@@ -786,6 +804,7 @@ def chatbot(req: ChatRequest) -> ChatResponse:
             answer=result["answer"],
             normalized_keyword=result["normalized_keyword"],
             final_query=result.get("final_query"),
+            answer_summary=result.get("answer_summary"),
             short_memory=result.get("short_memory"),
         )
 
