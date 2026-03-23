@@ -35,7 +35,8 @@ public record KeywordDetailsResponse(
         @Schema(description = "최종 선정된 대표 키워드 목록")
         List<String> finalKeywords,
 
-        @Schema(description = "키워드별 통계 맵(키워드명 → 통계)")
+        @Schema(description = "키워드별 통계 맵(키워드명 → 통계)",
+                example = "{\"소금빵\":{\"posCount\":42,\"ratio\":0.87},\"크루아상\":{\"posCount\":31,\"ratio\":0.79}}")
         Map<String, KeywordStatResponse> keywordStats
 
 ) {

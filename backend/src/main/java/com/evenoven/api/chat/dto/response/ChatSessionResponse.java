@@ -2,6 +2,7 @@ package com.evenoven.api.chat.dto.response;
 
 import com.evenoven.api.chat.entity.ChatSession;
 import com.evenoven.api.chat.entity.ChatSessionStatus;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 
@@ -19,6 +20,7 @@ public record ChatSessionResponse(
         @Schema(description = "세션 상태 (ACTIVE/ENDED)", example = "ACTIVE")
         ChatSessionStatus status,
 
+        @ArraySchema(schema = @Schema(implementation = ChatMessageResponse.class))
         @Schema(description = "대화 메시지 목록")
         List<ChatMessageResponse> messages,
 

@@ -19,8 +19,8 @@ public record ChatMessageRequest(
 
         @Schema(
                 description = "키워드 조건. 자연어 문자열 또는 구조화된 KeywordPayload 객체. 선택 사항.",
-                nullable = true,
-                anyOf = {io.swagger.v3.oas.annotations.media.Schema.class}
+                example = "{\"region\":\"대전\",\"district\":\"중구\",\"startDate\":\"2026-03-23\",\"endDate\":\"2026-03-23\",\"keywords\":[\"소금빵\",\"크루아상\"],\"transport\":\"대중교통\"}",
+                nullable = true
         )
         Object keyword
 

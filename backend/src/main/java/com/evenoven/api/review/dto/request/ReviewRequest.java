@@ -40,7 +40,8 @@ public record ReviewRequest(
         WaitingTime waitingTime,
 
         @ArraySchema(schema = @Schema(implementation = PurchaseRequest.class))
-        @Schema(description = "구매 항목/가격 목록(선택)")
+        @Schema(description = "구매 항목/가격 목록(선택)",
+                example = "[{\"name\": \"소금빵\", \"price\": 3500}, {\"name\": \"크루아상\", \"price\": 4000}]")
         List<PurchaseRequest> purchases,
 
         @Size(max = 5, message = "imageUrls는 최대 5개까지 가능합니다.")
