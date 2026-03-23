@@ -40,4 +40,9 @@ public class Route {
     @LastModifiedDate
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
+
+    public void update(String title, Boolean isPublic) {
+        this.title = title;
+        this.isPublic = isPublic;
+    }
 }

@@ -58,7 +58,22 @@ public class User {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
+    @Column(name = "long_memory_summary", columnDefinition = "TEXT")
+    private String longMemorySummary;
+
+    @Column(name = "preference_keywords", columnDefinition = "TEXT")
+    private String preferenceKeywords;
+
+    @Column(name = "long_memory_updated_at")
+    private LocalDateTime longMemoryUpdatedAt;
+
     public void changeStatus(UserStatus status) {
         this.status = status;
+    }
+
+    public void updateLongMemory(String longMemorySummary, String preferenceKeywords) {
+        this.longMemorySummary = longMemorySummary;
+        this.preferenceKeywords = preferenceKeywords;
+        this.longMemoryUpdatedAt = LocalDateTime.now();
     }
 }

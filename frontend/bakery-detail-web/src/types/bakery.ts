@@ -40,3 +40,10 @@ export type BakeryDetailApiResponse = {
   message: string;
   data: BakeryDetail;
 };
+
+export type KakaoMapProps = {
+  bakeries: BakeryDetail[];
+  className?: string;
+  onMarkerClick?: (bakery: BakeryDetail) => void;
+  showRoute?: boolean;
+};
