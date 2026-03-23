@@ -1,0 +1,2 @@
+-- Flyway baseline: existing schema managed by JPA/Hibernate
+-- This is an empty baseline for databases already initialized

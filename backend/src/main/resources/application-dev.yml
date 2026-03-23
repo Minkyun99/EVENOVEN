@@ -10,6 +10,11 @@ spring:
       ddl-auto: validate
     show-sql: false
 
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    baseline-version: 1
+
 ai:
   chatbot:
     url: ${AI_CHATBOT_URL}
