@@ -1,0 +1,10 @@
+# Runtime dependencies for ai/chatbot deployment on Ubuntu
+# Keep this file committed so deploy.sh can provision the server repeatably.
+
+fastapi==0.128.0
+uvicorn==0.38.0
+chromadb==1.3.5
+openai==1.97.0
+requests==2.32.4
+beautifulsoup4==4.13.4
+python-dotenv==1.2.1

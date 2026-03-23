@@ -19,6 +19,8 @@ frontend/frontend.env
 frontend/bakery-detail-web/bakery-detail-web.env
 frontend/bakery-detail-web/bakery-detail-web.env.local
 ai/chatbot/ai.chatbot.env
+ai/chatbot/requirements.txt
+ai/chatbot/requirements.server.local.txt
 gitlab_ci_deploy_b209
 gitlab_ci_deploy_b209.pub
 
