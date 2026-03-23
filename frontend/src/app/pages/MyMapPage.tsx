@@ -10,6 +10,9 @@ import {
 } from "motion/react";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useUserStore } from "../../store/User";
+import { getMyRoutes, getUserRoutes, getRouteDetail, deleteRouteAPI, updateRoute } from "../api/Route";
+import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
+import { tokenStorage } from "../../shared/auth/tokenStorage";
 import Header from "../components/Header";
 import { getBakeryEmoji } from "../../utils/bakeries";
 import KakaoMap from "../components/KakaoMap";
@@ -247,6 +250,8 @@ export default function MyMapPage() {
     const [selectedRoute, setSelectedRoute] = useState<Route | null>(null);
     const [orderedBakeries, setOrderedBakeries] = useState<Bakery[]>([]);
     const [selectedBakery, setSelectedBakery] = useState<Bakery | null>(null);
+    const [isMenuOpen, setIsMenuOpen] = useState(false);
+    const menuRef = useRef<HTMLDivElement>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
 
     const [isOtherUser, setIsOtherUser] = useState(false);
@@ -300,11 +305,15 @@ export default function MyMapPage() {
     const { handlePointerDown, dragState } = useDragReorder(orderedBakeries, setOrderedBakeries, bakeryListRef);
 
     useEffect(() => {
-        const saved = JSON.parse(localStorage.getItem("saved_routes") || "[]").map((r: any) => ({
-            ...r,
-            isPublic: r.isPublic !== undefined ? r.isPublic : true,
-        }));
-        setAllRoutes([...saved, ...mockRoutes]);
+        const loadInitialRoutes = async () => {
+            try {
+                const routes = await getMyRoutes();
+                setAllRoutes(routes);
+            } catch (err) {
+                console.error("루트 불러오기 실패:", err);
+            }
+        };
+        loadInitialRoutes();
     }, []);
 
     const lastRouteId = useRef<number | string | null>(null);
@@ -319,28 +328,18 @@ export default function MyMapPage() {
 
     // ─── 편집 변경사항 저장 (Persistence) ───────────────────────────────────────
     useEffect(() => {
-        if (selectedRoute && !isOtherUser) {
+        if (selectedRoute && !isOtherUser && orderedBakeries.length > 0) {
             const updatedRoutes = allRoutes.map(route => 
                 String(route.id) === String(selectedRoute.id) 
                 ? { ...route, bakeries: orderedBakeries } 
                 : route
             );
-            
-            // 전역 상태 업데이트
             setAllRoutes(updatedRoutes as any);
             
-            // localStorage 업데이트 (우리 서비스 루트인 경우에만)
-            const saved = JSON.parse(localStorage.getItem("saved_routes") || "[]");
-            const isSavedRoute = saved.some((r: any) => String(r.id) === String(selectedRoute.id));
-            
-            if (isSavedRoute) {
-                const updatedSaved = saved.map((r: any) => 
-                    String(r.id) === String(selectedRoute.id) 
-                    ? { ...r, bakeries: orderedBakeries } 
-                    : r
-                );
-                localStorage.setItem("saved_routes", JSON.stringify(updatedSaved));
-            }
+            const bakeryIds = orderedBakeries.map(b => b.id);
+            updateRoute(selectedRoute.id, { bakeryIds }).catch(err => {
+                console.error("루트 빵집 수정 실패:", err);
+            });
         }
     }, [orderedBakeries]);
 
@@ -349,6 +348,9 @@ export default function MyMapPage() {
             if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
                 setFoundUsers([]);
                 setSearchSubmitted(false);
+            }
+            if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+                setIsMenuOpen(false);
             }
         };
         document.addEventListener("mousedown", handleClickOutside);
@@ -366,11 +368,6 @@ export default function MyMapPage() {
         if (!searchUserQuery.trim()) return;
         setFoundUsers(otherUsers.filter(u => u.nickname?.toLowerCase().includes(searchUserQuery.toLowerCase())));
         setSearchSubmitted(true);
-    };
-
-    const handleLogout = () => {
-        clearUser();
-        navigate("/");
     };
 
     // 바텀시트 빵집 삭제
@@ -398,7 +395,7 @@ export default function MyMapPage() {
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
-    const handleViewUser = (user: UserInfo) => {
+    const handleViewUser = async (user: UserInfo) => {
         setViewedUser(user);
         setIsOtherUser(user.userId !== mockUser.userId);
         setSearchUserQuery("");
@@ -406,25 +403,33 @@ export default function MyMapPage() {
         setSearchSubmitted(false);
         setCurrentPage(1);
 
-        if (user.userId !== mockUser.userId) {
-            setAllRoutes(userRoutesMap[user.userId] || []);
-        } else {
-            const saved = JSON.parse(localStorage.getItem("saved_routes") || "[]").map((r: any) => ({
-                ...r,
-                isPublic: r.isPublic !== undefined ? r.isPublic : true,
-            }));
-            setAllRoutes([...saved, ...mockRoutes]);
+        try {
+            if (user.userId !== mockUser.userId) {
+                const routes = await getUserRoutes(user.userId);
+                setAllRoutes(routes);
+            } else {
+                const routes = await getMyRoutes();
+                setAllRoutes(routes);
+            }
+        } catch (err) {
+            console.error("유저 루트 조회 실패:", err);
+            setAllRoutes([]);
         }
     };
 
-    const toggleVisibility = (routeId: number | string) => {
+    const toggleVisibility = async (routeId: number | string) => {
         if (isOtherUser) return;
-        const updated = allRoutes.map(r => r.id === routeId ? { ...r, isPublic: !r.isPublic } : r);
-        setAllRoutes(updated);
-        const saved = JSON.parse(localStorage.getItem("saved_routes") || "[]");
-        localStorage.setItem("saved_routes", JSON.stringify(
-            saved.map((r: any) => r.id === routeId ? { ...r, isPublic: !r.isPublic } : r)
-        ));
+        const target = allRoutes.find(r => r.id === routeId);
+        if (!target) return;
+        
+        try {
+            await updateRoute(routeId, { isPublic: !target.isPublic });
+            const updated = allRoutes.map(r => r.id === routeId ? { ...r, isPublic: !r.isPublic } : r);
+            setAllRoutes(updated);
+        } catch (err) {
+            console.error("루트 공개 여부 변경 실패:", err);
+            alert("변경에 실패했습니다.");
+        }
     };
 
     const activeRoutes = isOtherUser ? allRoutes.filter(r => r.isPublic) : allRoutes;
@@ -435,12 +440,72 @@ export default function MyMapPage() {
         controls.set({ y: 0 });
     };
 
-    const handleDeleteRoute = (e: React.MouseEvent, routeId: number | string) => {
+    const moveToLogin = useCallback(() => {
+        const currentPath = window.location.pathname + window.location.search;
+        sessionStorage.setItem("loginRedirect", currentPath);
+        navigate(`/login?redirect=${encodeURIComponent(currentPath)}`, {
+            replace: true,
+        });
+    }, [navigate]);
+
+    const handleLogout = async () => {
+        const confirmed = window.confirm("로그아웃 하시겠습니까?");
+        if (!confirmed) return;
+
+        try {
+            const response = await apiFetchWithAuth("/api/v1/auth/logout", { method: "POST" });
+            if (response.status === 401) {
+                clearUser();
+                moveToLogin();
+                return;
+            }
+            if (!response.ok) throw new Error("로그아웃 실패");
+            
+            clearUser();
+            sessionStorage.removeItem("loginRedirect");
+            setIsMenuOpen(false);
+            alert("로그아웃 되었습니다.");
+            navigate("/login", { replace: true });
+        } catch (error) {
+            console.error("로그아웃 실패:", error);
+            alert("로그아웃 처리 중 오류가 발생했습니다.");
+        }
+    };
+
+    const handleWithdraw = async () => {
+        const confirmed = window.confirm("정말 탈퇴하시겠습니까?\n탈퇴 후 계정을 되돌릴 수 없습니다.");
+        if (!confirmed) return;
+
+        try {
+            const response = await apiFetchWithAuth("/api/v1/users/me", { method: "DELETE" });
+            if (response.status === 401 || response.status === 404) {
+                clearUser();
+                moveToLogin();
+                return;
+            }
+            if (!response.ok) throw new Error("회원 탈퇴 실패");
+            
+            clearUser();
+            sessionStorage.removeItem("loginRedirect");
+            setIsMenuOpen(false);
+            alert("회원 탈퇴가 완료되었습니다.");
+            navigate("/login", { replace: true });
+        } catch (error) {
+            console.error("회원 탈퇴 실패:", error);
+            alert("회원 탈퇴 처리 중 오류가 발생했습니다.");
+        }
+    };
+
+    const handleDeleteRoute = async (e: React.MouseEvent, routeId: number | string) => {
         e.stopPropagation();
         if (confirm("이 루트를 삭제하시겠습니까?")) {
-            setAllRoutes(allRoutes.filter(r => String(r.id) !== String(routeId)));
-            const saved = JSON.parse(localStorage.getItem("saved_routes") || "[]");
-            localStorage.setItem("saved_routes", JSON.stringify(saved.filter((r: any) => r.id !== routeId)));
+            try {
+                await deleteRouteAPI(routeId);
+                setAllRoutes(allRoutes.filter(r => String(r.id) !== String(routeId)));
+            } catch (err) {
+                console.error("루트 삭제 실패:", err);
+                alert("루트 삭제에 실패했습니다.");
+            }
         }
     };
 
@@ -545,7 +610,8 @@ export default function MyMapPage() {
                                 <motion.div
                                     initial={{ y: -20, opacity: 0 }}
                                     animate={{ y: 0, opacity: 1 }}
-                                    className="bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative overflow-hidden"
+                                    onClick={() => navigate("/profile")}
+                                    className="bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative overflow-hidden cursor-pointer hover:bg-primary/5 transition-colors group"
                                 >
                                     <div className="flex items-center gap-5">
                                         <div className="w-20 h-20 bg-white border-2 border-primary/20 rounded-full flex items-center justify-center p-2 overflow-hidden shrink-0">
@@ -559,24 +625,18 @@ export default function MyMapPage() {
                                             <h3 className="text-2xl font-bold text-primary">{viewedUser.nickname}</h3>
                                         </div>
                                         {!isOtherUser && (
-                                            <div className="text-right flex flex-col items-center">
-                                                <div className="text-xs font-bold text-primary mb-1">내 루트</div>
-                                                <div className="text-xl font-black text-primary">{activeRoutes.length}</div>
+                                            <div className="flex items-center gap-4">
+                                                <div 
+                                                    className="text-right flex flex-col items-center hover:opacity-80 transition-opacity" 
+                                                    onClick={(e) => { e.stopPropagation(); navigate("/profile"); }}
+                                                >
+                                                    <div className="text-xs font-bold text-primary mb-1">내 루트</div>
+                                                    <div className="text-xl font-black text-primary">{activeRoutes.length}</div>
+                                                </div>
                                             </div>
                                         )}
                                     </div>
                                 </motion.div>
-
-                                {!isOtherUser && (
-                                    <div className="flex justify-start mb-8 -mt-6">
-                                        <button
-                                            onClick={handleLogout}
-                                            className="text-xs text-primary hover:text-red-400 font-medium transition-colors px-2 py-1"
-                                        >
-                                            로그아웃
-                                        </button>
-                                    </div>
-                                )}
 
                                 {/* ── 섹션 타이틀 ── */}
                                 {/* <div className="text-center mb-10">
@@ -607,7 +667,15 @@ export default function MyMapPage() {
                                                     initial={{ x: isEven ? -30 : 30, opacity: 0 }}
                                                     animate={{ x: 0, opacity: 1 }}
                                                     transition={{ duration: 0.6, delay: index * 0.08 }}
-                                                    onClick={() => setSelectedRoute(route)}
+                                                    onClick={async () => {
+                                                        try {
+                                                            const detail = await getRouteDetail(route.id);
+                                                            setSelectedRoute(detail);
+                                                        } catch (err) {
+                                                            console.error("상세 루트 조회 실패:", err);
+                                                            setSelectedRoute(route);
+                                                        }
+                                                    }}
                                                     className={`flex ${!isEven ? "flex-row-reverse text-right" : ""} items-start gap-8 group cursor-pointer px-2`}
                                                 >
                                                     <div className="relative w-40 h-40 bg-gray-100 rounded-sm overflow-hidden border border-gray-200 mb-2">
@@ -615,6 +683,7 @@ export default function MyMapPage() {
                                                             bakeries={route.bakeries}
                                                             className="w-full h-full"
                                                             showRoute={true}
+                                                            hideControls={true}
                                                         />
                                                     </div>
 
@@ -719,11 +788,11 @@ export default function MyMapPage() {
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}
-                            className="flex-1 relative overflow-hidden bg-white h-full flex flex-col"
+                            className="flex-1 relative overflow-hidden h-full bg-slate-50"
                         >
                             <KakaoMap
                                 bakeries={orderedBakeries as any}
-                                className="flex-1"
+                                className="absolute inset-0 z-10"
                                 onMarkerClick={(bakery) => setSelectedBakery(bakery)}
                                 showRoute={true}
                             />

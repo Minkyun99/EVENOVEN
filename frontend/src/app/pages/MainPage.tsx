@@ -1,14 +1,13 @@
 import { Link, useNavigate } from "react-router";
 import { motion, AnimatePresence } from "motion/react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useMemo } from "react";
 
 import Header from "../components/Header";
 import RollCakeSearch from "../assets/breads/rollcake_search.png";
 import cakePiece from "../assets/breads/cake.png";
 import rollcake from "../assets/breads/rollcake.png";
-import dad from "../assets/breads/dad.png"
-import baby from "../assets/breads/baby.png"
-import mango from "../assets/breads/mango.png"
+
+import { RECOMMEND_ICONS } from "../../utils/recommendAssets";
 
 import { mockBakeries } from "../../constants/bakeries";
 import { useMainPageStore } from "../../store/MainPage";
@@ -43,6 +42,12 @@ export default function MainPage() {
   );
 
   const { navigateToBakery } = useBakeryNavigation();
+
+  // Create random, stable indices for the 3 recommend images
+  const randomImageIndices = useMemo(() => {
+    if (RECOMMEND_ICONS.length === 0) return [0, 0, 0];
+    return randomBakeries.map(() => Math.floor(Math.random() * RECOMMEND_ICONS.length));
+  }, [randomBakeries]);
 
   useEffect(() => {
     const picked = shuffleAndPickBakeries(mockBakeries, 3);
@@ -139,13 +144,13 @@ export default function MainPage() {
                 </div>
                 <div className="flex-1 border-b-2 border-dotted border-primary/30 pb-4">
                   <div className="flex justify-between items-end mb-1">
-                    <h3 className="text-2xl font-bold">빵집 루트 추천받기</h3>
+                    <h3 className="text-xl font-bold">빵집 루트 추천</h3>
                     <span className="mr-2 text-lg font-black text-primary/40">
                       01
                     </span>
                   </div>
                   <p className="text-primary/70 text-sm italic">
-                    오브니가 추천하는 완벽한 빵 투어 코스
+                    오브니가 추천하는 빵 코스
                   </p>
                 </div>
               </motion.div>
@@ -179,13 +184,13 @@ export default function MainPage() {
                 </div>
                 <div className="flex-1 border-b-2 border-dotted border-primary/30 pb-4">
                   <div className="flex flex-row-reverse justify-between items-end mb-1">
-                    <h3 className="text-2xl font-bold">나의 지도</h3>
+                    <h3 className="text-xl font-bold">나의 지도</h3>
                     <span className="ml-2 text-lg font-black text-primary/40">
                       02
                     </span>
                   </div>
                   <p className="text-primary/70 text-sm italic">
-                    차곡차곡 쌓인 나만의 달콤한 빵집 저장소
+                    나만의 달콤한 빵집 저장소
                   </p>
                 </div>
               </motion.div>
@@ -242,7 +247,7 @@ export default function MainPage() {
                           onMarkerClick={(bakery) => navigateToBakery(bakery.slug, bakery.id)}
                         /> */}
                         <img
-                          src={[rollcake, baby, dad, mango][index % 4]}
+                          src={RECOMMEND_ICONS[randomImageIndices[index]] || RECOMMEND_ICONS[0]}
                           alt="bakery-icon"
                           className="w-full h-full object-contain"
                         />
