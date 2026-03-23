@@ -3,11 +3,15 @@ import type {
   ReviewDetail,
   ReviewListApiResponse,
   ReviewDetailApiResponse,
+  ReviewListPage,
+  ReviewPurchase,
+  ReviewWaitingTime,
 } from "../../types/review";
 
 const mockReviews: ReviewSummary[] = [
   {
     reviewId: 1,
+    bakeryId: "550e8400-e29b-41d4-a716-446655440000",
     userId: 12,
     nickname: "바삭한에그타르트",
     rating: 5,
@@ -18,6 +22,7 @@ const mockReviews: ReviewSummary[] = [
   },
   {
     reviewId: 2,
+    bakeryId: "550e8400-e29b-41d4-a716-446655440000",
     userId: 15,
     nickname: "빵지순례러",
     rating: 4,
@@ -32,6 +37,7 @@ const mockReviewDetail: ReviewDetail = {
   reviewId: 1,
   bakeryId: "550e8400-e29b-41d4-a716-446655440000",
   userId: 12,
+  nickname: "바삭한에그타르트",
   rating: 5,
   content: "빵이 정말 맛있고 매장 분위기도 좋았습니다.",
   visitDate: "2026-03-15",
@@ -42,31 +48,110 @@ const mockReviewDetail: ReviewDetail = {
   updatedAt: "2026-03-15T10:00:00",
 };
 
+function normalizeReviewWaitingTime(value: unknown): ReviewWaitingTime {
+  if (
+    value === "UNDER_10_MIN" ||
+    value === "UNDER_30_MIN" ||
+    value === "OVER_30_MIN" ||
+    value === "NO_WAIT"
+  ) {
+    return value;
+  }
+
+  return "NO_WAIT";
+}
+
+function normalizeReviewPurchases(value: unknown): ReviewPurchase[] {
+  if (!Array.isArray(value)) return [];
+
+  return value.map((item) => {
+    const raw = item as Record<string, unknown>;
+    return {
+      name: typeof raw.name === "string" ? raw.name : "",
+      price: Number(raw.price ?? 0),
+    };
+  });
+}
+
+function normalizeReviewImages(raw: Record<string, unknown>): string[] {
+  if (Array.isArray(raw.images)) {
+    return raw.images.filter((item): item is string => typeof item === "string");
+  }
+
+  if (Array.isArray(raw.imageUrls)) {
+    return raw.imageUrls.filter(
+      (item): item is string => typeof item === "string"
+    );
+  }
+
+  return [];
+}
+
+function normalizeReviewNickname(raw: Record<string, unknown>): string {
+  if (typeof raw.nickname === "string" && raw.nickname.trim()) {
+    return raw.nickname;
+  }
+
+  if (typeof raw.userNickname === "string" && raw.userNickname.trim()) {
+    return raw.userNickname;
+  }
+
+  if (typeof raw.username === "string" && raw.username.trim()) {
+    return raw.username;
+  }
+
+  return "사용자";
+}
+
+function normalizeReviewComment(raw: Record<string, unknown>): string {
+  if (typeof raw.comment === "string") {
+    return raw.comment;
+  }
+
+  if (typeof raw.content === "string") {
+    return raw.content;
+  }
+
+  return "";
+}
+
 function normalizeReviewSummary(raw: Record<string, unknown>): ReviewSummary {
   return {
-    reviewId: Number(raw.reviewId ?? 0),
+    reviewId: Number(raw.reviewId ?? raw.id ?? 0),
+    bakeryId: typeof raw.bakeryId === "string" ? raw.bakeryId : "",
     userId: Number(raw.userId ?? 0),
-    nickname:
-      typeof raw.nickname === "string"
-        ? raw.nickname
-        : typeof raw.userNickname === "string"
-        ? raw.userNickname
-        : "사용자",
+    nickname: normalizeReviewNickname(raw),
     rating: Number(raw.rating ?? 0),
-    comment:
-      typeof raw.comment === "string"
-        ? raw.comment
-        : typeof raw.content === "string"
-        ? raw.content
-        : "",
+    comment: normalizeReviewComment(raw),
     createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
-    images: Array.isArray(raw.images)
-      ? (raw.images as string[])
-      : Array.isArray(raw.imageUrls)
-      ? (raw.imageUrls as string[])
-      : [],
+    images: normalizeReviewImages(raw),
   };
+}
+
+function normalizeReviewDetail(raw: Record<string, unknown>): ReviewDetail {
+  return {
+    reviewId: Number(raw.reviewId ?? raw.id ?? 0),
+    bakeryId: typeof raw.bakeryId === "string" ? raw.bakeryId : "",
+    userId: Number(raw.userId ?? 0),
+    nickname: normalizeReviewNickname(raw),
+    rating: Number(raw.rating ?? 0),
+    content: normalizeReviewComment(raw),
+    visitDate: typeof raw.visitDate === "string" ? raw.visitDate : "",
+    waitingTime: normalizeReviewWaitingTime(raw.waitingTime),
+    purchases: normalizeReviewPurchases(raw.purchases),
+    imageUrls: normalizeReviewImages(raw),
+    createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
+  };
+}
+
+function extractReviewList(json: ReviewListApiResponse): ReviewSummary[] {
+  const pageData = json.data as ReviewListPage | undefined;
+  const items = Array.isArray(pageData?.content) ? pageData.content : [];
+  return items.map((item) =>
+    normalizeReviewSummary(item as Record<string, unknown>)
+  );
 }
 
 export async function getBakeryReviews(
@@ -80,20 +165,52 @@ export async function getBakeryReviews(
 
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
   if (!apiBaseUrl) {
-    throw new Error("NEXT_PUBLIC_API_BASE_URL이 설정되지 않았습니다.");
+    console.error("[getBakeryReviews] API BASE URL 없음");
+    return [];
   }
 
-  const res = await fetch(`${apiBaseUrl}/api/v1/bakeries/${bakeryId}/reviews`, {
-    next: { revalidate: 60 },
-  });
+  try {
+    const res = await fetch(
+      `${apiBaseUrl}/api/v1/bakeries/${encodeURIComponent(bakeryId)}/reviews`,
+      {
+        next: { revalidate: 60 },
+      }
+    );
 
-  if (!res.ok) {
-    throw new Error("리뷰 목록 조회 실패");
+    // 🔥 여기 핵심 변경
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      console.error("[getBakeryReviews] 리뷰 조회 실패", {
+        status: res.status,
+        statusText: res.statusText,
+        bodyPreview: text.slice(0, 200),
+      });
+      return [];
+    }
+
+    // 🔥 JSON 안전 파싱
+    const text = await res.text();
+
+    if (!text) {
+      console.error("[getBakeryReviews] 응답 body 없음");
+      return [];
+    }
+
+    let json: ReviewListApiResponse;
+    try {
+      json = JSON.parse(text);
+    } catch (e) {
+      console.error("[getBakeryReviews] JSON 파싱 실패", {
+        textPreview: text.slice(0, 200),
+      });
+      return [];
+    }
+
+    return extractReviewList(json);
+  } catch (error) {
+    console.error("[getBakeryReviews] fetch 예외", error);
+    return [];
   }
-
-  const json: ReviewListApiResponse = await res.json();
-  const items = Array.isArray(json.data?.content) ? json.data.content : [];
-  return items.map((item) => normalizeReviewSummary(item as Record<string, unknown>));
 }
 
 export async function getReviewDetail(
@@ -123,5 +240,10 @@ export async function getReviewDetail(
   }
 
   const json: ReviewDetailApiResponse = await res.json();
-  return json.data;
+
+  if (!json.data || typeof json.data !== "object") {
+    return null;
+  }
+
+  return normalizeReviewDetail(json.data as Record<string, unknown>);
 }

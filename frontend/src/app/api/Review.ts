@@ -14,30 +14,6 @@ interface ApiResponse<T> {
   data?: T;
 }
 
-function buildCreateReviewFormData(payload: {
-  rating?: number;
-  comment?: string;
-  images?: File[];
-}) {
-  const formData = new FormData();
-
-  if (typeof payload.rating === "number") {
-    formData.append("rating", String(payload.rating));
-  }
-
-  if (typeof payload.comment === "string") {
-    formData.append("comment", payload.comment);
-  }
-
-  if (payload.images?.length) {
-    payload.images.forEach((file) => {
-      formData.append("images", file);
-    });
-  }
-
-  return formData;
-}
-
 function normalizeReview(raw: any): Review {
   return {
     reviewId: Number(raw.reviewId ?? raw.id),
@@ -48,8 +24,8 @@ function normalizeReview(raw: any): Review {
     nickname: raw.nickname ?? raw.username,
     rating: Number(raw.rating ?? 0),
     comment: raw.comment ?? raw.content ?? "",
-    visitDate: raw.visitDate,
-    waitingTime: raw.waitingTime,
+    visitDate: raw.visitDate ?? null,
+    waitingTime: raw.waitingTime ?? null,
     purchases: Array.isArray(raw.purchases)
       ? (raw.purchases as PurchaseItem[])
       : [],
@@ -80,36 +56,38 @@ async function parseApiData<T>(response: Response): Promise<T> {
 }
 
 export async function createReview(
-  bakeryId: number | string,
+  bakeryId: string,
   payload: CreateReviewRequest
 ): Promise<Review> {
-  const hasImages = !!payload.images?.length;
-
   const response = await apiFetchWithAuth(
     `/api/v1/bakeries/${bakeryId}/reviews`,
-    hasImages
-      ? {
-          method: "POST",
-          body: buildCreateReviewFormData(payload),
-        }
-      : {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            rating: payload.rating,
-            comment: payload.comment,
-          }),
-        }
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        rating: payload.rating,
+        content: payload.content,
+        visitDate: payload.visitDate,
+        waitingTime: payload.waitingTime,
+        purchases: payload.purchases ?? [],
+        imageUrls: payload.imageUrls ?? [],
+      }),
+    }
   );
 
   if (response.status === 401) {
     throw new Error("로그인이 필요합니다.");
   }
 
+  if (response.status === 404) {
+    throw new Error("존재하지 않는 빵집입니다.");
+  }
+
   if (!response.ok) {
-    throw new Error("리뷰 작성 실패");
+    const errorText = await response.text().catch(() => "");
+    throw new Error(errorText || "리뷰 작성 실패");
   }
 
   const data = await parseApiData<any>(response);
