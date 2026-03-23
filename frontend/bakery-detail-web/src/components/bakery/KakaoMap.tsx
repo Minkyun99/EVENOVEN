@@ -1,0 +1,229 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { BakeryDetail, KakaoMapProps } from "@/types/bakery";
+
+// window.kakao 타입을 인식하게 함
+declare global {
+  interface Window {
+    kakao: any;
+  }
+}
+
+export default function KakaoMap({
+  bakeries,
+  className = "w-full h-full",
+  onMarkerClick,
+  showRoute,
+}: KakaoMapProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [map, setMap] = useState<any>(null);
+  const markersRef = useRef<any[]>([]);
+  const polylineRef = useRef<any>(null);
+  const userMarkerRef = useRef<any>(null);
+  const observerRef = useRef<ResizeObserver | null>(null);
+
+  useEffect(() => {
+    if (!window.kakao || !containerRef.current || map) return;
+
+    const initializeMap = (currBakeries: BakeryDetail[]) => {
+      window.kakao.maps.load(() => {
+        if (!containerRef.current || map) return;
+
+        const firstBakery = currBakeries && currBakeries.length > 0 ? currBakeries[0] : null;
+        const center = new window.kakao.maps.LatLng(
+          parseFloat(firstBakery?.latitude?.toString() || "37.5665"),
+          parseFloat(firstBakery?.longitude?.toString() || "126.9780")
+        );
+        
+        const options = {
+          center: center,
+          level: 3,
+        };
+
+        const newMap = new window.kakao.maps.Map(containerRef.current, options);
+        setMap(newMap);
+
+        if (observerRef.current) observerRef.current.disconnect();
+        observerRef.current = new ResizeObserver(() => {
+          newMap.relayout();
+          if (containerRef.current?.offsetHeight && containerRef.current.offsetHeight > 0) {
+            newMap.setCenter(center);
+          }
+        });
+        observerRef.current.observe(containerRef.current!);
+
+        setTimeout(() => newMap.relayout(), 100);
+      });
+    };
+
+    if (!window.kakao.maps) {
+      const interval = setInterval(() => {
+        if (window.kakao && window.kakao.maps) {
+          clearInterval(interval);
+          initializeMap(bakeries);
+        }
+      }, 100);
+      return () => clearInterval(interval);
+    } else {
+      initializeMap(bakeries);
+    }
+  }, [bakeries, map]);
+
+  useEffect(() => {
+    return () => {
+      if (observerRef.current) observerRef.current.disconnect();
+    };
+  }, []);
+
+  // 2. 마커 및 경로 업데이트
+  useEffect(() => {
+    if (!map || !bakeries || bakeries.length === 0) return;
+
+    // 기존 데이터 제거
+    markersRef.current.forEach(m => m.setMap(null));
+    markersRef.current = [];
+    if (polylineRef.current) {
+      polylineRef.current.setMap(null);
+      polylineRef.current = null;
+    }
+
+    const bounds = new window.kakao.maps.LatLngBounds();
+    const path: any[] = [];
+
+    bakeries.forEach((bakery: BakeryDetail) => {
+      if (!bakery.latitude || !bakery.longitude) return;
+
+      const position = new window.kakao.maps.LatLng(
+        parseFloat(bakery.latitude.toString()),
+        parseFloat(bakery.longitude.toString())
+      );
+
+      const marker = new window.kakao.maps.Marker({
+        position: position,
+        map: map,
+      });
+
+      if (onMarkerClick) {
+        window.kakao.maps.event.addListener(marker, "click", () => {
+          onMarkerClick(bakery);
+        });
+      }
+
+      markersRef.current.push(marker);
+      bounds.extend(position);
+      path.push(position);
+    });
+
+    if (showRoute && path.length > 1) {
+      const polyline = new window.kakao.maps.Polyline({
+        path: path,
+        strokeWeight: 5,
+        strokeColor: "#FF6B6B",
+        strokeOpacity: 0.8,
+        strokeStyle: "solid",
+      });
+      polyline.setMap(map);
+      polylineRef.current = polyline;
+    }
+
+    if (bakeries.length > 1) {
+      map.setBounds(bounds);
+    } else if (bakeries.length === 1) {
+      const pos = new window.kakao.maps.LatLng(
+        parseFloat(bakeries[0].latitude!.toString()),
+        parseFloat(bakeries[0].longitude!.toString())
+      );
+      map.setCenter(pos);
+    }
+
+    setTimeout(() => map.relayout(), 100);
+  }, [map, bakeries, showRoute, onMarkerClick]);
+
+  // 3. GPS 연동
+  useEffect(() => {
+    if (typeof window === "undefined" || !navigator.geolocation || !map) return;
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        const latlng = new window.kakao.maps.LatLng(latitude, longitude);
+
+        if (!userMarkerRef.current) {
+          userMarkerRef.current = new window.kakao.maps.Marker({
+            position: latlng,
+            map: map,
+            zIndex: 10
+          });
+        } else {
+          userMarkerRef.current.setPosition(latlng);
+        }
+      },
+      (err) => console.warn("GPS Warning:", err),
+      { enableHighAccuracy: true }
+    );
+
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [map]);
+
+  const handleCenterOnMe = () => {
+    if (!navigator.geolocation) return;
+    
+    if (userMarkerRef.current) {
+      map.panTo(userMarkerRef.current.getPosition());
+    } else {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const latlng = new window.kakao.maps.LatLng(pos.coords.latitude, pos.coords.longitude);
+          map.panTo(latlng);
+        },
+        (err) => alert("위치 권한을 허용해주세요."),
+        { enableHighAccuracy: true }
+      );
+    }
+  };
+
+  const handleCenterOnBakeries = () => {
+    if (!map || !bakeries || bakeries.length === 0) return;
+    const bounds = new window.kakao.maps.LatLngBounds();
+    bakeries.forEach((b: BakeryDetail) => {
+      if (b.latitude && b.longitude) {
+        bounds.extend(new window.kakao.maps.LatLng(parseFloat(b.latitude.toString()), parseFloat(b.longitude.toString())));
+      }
+    });
+    map.setBounds(bounds);
+  };
+
+  return (
+    <div className={`flex-1 ${className}`}>
+      <div ref={containerRef} className="w-full h-full min-h-[400px]" />
+      
+      <div className="absolute right-4 top-4 z-30 flex flex-col gap-2">
+        {/* GPS 버튼 */}
+        <button
+          onClick={handleCenterOnMe}
+          className="w-11 h-11 bg-white rounded-xl shadow-md border border-primary/10 flex items-center justify-center text-primary hover:bg-primary/5 transition-all"
+          title="내 위치 찾기"
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M12 8C9.79086 8 8 9.79086 8 12C8 14.2091 9.79086 16 12 16C14.2091 16 16 14.2091 16 12C16 9.79086 14.2091 8 12 8Z" fill="currentColor"/>
+            <path fillRule="evenodd" clipRule="evenodd" d="M12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2ZM4 12C4 7.58172 7.58172 4 12 4C16.4183 4 20 7.58172 20 12C20 16.4183 16.4183 20 12 20C7.58172 20 4 16.4183 4 12Z" fill="currentColor" fillOpacity="0.2"/>
+            <path d="M12 4V2M12 22V20M20 12H22M2 12H4" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+          </svg>
+        </button>
+
+        {/* 핀 위치로 돌아가기 버튼 */}
+        <button
+          onClick={handleCenterOnBakeries}
+          className="w-11 h-11 bg-white rounded-xl shadow-md border border-primary/10 flex items-center justify-center text-primary/60 hover:text-primary hover:bg-primary/5 transition-all"
+          title="빵집 위치로"
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M12 21.5C12 21.5 19 14.5 19 9.5C19 5.63401 15.866 2.5 12 2.5C8.13401 2.5 5 5.63401 5 9.5C5 14.5 12 21.5 12 21.5Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+            <circle cx="12" cy="9.5" r="2.5" stroke="currentColor" strokeWidth="2"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  );
+}

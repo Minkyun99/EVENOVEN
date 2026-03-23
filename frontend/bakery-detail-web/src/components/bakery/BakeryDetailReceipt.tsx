@@ -2,6 +2,7 @@ import type { BakeryDetail } from "@/types/bakery";
 import type { ReviewSummary } from "@/types/review";
 import Header from "@/components/Header";
 import ReviewSection from "./ReviewSection";
+import KakaoMap from "./KakaoMap";
 
 type BakeryDetailReceiptProps = {
   bakery: BakeryDetail;
@@ -167,11 +168,7 @@ export default function BakeryDetailReceipt({
                 </h1>
 
                 <div className="relative w-full h-44 bg-gray-100 rounded-sm overflow-hidden border border-gray-200 mb-2">
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <span className="text-gray-400 text-xs font-medium">
-                      Kakao Map Loading...
-                    </span>
-                  </div>
+                  <KakaoMap bakeries={[bakery]} />
                 </div>
               </div>
 
