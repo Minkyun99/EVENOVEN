@@ -11,14 +11,15 @@ import { tokenStorage } from "../../shared/auth/tokenStorage";
 import { mockMyReviewPage } from "../../mock/reviews.mock";
 import { uploadImagesToCloudinary } from "../../shared/lib/cloudinary";
 
+import rollCake from "../assets/breads/rollcake.png";
+import dad from "../assets/breads/dad.png";
+import baby from "../assets/breads/baby.png";
+import mango from "../assets/breads/mango.png";
+import { RECOMMEND_ICONS } from "../../utils/recommendAssets";
+
 type MyReviewItem = Review;
 
 const USE_MOCK_REVIEWS = true;
-
-const TEMP_PROFILE = {
-  nickname: "바삭한에그타르트",
-  avatar: "🥐",
-};
 
 export default function ProfilePage() {
   const navigate = useNavigate();
@@ -42,6 +43,8 @@ export default function ProfilePage() {
     null
   );
 
+  const [ReviewCount, setReviewCount] = useState(0);
+
   const moveToLogin = useCallback(() => {
     const currentPath = window.location.pathname + window.location.search;
     sessionStorage.setItem("loginRedirect", currentPath);
@@ -56,12 +59,14 @@ export default function ProfilePage() {
         if (USE_MOCK_REVIEWS) {
           setMyReviews(mockMyReviewPage.content);
           setTotalPages(mockMyReviewPage.totalPages);
+          setReviewCount(mockMyReviewPage.totalElements ?? mockMyReviewPage.content.length);
           return;
         }
 
         const reviewPage = await getMyReviews(targetPage, size);
         setMyReviews(reviewPage.content);
         setTotalPages(reviewPage.totalPages);
+        setReviewCount(reviewPage.totalElements ?? reviewPage.content.length);
       } catch (error) {
         console.error("내 리뷰 목록 조회 실패:", error);
 
@@ -138,14 +143,14 @@ export default function ProfilePage() {
         prev.map((review) =>
           review.reviewId === selectedReview.reviewId
             ? {
-                ...review,
-                rating: payload.rating,
-                comment: payload.content,
-                visitDate: payload.visitDate,
-                waitingTime: payload.waitingTime,
-                images: [...payload.existingImageUrls, ...newImageUrls],
-                updatedAt: new Date().toISOString(),
-              }
+              ...review,
+              rating: payload.rating,
+              comment: payload.content,
+              visitDate: payload.visitDate,
+              waitingTime: payload.waitingTime,
+              images: [...payload.existingImageUrls, ...newImageUrls],
+              updatedAt: new Date().toISOString(),
+            }
             : review
         )
       );
@@ -232,6 +237,9 @@ export default function ProfilePage() {
     try {
       const response = await apiFetchWithAuth("/api/v1/auth/logout", {
         method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
       });
 
       if (response.status === 401) {
@@ -262,6 +270,21 @@ export default function ProfilePage() {
     if (!confirmed) return;
 
     try {
+      // 카카오 연결 끊기 시도 (무시되어도 진행)
+      if (window.Kakao?.isInitialized?.()) {
+        try {
+          await new Promise<void>((resolve) => {
+            window.Kakao.API.request({
+              url: "/v1/user/unlink",
+              success: () => resolve(),
+              fail: () => resolve(), // 실패해도 뮸시하고 진행
+            });
+          });
+        } catch (_) {
+          // 무시
+        }
+      }
+
       const response = await apiFetchWithAuth("/api/v1/users/me", {
         method: "DELETE",
       });
@@ -294,15 +317,14 @@ export default function ProfilePage() {
     }
   };
 
-  const getReviewEmoji = (review: MyReviewItem) => {
-    if (review.rating >= 4.5) return "🥐";
-    if (review.rating >= 4.0) return "🍞";
-    if (review.rating >= 3.0) return "🥖";
-    return "🧁";
+  const getReviewIcon = (review: MyReviewItem): string => {
+    if (RECOMMEND_ICONS.length === 0) return "";
+    // Use reviewId as a stable seed so the image doesn't change on re-render
+    const seed = typeof review.reviewId === "number" ? review.reviewId : 0;
+    return RECOMMEND_ICONS[seed % RECOMMEND_ICONS.length];
   };
 
-  const displayNickname = user?.nickname ?? TEMP_PROFILE.nickname;
-  const displayAvatar = TEMP_PROFILE.avatar;
+  const displayNickname = user?.nickname ?? "달달한 단팥빵";
 
   if (isPageLoading) {
     return (
@@ -316,18 +338,22 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="min-h-screen bg-transparent">
+    <div className="min-h-screen bg-transparent flex flex-col">
       <Header title="내 프로필" />
 
-      <div className="max-w-4xl mx-auto px-4 py-6">
+      <div className="px-6 py-6">
         <motion.div
           initial={{ y: -20, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
-          className="bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative overflow-hidden"
+          className="bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative group"
         >
           <div className="flex items-center gap-5">
-            <div className="w-20 h-20 bg-white border-2 border-primary/20 rounded-full flex items-center justify-center text-4xl">
-              {displayAvatar}
+            <div className="w-20 h-20 bg-white border-2 border-primary/20 rounded-full flex items-center justify-center p-2 overflow-hidden shrink-0">
+              <img
+                src={[rollCake, baby, dad, mango][Number(user?.userId || 1) % 4]}
+                alt="avatar"
+                className="w-full h-full object-contain"
+              />
             </div>
 
             <div className="flex-1">
@@ -336,34 +362,45 @@ export default function ProfilePage() {
               </h3>
             </div>
 
-            <div className="relative" ref={menuRef}>
-              <button
-                type="button"
-                onClick={() => setIsMenuOpen((prev) => !prev)}
-                className="w-10 h-10 rounded-full border border-primary/20 text-primary hover:bg-primary/5 transition-colors flex items-center justify-center text-xl"
-                aria-label="프로필 메뉴 열기"
+            <div className="flex items-center gap-4">
+              <div
+                className="text-right flex flex-col items-center"
               >
-                ⋯
-              </button>
+                <div className="text-xs font-bold text-primary mb-1">내 리뷰</div>
+                <div className="text-xl font-black text-primary">{ReviewCount}</div>
+              </div>
+              <div className="relative" ref={menuRef}>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsMenuOpen((prev) => !prev);
+                  }}
+                  className="w-10 h-10 rounded-full border border-primary/20 text-primary hover:bg-primary/5 transition-colors flex items-center justify-center text-xl shrink-0 bg-white"
+                  aria-label="프로필 메뉴 열기"
+                >
+                  ⋯
+                </button>
 
-              {isMenuOpen && (
-                <div className="absolute right-0 top-12 w-36 bg-white border border-primary/20 rounded-lg shadow-lg z-20 overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="w-full px-4 py-3 text-left text-sm font-bold text-primary hover:bg-primary/5 transition-colors"
-                  >
-                    로그아웃
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleWithdraw}
-                    className="w-full px-4 py-3 text-left text-sm font-bold text-red-500 hover:bg-red-50 transition-colors border-t border-primary/10"
-                  >
-                    회원 탈퇴
-                  </button>
-                </div>
-              )}
+                {isMenuOpen && (
+                  <div className="absolute right-0 top-12 w-24 bg-white border border-primary/20 rounded-md shadow-md z-20 overflow-hidden" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="w-full px-4 py-3 text-left text-sm text-primary hover:bg-primary/5 transition-colors"
+                    >
+                      로그아웃
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleWithdraw}
+                      className="w-full px-4 py-3 text-left text-sm text-red-500 hover:bg-red-50 transition-colors border-t border-primary/10"
+                    >
+                      회원 탈퇴
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </motion.div>
@@ -416,7 +453,10 @@ export default function ProfilePage() {
                           <div className="flex justify-between items-start">
                             <div className="flex gap-4">
                               <div className="text-4xl self-center group-hover:scale-110 transition-transform">
-                                {getReviewEmoji(review)}
+                                {getReviewIcon(review)
+                                  ? <img src={getReviewIcon(review)} alt="bakery-icon" className="w-12 h-12 object-contain" />
+                                  : "🧁"
+                                }
                               </div>
 
                               <div>
@@ -437,8 +477,8 @@ export default function ProfilePage() {
                                 <p className="text-xs text-primary/60">
                                   {review.createdAt
                                     ? new Date(
-                                        review.createdAt
-                                      ).toLocaleDateString("ko-KR")
+                                      review.createdAt
+                                    ).toLocaleDateString("ko-KR")
                                     : "작성일 정보 없음"}
                                 </p>
 
