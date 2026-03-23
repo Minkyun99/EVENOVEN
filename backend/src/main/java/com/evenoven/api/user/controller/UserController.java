@@ -5,6 +5,7 @@ import com.evenoven.api.review.dto.response.ReviewPageResponse;
 import com.evenoven.api.review.service.ReviewService;
 import com.evenoven.api.route.dto.response.RouteResponse;
 import com.evenoven.api.route.dto.response.RouteSummaryPageResponse;
+import com.evenoven.api.user.dto.response.UserRecommendationResponse;
 import com.evenoven.api.user.dto.response.UserResponse;
 import com.evenoven.api.user.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -197,6 +198,31 @@ public class UserController {
     ) {
         RouteResponse response = userService.getMyRouteDetail(userId, routeId);
         return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @Operation(
+            summary = "유저 취향 기반 빵집 추천",
+            description = """
+                    유저의 preferenceKeywords(취향 키워드)를 기반으로 빵집 3개를 랜덤 추천합니다.
+
+                    ### 동작 정책
+                    - preferenceKeywords가 없으면 전체 빵집 중 랜덤 3개를 반환합니다.
+                    - preferenceKeywords가 있으면 키워드와 매칭되는 빵집 중 랜덤 3개를 반환합니다.
+                    - 키워드 매칭 결과가 3개 미만이면 나머지는 전체 빵집에서 보충합니다.
+
+                    ### 에러 코드
+                    | HTTP 상태 | 에러 코드 | 설명 |
+                    |---|---|---|
+                    | 404 | USER_NOT_FOUND | 존재하지 않는 사용자 |
+                    | 410 | USER_DELETED | 탈퇴한 사용자 |
+                    """
+    )
+    @GetMapping("/{userId}/recommendation")
+    public ResponseEntity<ApiResponse<UserRecommendationResponse>> getUserRecommendation(
+            @Parameter(description = "사용자 ID", example = "12")
+            @PathVariable Long userId
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(userService.getRecommendation(userId)));
     }
 
     @Operation(summary = "특정 유저 루트 목록 조회", description = """
