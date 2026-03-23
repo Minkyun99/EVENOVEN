@@ -2,7 +2,7 @@
 
 import { useNavigate } from "react-router";
 import { motion, AnimatePresence } from "motion/react";
-import { useRef, useEffect } from "react";
+import { useRef, useEffect, useState } from "react";
 import Header from "../components/Header";
 import cake from "../assets/breads/cake.png";
 import pretzel from "../assets/breads/pretzel.png";
@@ -19,24 +19,166 @@ import { useBakeryNavigation } from "../../hooks/Navigations";
 
 import KakaoMap from "../components/KakaoMap";
 
-import { createSession, refreshSession } from "../api/Session";
 import { fetchMe } from "../api/Auth";
-import {
-  fetchChatHistory,
-  sendChatMessage,
-  parseChatResponse,
-} from "../api/Chat";
+import { saveRoute } from "../api/Route";
+import { buildAuthHeaders } from "../api/Common";
 
-import type {
-  ChatMemory,
-  Message,
-  ChatKeywords,
-  SendChatMessageRequest,
-  RecommendationBakery,
-} from "../types/Chat";
+import type { Message, ChatKeywords, RecommendationBakery } from "../types/Chat";
 import type { UserInfo } from "../types/Auth";
 
-import { saveRoute } from "../api/Route";
+const CHAT_SESSION_ID_STORAGE = "chat_session_id";
+const GUEST_SESSION_KEY_STORAGE = "guest_session_key";
+const GUEST_CHAT_LOCKED_STORAGE = "guest_chat_locked";
+
+interface SessionCreateResponse {
+  success?: boolean;
+  code?: string;
+  message?: string;
+  data?: {
+    sessionId?: string;
+  };
+  session_id?: string;
+  id?: string;
+}
+
+interface ClaimSessionResponse {
+  success?: boolean;
+  code?: string;
+  message?: string;
+  data?: {
+    sessionId?: string;
+    merged?: boolean;
+  };
+}
+
+interface ChatHistoryItem {
+  id?: number;
+  role: string;
+  content: string;
+  createdAt?: string;
+}
+
+interface ChatHistoryResponse {
+  success?: boolean;
+  code?: string;
+  message?: string;
+  data?: {
+    content?: ChatHistoryItem[];
+  };
+}
+
+interface SendMessageResponse {
+  success?: boolean;
+  code?: string;
+  message?: string;
+  data?: {
+    sessionId?: string;
+    userMessage?: string;
+    assistantMessage?: string;
+    recommendedBakeries?: RecommendationBakery[];
+    createdAt?: string;
+  };
+}
+
+const normalizeRole = (role: string): "user" | "bot" => {
+  const upper = role?.toUpperCase?.() ?? "";
+  if (upper === "USER") return "user";
+  return "bot";
+};
+
+const ensureGuestSessionKey = () => {
+  const existing = localStorage.getItem(GUEST_SESSION_KEY_STORAGE);
+  if (existing) return existing;
+
+  const created = crypto.randomUUID();
+  localStorage.setItem(GUEST_SESSION_KEY_STORAGE, created);
+  return created;
+};
+
+const createChatSession = async (guestSessionKey?: string): Promise<string> => {
+  const response = await fetch("/api/v1/chat/sessions", {
+    method: "POST",
+    headers: buildAuthHeaders(),
+    body: JSON.stringify(guestSessionKey ? { guestSessionKey } : {}),
+  });
+
+  if (!response.ok) {
+    throw new Error("세션 생성 실패");
+  }
+
+  const data: SessionCreateResponse = await response.json();
+  const sessionId = data?.data?.sessionId ?? data?.session_id ?? data?.id;
+
+  if (!sessionId) {
+    throw new Error("sessionId가 응답에 없습니다.");
+  }
+
+  return sessionId;
+};
+
+const claimGuestSession = async (
+  guestSessionKey: string
+): Promise<{ sessionId: string; merged: boolean }> => {
+  const response = await fetch("/api/v1/chat/sessions/claim", {
+    method: "POST",
+    headers: buildAuthHeaders(),
+    body: JSON.stringify({ guestSessionKey }),
+  });
+
+  if (!response.ok) {
+    throw new Error("게스트 세션 귀속 실패");
+  }
+
+  const data: ClaimSessionResponse = await response.json();
+  const sessionId = data?.data?.sessionId;
+
+  if (!sessionId) {
+    throw new Error("claim 응답에 sessionId가 없습니다.");
+  }
+
+  return {
+    sessionId,
+    merged: Boolean(data?.data?.merged),
+  };
+};
+
+const fetchHistory = async (sessionId: string): Promise<ChatHistoryItem[]> => {
+  const response = await fetch(`/api/v1/chat/sessions/${sessionId}/history`, {
+    method: "GET",
+    headers: buildAuthHeaders(),
+  });
+
+  if (!response.ok) {
+    throw new Error("채팅 기록 불러오기 실패");
+  }
+
+  const data: ChatHistoryResponse = await response.json();
+  return Array.isArray(data?.data?.content) ? data.data.content : [];
+};
+
+const postChatMessage = async (
+  sessionId: string,
+  payload: {
+    message: string;
+    keyword: ChatKeywords;
+  }
+): Promise<Response> => {
+  return fetch(`/api/v1/chat/sessions/${sessionId}/messages`, {
+    method: "POST",
+    headers: buildAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+};
+
+const parseSendMessageResponse = async (
+  response: Response
+): Promise<SendMessageResponse> => {
+  if (!response.ok) {
+    throw new Error(`메시지 전송 실패: ${response.status}`);
+  }
+
+  return response.json();
+};
 
 export default function ChatPage() {
   const navigate = useNavigate();
@@ -92,52 +234,34 @@ export default function ChatPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
+  const [isGuestMode, setIsGuestMode] = useState(false);
+  const [isGuestLocked, setIsGuestLocked] = useState(false);
+  const [guestSessionKey, setGuestSessionKey] = useState<string | null>(null);
+
   const buildDefaultKeywords = (): ChatKeywords => {
+    const today = new Date().toISOString().split("T")[0];
+
     return {
       region: searchKeywords?.region || "서울",
       district: searchKeywords?.district || "중구",
-      startDate:
-        searchKeywords?.startDate || new Date().toISOString().split("T")[0],
-      endDate:
-        searchKeywords?.endDate ||
-        new Date(Date.now() + 86400000).toISOString().split("T")[0],
+      startDate: searchKeywords?.startDate || today,
+      endDate: searchKeywords?.endDate || today,
       keywords: searchKeywords?.keywords || [],
       transport: searchKeywords?.transport || "대중교통",
     };
   };
 
-  const buildBakeryDetailUrl = (slug: string, id: string) => {
-    const currentPath =
-      window.location.pathname +
-      window.location.search +
-      window.location.hash;
-
-    const normalizedBaseUrl = BAKERY_DETAIL_BASE_URL.replace(/\/$/, "");
-    const encodedReturnTo = encodeURIComponent(currentPath);
-
-    return `${normalizedBaseUrl}/bakeries/${slug}/${id}?returnTo=${encodedReturnTo}`;
+  const openLoginRequired = () => {
+    setIsLoginModalOpen(true);
   };
 
-  // 세션 생성 또는 복원
-  useEffect(() => {
-    const getSession = async () => {
-      try {
-        const existingSessionId = localStorage.getItem("session_id");
-        if (existingSessionId) {
-          setSessionId(existingSessionId);
-          return;
-        }
-
-        const nextSessionId = await createSession();
-        localStorage.setItem("session_id", nextSessionId);
-        setSessionId(nextSessionId);
-      } catch (error) {
-        console.error("세션 생성 실패:", error);
-      }
-    };
-
-    getSession();
-  }, [setSessionId]);
+  const guardGuestAction = () => {
+    if (isGuestMode && isGuestLocked) {
+      openLoginRequired();
+      return true;
+    }
+    return false;
+  };
 
   // 사용자 조회
   useEffect(() => {
@@ -174,6 +298,69 @@ export default function ChatPage() {
     }
   }, [setSearchKeywords]);
 
+  // 세션 생성 / 복원 / claim
+  useEffect(() => {
+    if (isAuthLoading) return;
+
+    const initializeSession = async () => {
+      try {
+        const storedSessionId = localStorage.getItem(CHAT_SESSION_ID_STORAGE);
+        const storedGuestKey = localStorage.getItem(GUEST_SESSION_KEY_STORAGE);
+        const storedGuestLocked =
+          localStorage.getItem(GUEST_CHAT_LOCKED_STORAGE) === "true";
+
+        setIsGuestLocked(storedGuestLocked);
+
+        if (user) {
+          setIsGuestMode(false);
+
+          if (storedGuestKey) {
+            try {
+              const claimed = await claimGuestSession(storedGuestKey);
+              localStorage.setItem(CHAT_SESSION_ID_STORAGE, claimed.sessionId);
+              localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
+
+              setSessionId(claimed.sessionId);
+              setIsGuestLocked(false);
+              setGuestSessionKey(storedGuestKey);
+              return;
+            } catch (error) {
+              console.error("게스트 세션 귀속 실패:", error);
+            }
+          }
+
+          if (storedSessionId) {
+            setSessionId(storedSessionId);
+            return;
+          }
+
+          const newSessionId = await createChatSession();
+          localStorage.setItem(CHAT_SESSION_ID_STORAGE, newSessionId);
+          setSessionId(newSessionId);
+          return;
+        }
+
+        setIsGuestMode(true);
+
+        const guestKey = storedGuestKey || ensureGuestSessionKey();
+        setGuestSessionKey(guestKey);
+
+        if (storedSessionId) {
+          setSessionId(storedSessionId);
+          return;
+        }
+
+        const newGuestSessionId = await createChatSession(guestKey);
+        localStorage.setItem(CHAT_SESSION_ID_STORAGE, newGuestSessionId);
+        setSessionId(newGuestSessionId);
+      } catch (error) {
+        console.error("세션 초기화 실패:", error);
+      }
+    };
+
+    initializeSession();
+  }, [user, isAuthLoading, setSessionId]);
+
   // 채팅 기록 조회
   useEffect(() => {
     const loadChatHistory = async () => {
@@ -182,22 +369,22 @@ export default function ChatPage() {
       try {
         setIsLoading(true);
 
-        const sessionsId = localStorage.getItem("session_id") || sessionId;
-        const data: ChatMemory[] = await fetchChatHistory(sessionsId);
+        const data = await fetchHistory(sessionId);
 
         if (Array.isArray(data) && data.length > 0) {
-          const historyMessages: Message[] = data.map((chat) => ({
-            id: chat.id,
-            session_id: sessionId || undefined,
+          const historyMessages: Message[] = data.map((chat, index) => ({
+            id: chat.id ?? Date.now() + index,
+            session_id: sessionId,
             text: chat.content,
-            role: chat.role,
-            timestamp: new Date(),
+            role: normalizeRole(chat.role),
+            timestamp: chat.createdAt ? new Date(chat.createdAt) : new Date(),
           }));
+
           setMessages(historyMessages);
         } else {
           const initialMessage: Message = {
             id: Date.now(),
-            session_id: sessionId || undefined,
+            session_id: sessionId,
             text: "안녕하세요, 저는 오브니에요•‿•",
             role: "bot",
             timestamp: new Date(),
@@ -210,7 +397,7 @@ export default function ChatPage() {
         if (messages.length === 0) {
           const initialMessage: Message = {
             id: Date.now(),
-            session_id: sessionId || undefined,
+            session_id: sessionId,
             text: "안녕하세요, 저는 오브니에요•‿•",
             role: "bot",
             timestamp: new Date(),
@@ -223,7 +410,7 @@ export default function ChatPage() {
     };
 
     loadChatHistory();
-  }, [sessionId, setIsLoading, setMessages, messages.length]);
+  }, [sessionId, setIsLoading, setMessages]);
 
   // 메시지 변경 시 하단 스크롤
   useEffect(() => {
@@ -264,13 +451,16 @@ export default function ChatPage() {
   };
 
   const handleSendMessage = async (textOverride?: string) => {
+    if (guardGuestAction()) return;
+
     const messageText = textOverride || inputValue;
-    let currentSessionId = localStorage.getItem("session_id") || sessionId;
+    let currentSessionId =
+      localStorage.getItem(CHAT_SESSION_ID_STORAGE) || sessionId;
 
     if (!messageText.trim()) return;
 
     if (!currentSessionId) {
-      console.error("session_id가 없습니다.");
+      console.error("sessionId가 없습니다.");
       return;
     }
 
@@ -279,7 +469,7 @@ export default function ChatPage() {
 
     const userMessage: Message = {
       id: Date.now(),
-      session_id: currentSessionId || undefined,
+      session_id: currentSessionId,
       text: messageText,
       role: "user",
       timestamp: new Date(),
@@ -294,45 +484,50 @@ export default function ChatPage() {
     try {
       setIsLoading(true);
 
-      const payload: SendChatMessageRequest = {
-        content: userMessage.text,
-        role: userMessage.role,
-        keywords: finalKeywords,
-        timestamp: new Date(),
+      const payload = {
+        message: userMessage.text,
+        keyword: finalKeywords,
       };
 
-      let response = await sendChatMessage(currentSessionId, payload);
+      let response = await postChatMessage(currentSessionId, payload);
 
-      if (response.status === 401) {
-        const newSessionId = await refreshSession();
-        localStorage.setItem("session_id", newSessionId);
-        setSessionId(newSessionId);
-        currentSessionId = newSessionId;
+      if (response.status === 401 && user) {
+        const refreshedSessionId = await createChatSession();
+        localStorage.setItem(CHAT_SESSION_ID_STORAGE, refreshedSessionId);
+        setSessionId(refreshedSessionId);
+        currentSessionId = refreshedSessionId;
 
-        response = await sendChatMessage(currentSessionId, payload);
+        response = await postChatMessage(currentSessionId, payload);
       }
 
-      const data = await parseChatResponse(response);
+      const data = await parseSendMessageResponse(response);
 
       const botMessage: Message = {
         id: Date.now() + 1,
-        session_id: currentSessionId || undefined,
-        text: data?.content ?? data?.message ?? "응답이 없습니다.",
+        session_id: currentSessionId,
+        text: data?.data?.assistantMessage ?? "응답이 없습니다.",
         role: "bot",
-        timestamp: new Date(),
-        recommendations: Array.isArray(data?.recommendations)
-          ? data.recommendations
+        timestamp: data?.data?.createdAt
+          ? new Date(data.data.createdAt)
+          : new Date(),
+        recommendations: Array.isArray(data?.data?.recommendedBakeries)
+          ? data.data.recommendedBakeries
           : undefined,
         isSaved: false,
       };
 
       addMessage(botMessage);
+
+      if (isGuestMode) {
+        setIsGuestLocked(true);
+        localStorage.setItem(GUEST_CHAT_LOCKED_STORAGE, "true");
+      }
     } catch (error) {
       console.error(error);
 
       const errorMessage: Message = {
         id: Date.now() + 2,
-        session_id: currentSessionId || undefined,
+        session_id: currentSessionId,
         text: "메시지 전송 중 오류가 발생했어요. 다시 시도해주세요.",
         role: "bot",
         timestamp: new Date(),
@@ -345,7 +540,7 @@ export default function ChatPage() {
   };
 
   const handleSaveRoute = async (messageId: number) => {
-    if (!user) {
+    if (!user || (isGuestMode && isGuestLocked)) {
       setIsLoginModalOpen(true);
       return;
     }
@@ -354,7 +549,8 @@ export default function ChatPage() {
 
     setSavingMessageId(messageId);
     setRouteName(
-      `${searchKeywords.region || "서울"} ${searchKeywords.district || ""
+      `${searchKeywords.region || "서울"} ${
+        searchKeywords.district || ""
       } 빵집 투어`
     );
     setIsModalOpen(true);
@@ -367,11 +563,12 @@ export default function ChatPage() {
     const payload = {
       title:
         routeName ||
-        `${searchKeywords?.region || "서울"} ${searchKeywords?.district || ""
+        `${searchKeywords?.region || "서울"} ${
+          searchKeywords?.district || ""
         } 빵집 투어`,
-      description: `챗봇이 추천해준 ${searchKeywords?.keywords?.join(", ") || "맛있는"
-        } 빵집 루트입니다.`,
-
+      description: `챗봇이 추천해준 ${
+        searchKeywords?.keywords?.join(", ") || "맛있는"
+      } 빵집 루트입니다.`,
       bakeries: targetMessage.recommendations,
     };
 
@@ -570,12 +767,14 @@ export default function ChatPage() {
               key={message.id}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              className={`flex ${message.role === "bot" ? "justify-start" : "justify-end"
-                }`}
+              className={`flex ${
+                message.role === "bot" ? "justify-start" : "justify-end"
+              }`}
             >
               <div
-                className={`flex items-end gap-2 w-full ${message.role === "bot" ? "" : "flex-row-reverse"
-                  }`}
+                className={`flex items-end gap-2 w-full ${
+                  message.role === "bot" ? "" : "flex-row-reverse"
+                }`}
               >
                 {message.role === "bot" && (
                   <div className="w-8 h-8 bg-white rounded-xl flex items-center justify-center overflow-hidden shrink-0 border border-primary/50 self-start mt-2">
@@ -588,14 +787,16 @@ export default function ChatPage() {
                 )}
 
                 <div
-                  className={`flex flex-col gap-3 max-w-[85%] ${message.role === "bot" ? "items-start" : "items-end"
-                    }`}
+                  className={`flex flex-col gap-3 max-w-[85%] ${
+                    message.role === "bot" ? "items-start" : "items-end"
+                  }`}
                 >
                   <div
-                    className={`px-4 py-1.5 border-2 inline-block ${message.role === "bot"
-                      ? "bg-white border-primary/20 text-primary rounded-lg shadow-xs"
-                      : "bg-white border-primary text-primary rounded-lg shadow-xs"
-                      }`}
+                    className={`px-4 py-1.5 border-2 inline-block ${
+                      message.role === "bot"
+                        ? "bg-white border-primary/20 text-primary rounded-lg shadow-xs"
+                        : "bg-white border-primary text-primary rounded-lg shadow-xs"
+                    }`}
                   >
                     <p className="text-primary whitespace-pre-wrap word-break text-sm">
                       {message.text}
@@ -622,7 +823,7 @@ export default function ChatPage() {
                         <div className="flex justify-between items-center mb-3 mt-1">
                           <div className="border border-gray-800 rounded-full py-0.5 px-2 mr-5 inline-block bg-primary text-[#fdfaf7]">
                             <h3 className="font-bold text-[10px] tracking-wider font-mono uppercase">
-                              OVUNI'S PICK
+                              OVUNI&apos;S PICK
                             </h3>
                           </div>
                           <p className="text-primary text-[10px] font-mono tracking-widest">
@@ -647,7 +848,12 @@ export default function ChatPage() {
                             (bakery: RecommendationBakery, index: number) => (
                               <div
                                 key={bakery.id ?? index}
-                                onClick={() => navigateToBakery(bakery.slug || "", bakery.id || "")}
+                                onClick={() =>
+                                  navigateToBakery(
+                                    bakery.slug || "",
+                                    bakery.id || ""
+                                  )
+                                }
                                 className="flex flex-col gap-1 cursor-pointer hover:bg-black/5 p-1.5 -mx-1.5 rounded-full transition-colors group/item relative z-20"
                               >
                                 <div className="flex justify-between items-start">
@@ -673,10 +879,11 @@ export default function ChatPage() {
                                 : undefined
                             }
                             disabled={message.isSaved}
-                            className={`w-full py-2.5 rounded-none font-bold transition-all border-2 border-primary text-[10px] font-mono tracking-widest flex items-center justify-center gap-2 ${message.isSaved
-                              ? "bg-black/5 text-primary cursor-default border-dashed"
-                              : "bg-transparent text-primary hover:bg-black/5 uppercase"
-                              }`}
+                            className={`w-full py-2.5 rounded-none font-bold transition-all border-2 border-primary text-[10px] font-mono tracking-widest flex items-center justify-center gap-2 ${
+                              message.isSaved
+                                ? "bg-black/5 text-primary cursor-default border-dashed"
+                                : "bg-transparent text-primary hover:bg-black/5 uppercase"
+                            }`}
                           >
                             {message.isSaved ? "ROUTE KEPT" : "KEEP THIS ROUTE"}
                           </motion.button>
@@ -734,6 +941,13 @@ export default function ChatPage() {
             </motion.div>
           )}
 
+          {isGuestMode && isGuestLocked && (
+            <div className="mt-3 rounded-xl border border-primary/20 bg-white px-4 py-3 text-sm text-primary text-center">
+              게스트 체험이 완료되었습니다. 로그인하면 이전 대화를 이어서 계속 사용할
+              수 있어요.
+            </div>
+          )}
+
           <div ref={messagesEndRef} />
         </div>
       </div>
@@ -747,8 +961,9 @@ export default function ChatPage() {
               onClick={() =>
                 setActiveMenu(activeMenu === item.id ? null : item.id)
               }
-              className={`flex flex-col items-center justify-center p-4 transition-colors ${activeMenu === item.id ? "bg-primary/90" : "bg-primary/70"
-                } text-white`}
+              className={`flex flex-col items-center justify-center p-4 transition-colors ${
+                activeMenu === item.id ? "bg-primary/90" : "bg-primary/70"
+              } text-white`}
             >
               <span className="text-2xl mb-1">{item.icon}</span>
               <span className="text-xs font-normal">{item.label}</span>
@@ -761,42 +976,32 @@ export default function ChatPage() {
         {activeMenu && (
           <motion.div
             ref={menuRef}
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            className={`bg-white border-t-2 border-primary/10 relative z-40 ${isDistrictDropdownOpen ? "" : "overflow-hidden"
-              }`}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            className="max-w-4xl w-full mx-auto px-3 pb-3"
           >
-            <div className="max-w-4xl mx-auto p-4 space-y-4">
+            <div className="bg-white border-2 border-primary/30 rounded-xl p-4 shadow-sm space-y-4">
               {activeMenu === "region" && (
-                <div className="space-y-4">
+                <div className="space-y-3">
                   <div className="grid grid-cols-4 gap-2">
-                    {[
-                      "서울",
-                      "경기",
-                      "대전",
-                      "인천",
-                      "대구",
-                      "부산",
-                      "광주",
-                      "제주",
-                    ].map((r) => (
+                    {Object.keys(districts).map((city) => (
                       <button
-                        key={r}
-                        onClick={() => {
+                        key={city}
+                        onClick={() =>
                           setSearchKeywords((prev) => ({
                             ...(prev ?? { keywords: [] }),
-                            region: r,
-                            district: "",
-                          }));
-                          setIsDistrictDropdownOpen(false);
-                        }}
-                        className={`px-1 py-2 rounded-md text-sm transition-all border ${searchKeywords?.region === r
-                          ? "bg-primary/80 text-white border-primary/80"
-                          : "bg-transparent text-primary/70 border-primary/70"
-                          }`}
+                            region: city,
+                            district: undefined,
+                          }))
+                        }
+                        className={`px-2 py-2 rounded-md text-sm transition-all border ${
+                          searchKeywords?.region === city
+                            ? "bg-primary/80 text-white border-primary/80"
+                            : "bg-transparent text-primary/70 border-primary/70"
+                        }`}
                       >
-                        {r}
+                        {city}
                       </button>
                     ))}
                   </div>
@@ -806,15 +1011,15 @@ export default function ChatPage() {
                       <AnimatePresence>
                         {isDistrictDropdownOpen && (
                           <motion.div
-                            initial={{ opacity: 0, y: 10 }}
+                            initial={{ opacity: 0, y: 8 }}
                             animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: 10 }}
+                            exit={{ opacity: 0, y: 8 }}
                             className="absolute z-50 w-full bottom-full mb-2 bg-white border-2 border-primary/50 rounded-md shadow-lg max-h-60 overflow-y-auto no-scrollbar"
                           >
                             <div className="p-1">
                               {(
                                 districts[
-                                searchKeywords.region as keyof typeof districts
+                                  searchKeywords.region as keyof typeof districts
                                 ] || []
                               ).map((d) => (
                                 <button
@@ -826,10 +1031,11 @@ export default function ChatPage() {
                                     }));
                                     setIsDistrictDropdownOpen(false);
                                   }}
-                                  className={`w-full text-left px-4 py-2.5 text-sm rounded-md transition-colors ${searchKeywords?.district === d
-                                    ? "bg-primary/80 text-white"
-                                    : "text-primary/70 hover:bg-gray-50"
-                                    }`}
+                                  className={`w-full text-left px-4 py-2.5 text-sm rounded-md transition-colors ${
+                                    searchKeywords?.district === d
+                                      ? "bg-primary/80 text-white"
+                                      : "text-primary/70 hover:bg-gray-50"
+                                  }`}
                                 >
                                   {d}
                                 </button>
@@ -916,10 +1122,10 @@ export default function ChatPage() {
                       max={
                         searchKeywords?.startDate
                           ? (() => {
-                            const d = new Date(searchKeywords.startDate);
-                            d.setDate(d.getDate() + 2);
-                            return d.toISOString().split("T")[0];
-                          })()
+                              const d = new Date(searchKeywords.startDate);
+                              d.setDate(d.getDate() + 2);
+                              return d.toISOString().split("T")[0];
+                            })()
                           : ""
                       }
                       onChange={(e) =>
@@ -949,10 +1155,11 @@ export default function ChatPage() {
                     <button
                       key={k}
                       onClick={() => handleKeywordToggle(k)}
-                      className={`px-1 py-2 rounded-md text-sm transition-all border ${searchKeywords?.keywords?.includes(k)
-                        ? "bg-primary/80 text-white border-primary/80"
-                        : "bg-transparent text-primary/70 border-primary/70"
-                        }`}
+                      className={`px-1 py-2 rounded-md text-sm transition-all border ${
+                        searchKeywords?.keywords?.includes(k)
+                          ? "bg-primary/80 text-white border-primary/80"
+                          : "bg-transparent text-primary/70 border-primary/70"
+                      }`}
                     >
                       {k}
                     </button>
@@ -971,10 +1178,11 @@ export default function ChatPage() {
                           transport: t,
                         }))
                       }
-                      className={`px-1 py-2 rounded-md text-sm transition-all border ${searchKeywords?.transport === t
-                        ? "bg-primary/80 text-white border-primary/80"
-                        : "bg-transparent text-primary/70 border-primary/70"
-                        }`}
+                      className={`px-1 py-2 rounded-md text-sm transition-all border ${
+                        searchKeywords?.transport === t
+                          ? "bg-primary/80 text-white border-primary/80"
+                          : "bg-transparent text-primary/70 border-primary/70"
+                      }`}
                     >
                       {t}
                     </button>
@@ -1001,19 +1209,34 @@ export default function ChatPage() {
             <input
               type="text"
               value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
+              onChange={(e) => {
+                if (guardGuestAction()) return;
+                setInputValue(e.target.value);
+              }}
+              onClick={() => {
+                if (guardGuestAction()) return;
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   handleSendMessage();
                 }
               }}
-              placeholder="원하시는 키워드를 선택하신 후 메세지를 전송해주세요!"
-              className="flex-1 px-4 py-2.5 bg-gray-50 text-primary text-sm rounded-md border border-transparent focus:border-primary/20 outline-none transition-all placeholder:text-primary/30"
+              disabled={isGuestMode && isGuestLocked}
+              placeholder={
+                isGuestMode && isGuestLocked
+                  ? "로그인 후 계속 대화를 이어갈 수 있어요"
+                  : "원하시는 키워드를 선택하신 후 메세지를 전송해주세요!"
+              }
+              className="flex-1 px-4 py-2.5 bg-gray-50 text-primary text-sm rounded-md border border-transparent focus:border-primary/20 outline-none transition-all placeholder:text-primary/30 disabled:opacity-60 disabled:cursor-not-allowed"
             />
             <motion.button
-              onClick={() => handleSendMessage()}
+              onClick={() => {
+                if (guardGuestAction()) return;
+                handleSendMessage();
+              }}
               whileTap={{ scale: 0.9 }}
-              className="p-2 bg-white text-primary rounded-lg shadow-xs shadow-primary/20 hover:bg-primary/40 transition-colors"
+              disabled={isGuestMode && isGuestLocked}
+              className="p-2 bg-white text-primary rounded-lg shadow-xs shadow-primary/20 hover:bg-primary/40 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
             >
               <span className="text-xl">⌯⌲</span>
             </motion.button>
@@ -1085,6 +1308,7 @@ export default function ChatPage() {
       <LoginRequiredModal
         isOpen={isLoginModalOpen}
         onClose={() => setIsLoginModalOpen(false)}
+        isGuestLocked={isGuestMode && isGuestLocked}
       />
     </div>
   );
@@ -1093,9 +1317,11 @@ export default function ChatPage() {
 function LoginRequiredModal({
   isOpen,
   onClose,
+  isGuestLocked,
 }: {
   isOpen: boolean;
   onClose: () => void;
+  isGuestLocked?: boolean;
 }) {
   const navigate = useNavigate();
 
@@ -1125,13 +1351,25 @@ function LoginRequiredModal({
               <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center text-3xl mx-auto mb-6 mt-4">
                 <img src={cake} alt="cake" />
               </div>
+
               <h3 className="text-xl font-bold text-primary mb-2">
                 로그인이 필요한 서비스입니다
               </h3>
+
               <p className="text-primary/50 mb-8">
-                루트 저장 기능을 이용하시려면
-                <br />
-                로그인이 필요합니다.
+                {isGuestLocked ? (
+                  <>
+                    게스트 체험 1회가 완료되었습니다.
+                    <br />
+                    로그인하면 이전 대화를 이어서 사용할 수 있습니다.
+                  </>
+                ) : (
+                  <>
+                    루트 저장 기능을 이용하시려면
+                    <br />
+                    로그인이 필요합니다.
+                  </>
+                )}
               </p>
 
               <div className="flex flex-col gap-3">

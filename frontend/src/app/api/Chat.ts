@@ -1,13 +1,19 @@
 import { buildAuthHeaders } from "./Common";
 import type {
-  ChatMemory,
+  ChatHistoryItem,
+  ChatHistoryResponse,
   SendChatMessageRequest,
   SendChatMessageResponse,
 } from "../types/Chat";
 
+const normalizeRole = (role: string): "user" | "bot" => {
+  const upper = role?.toUpperCase?.() ?? "";
+  return upper === "USER" ? "user" : "bot";
+};
+
 export const fetchChatHistory = async (
   sessionId: string
-): Promise<ChatMemory[]> => {
+): Promise<ChatHistoryItem[]> => {
   const response = await fetch(`/api/v1/chat/sessions/${sessionId}/history`, {
     method: "GET",
     headers: buildAuthHeaders(),
@@ -17,14 +23,15 @@ export const fetchChatHistory = async (
     throw new Error("채팅 기록 불러오기 실패");
   }
 
-  return response.json();
+  const data: ChatHistoryResponse = await response.json();
+  return Array.isArray(data?.data?.content) ? data.data.content : [];
 };
 
 export const sendChatMessage = async (
   sessionId: string,
   payload: SendChatMessageRequest
 ): Promise<Response> => {
-  return fetch(`/api/v1/chat/sessions/${sessionId}/message`, {
+  return fetch(`/api/v1/chat/sessions/${sessionId}/messages`, {
     method: "POST",
     headers: buildAuthHeaders(),
     body: JSON.stringify(payload),
@@ -39,4 +46,17 @@ export const parseChatResponse = async (
   }
 
   return response.json();
+};
+
+export const mapHistoryToUiMessages = (
+  items: ChatHistoryItem[],
+  sessionId: string
+) => {
+  return items.map((item, index) => ({
+    id: Date.now() + index,
+    session_id: sessionId,
+    text: item.content,
+    role: normalizeRole(item.role),
+    timestamp: item.createdAt ? new Date(item.createdAt) : new Date(),
+  }));
 };
