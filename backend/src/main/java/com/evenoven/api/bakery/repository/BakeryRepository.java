@@ -17,4 +17,8 @@ public interface BakeryRepository extends JpaRepository<Bakery, UUID> {
     // 자동완성: keyword가 포함된 빵집 이름 목록 반환 (중복 제거, 이름순 정렬)
     @Query("SELECT DISTINCT b.name FROM Bakery b WHERE LOWER(b.name) LIKE LOWER(CONCAT('%', :keyword, '%')) ORDER BY b.name ASC")
     List<String> findNameSuggestions(@Param("keyword") String keyword, Pageable pageable);
+
+    // rawData(JSON)에 keyword가 포함된 빵집 조회 (preferenceKeywords 매칭용)
+    @Query("SELECT b FROM Bakery b WHERE LOWER(b.rawData) LIKE LOWER(CONCAT('%', :keyword, '%'))")
+    List<Bakery> findByRawDataContainingKeyword(@Param("keyword") String keyword);
 }

@@ -6,15 +6,20 @@ APP_ROOT="/home/ubuntu/apps/S14P21B209"
 BACKEND_DIR="${APP_ROOT}/backend"
 FRONTEND_DIR="${APP_ROOT}/frontend"
 DETAIL_FRONTEND_DIR="${FRONTEND_DIR}/bakery-detail-web"
+AI_CHATBOT_DIR="${APP_ROOT}/ai/chatbot"
 BACKEND_ENV="${BACKEND_DIR}/.env"
 FRONTEND_ENV="${FRONTEND_DIR}/.env.production.local"
 FRONTEND_ENV_FALLBACK="${FRONTEND_DIR}/frontend.env"
 DETAIL_FRONTEND_ENV="${DETAIL_FRONTEND_DIR}/.env.production.local"
 DETAIL_FRONTEND_ENV_FALLBACK="${DETAIL_FRONTEND_DIR}/bakery-detail-web.env.local"
+AI_CHATBOT_ENV="${AI_CHATBOT_DIR}/.env"
+AI_CHATBOT_ENV_FALLBACK="${AI_CHATBOT_DIR}/ai.chatbot.env"
+AI_CHATBOT_REQUIREMENTS="${AI_CHATBOT_DIR}/requirements.server.local.txt"
 FRONTEND_DIST_DIR="${FRONTEND_DIR}/dist"
 FRONTEND_WEB_ROOT="/var/www/evenoven-frontend"
 BACKEND_SERVICE="backend.service"
 FRONTEND_SERVICE="frontend.service"
+AI_CHATBOT_SERVICE="ai-chatbot.service"
 BACKEND_CURRENT_JAR="${BACKEND_DIR}/target/backend-current.jar"
 SYSTEMD_DIR="/etc/systemd/system"
 NGINX_AVAILABLE_DIR="/etc/nginx/sites-available"
@@ -22,6 +27,7 @@ NGINX_ENABLED_DIR="/etc/nginx/sites-enabled"
 HAS_BACKEND=false
 HAS_FRONTEND=false
 HAS_DETAIL_FRONTEND=false
+HAS_AI_CHATBOT=false
 
 log() {
   printf '[deploy] %s\n' "$1"
@@ -99,6 +105,17 @@ validate_redis_config() {
   fi
 }
 
+validate_ai_chatbot_config() {
+  local gms_key
+
+  gms_key="$(get_env_value "$AI_CHATBOT_ENV" "GMS_KEY")"
+
+  if [[ -z "$gms_key" ]]; then
+    printf '[deploy] GMS_KEY is missing in %s\n' "$AI_CHATBOT_ENV" >&2
+    exit 1
+  fi
+}
+
 ensure_local_redis() {
   local redis_host
 
@@ -118,6 +135,7 @@ detect_components() {
   HAS_BACKEND=false
   HAS_FRONTEND=false
   HAS_DETAIL_FRONTEND=false
+  HAS_AI_CHATBOT=false
 
   if [[ -d "$BACKEND_DIR" && -f "${BACKEND_DIR}/pom.xml" ]]; then
     HAS_BACKEND=true
@@ -129,6 +147,10 @@ detect_components() {
 
   if [[ -d "$DETAIL_FRONTEND_DIR" && -f "${DETAIL_FRONTEND_DIR}/package.json" ]]; then
     HAS_DETAIL_FRONTEND=true
+  fi
+
+  if [[ -d "$AI_CHATBOT_DIR" && -f "${AI_CHATBOT_DIR}/index.py" ]]; then
+    HAS_AI_CHATBOT=true
   fi
 }
 
@@ -162,10 +184,28 @@ prepare_detail_frontend_env() {
   exit 1
 }
 
+prepare_ai_chatbot_env() {
+  if [[ -f "$AI_CHATBOT_ENV" ]]; then
+    return
+  fi
+
+  if [[ -f "$AI_CHATBOT_ENV_FALLBACK" ]]; then
+    log "Copy ai.chatbot.env to .env for AI chatbot runtime"
+    cp "$AI_CHATBOT_ENV_FALLBACK" "$AI_CHATBOT_ENV"
+    return
+  fi
+
+  printf '[deploy] missing ai chatbot env file: %s or %s\n' "$AI_CHATBOT_ENV" "$AI_CHATBOT_ENV_FALLBACK" >&2
+  exit 1
+}
+
 sync_runtime_configs() {
   log "Sync systemd service files"
   sudo install -m 0644 "${APP_ROOT}/infra/systemd/${BACKEND_SERVICE}" "${SYSTEMD_DIR}/${BACKEND_SERVICE}"
   sudo install -m 0644 "${APP_ROOT}/infra/systemd/${FRONTEND_SERVICE}" "${SYSTEMD_DIR}/${FRONTEND_SERVICE}"
+  if [[ "$HAS_AI_CHATBOT" == true ]]; then
+    sudo install -m 0644 "${APP_ROOT}/infra/systemd/${AI_CHATBOT_SERVICE}" "${SYSTEMD_DIR}/${AI_CHATBOT_SERVICE}"
+  fi
 
   log "Sync nginx site config"
   sudo install -m 0644 "${APP_ROOT}/infra/nginx/b209-app.conf" "${NGINX_AVAILABLE_DIR}/b209-app.conf"
@@ -245,6 +285,20 @@ if [[ "$HAS_BACKEND" == true ]]; then
   validate_redis_config
 fi
 
+if [[ "$HAS_AI_CHATBOT" == true ]]; then
+  require_command python3
+  prepare_ai_chatbot_env
+  require_file "$AI_CHATBOT_ENV"
+  require_file "$AI_CHATBOT_REQUIREMENTS"
+  log "Normalize AI chatbot env line endings"
+  sed -i 's/\r$//' "$AI_CHATBOT_ENV"
+  if [[ -f "$AI_CHATBOT_ENV_FALLBACK" ]]; then
+    sed -i 's/\r$//' "$AI_CHATBOT_ENV_FALLBACK"
+  fi
+  log "Validate AI chatbot runtime prerequisites"
+  validate_ai_chatbot_config
+fi
+
 if [[ "$HAS_FRONTEND" == true ]]; then
   require_command node
   require_command npm
@@ -315,10 +369,29 @@ else
   log "Skip detail frontend build"
 fi
 
+if [[ "$HAS_AI_CHATBOT" == true ]]; then
+  log "Install AI chatbot runtime dependencies"
+  (
+    cd "$AI_CHATBOT_DIR"
+    if [[ ! -d ".venv" ]]; then
+      python3 -m venv .venv
+    fi
+    .venv/bin/python -m pip install --upgrade pip
+    .venv/bin/python -m pip install -r "$AI_CHATBOT_REQUIREMENTS"
+  )
+else
+  log "Skip AI chatbot setup"
+fi
+
 sync_runtime_configs
 
 log "Reload systemd units"
 sudo /usr/bin/systemctl daemon-reload
+
+if [[ "$HAS_AI_CHATBOT" == true ]]; then
+  log "Enable ai chatbot service"
+  sudo /usr/bin/systemctl enable "$AI_CHATBOT_SERVICE"
+fi
 
 if [[ "$HAS_BACKEND" == true ]]; then
   log "Restart backend service"
@@ -328,6 +401,11 @@ fi
 if [[ "$HAS_DETAIL_FRONTEND" == true ]]; then
   log "Restart frontend detail service"
   sudo /usr/bin/systemctl restart "$FRONTEND_SERVICE"
+fi
+
+if [[ "$HAS_AI_CHATBOT" == true ]]; then
+  log "Restart AI chatbot service"
+  sudo /usr/bin/systemctl restart "$AI_CHATBOT_SERVICE"
 fi
 
 log "Reload nginx"
@@ -341,6 +419,11 @@ fi
 if [[ "$HAS_DETAIL_FRONTEND" == true ]]; then
   log "Verify frontend detail service"
   sudo /usr/bin/systemctl is-active --quiet "$FRONTEND_SERVICE"
+fi
+
+if [[ "$HAS_AI_CHATBOT" == true ]]; then
+  log "Verify AI chatbot service"
+  sudo /usr/bin/systemctl is-active --quiet "$AI_CHATBOT_SERVICE"
 fi
 
 log "Deployment completed"
