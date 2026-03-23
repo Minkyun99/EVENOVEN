@@ -157,6 +157,11 @@ function extractReviewList(json: ReviewListApiResponse): ReviewSummary[] {
 export async function getBakeryReviews(
   bakeryId: string
 ): Promise<ReviewSummary[]> {
+  if (!bakeryId || bakeryId === "undefined") {
+    console.error("[getBakeryReviews] invalid bakeryId", { bakeryId });
+    return [];
+  }
+
   const useMock = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
   if (useMock) {
@@ -165,7 +170,7 @@ export async function getBakeryReviews(
 
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
   if (!apiBaseUrl) {
-    console.error("[getBakeryReviews] API BASE URL 없음");
+    console.error("[getBakeryReviews] NEXT_PUBLIC_API_BASE_URL이 설정되지 않았습니다.");
     return [];
   }
 
@@ -177,38 +182,42 @@ export async function getBakeryReviews(
       }
     );
 
-    // 🔥 여기 핵심 변경
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      console.error("[getBakeryReviews] 리뷰 조회 실패", {
+      console.error("[getBakeryReviews] 리뷰 목록 조회 실패", {
+        bakeryId,
         status: res.status,
         statusText: res.statusText,
-        bodyPreview: text.slice(0, 200),
+        bodyPreview: text.slice(0, 300),
       });
       return [];
     }
 
-    // 🔥 JSON 안전 파싱
     const text = await res.text();
 
     if (!text) {
-      console.error("[getBakeryReviews] 응답 body 없음");
+      console.error("[getBakeryReviews] 응답 body 없음", { bakeryId });
       return [];
     }
 
     let json: ReviewListApiResponse;
     try {
-      json = JSON.parse(text);
-    } catch (e) {
+      json = JSON.parse(text) as ReviewListApiResponse;
+    } catch (error) {
       console.error("[getBakeryReviews] JSON 파싱 실패", {
-        textPreview: text.slice(0, 200),
+        bakeryId,
+        textPreview: text.slice(0, 300),
+        error,
       });
       return [];
     }
 
     return extractReviewList(json);
   } catch (error) {
-    console.error("[getBakeryReviews] fetch 예외", error);
+    console.error("[getBakeryReviews] fetch 예외", {
+      bakeryId,
+      error,
+    });
     return [];
   }
 }

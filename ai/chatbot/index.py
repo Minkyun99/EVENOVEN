@@ -604,13 +604,6 @@ class ChatbotService:
                 menu_keyword_set=menu_keyword_set,
             )
 
-            menu_keyword_set = getattr(self.container.rag, "menu_keywords_set", set()) or set()
-            effective_query = build_effective_query(
-                message=message,
-                normalized_keyword=normalized_keyword,
-                menu_keyword_set=menu_keyword_set,
-            )
-
             print("\n========== [CHATBOT REQUEST] ==========")
             print(f"session_id: {session_id}")
             print(f"message: {message}")
