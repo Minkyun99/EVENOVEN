@@ -29,6 +29,7 @@ export default function ProfilePage() {
   const [page, setPage] = useState(0);
   const [size] = useState(5);
   const [totalPages, setTotalPages] = useState(0);
+  const showLegacyPagination = false;
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -275,12 +276,13 @@ export default function ProfilePage() {
     <div className="min-h-screen bg-transparent flex flex-col">
       <Header title="내 프로필" />
 
-      <div className="px-6 py-6">
-        <motion.div
-          initial={{ y: -20, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          className="bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative group"
-        >
+      <div className="flex-1 overflow-y-auto px-6 py-6">
+        <div className="max-w-4xl mx-auto w-full space-y-6">
+          <motion.div
+            initial={{ y: -20, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            className="bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative group"
+          >
           <div className="flex items-center gap-5">
             <div className="w-20 h-20 bg-white border-2 border-primary/20 rounded-full flex items-center justify-center p-2 overflow-hidden shrink-0">
               <img
@@ -350,8 +352,7 @@ export default function ProfilePage() {
             animate={{ opacity: 1 }}
             className="text-center py-12"
           >
-            <div className="text-4xl mb-4">📝</div>
-            <p className="text-primary">작성한 리뷰가 없습니다</p>
+            <p className="p-4 text-center text-primary/40 text-md">작성한 리뷰가 없습니다</p>
           </motion.div>
         ) : (
           <>
@@ -494,7 +495,7 @@ export default function ProfilePage() {
               </AnimatePresence>
             </div>
 
-            {totalPages > 1 && (
+            {showLegacyPagination && totalPages > 1 && (
               <div className="flex items-center justify-center gap-3 mt-8">
                 <button
                   type="button"
@@ -521,8 +522,49 @@ export default function ProfilePage() {
                 </button>
               </div>
             )}
+
+            {totalPages > 1 && (
+              <div className="flex items-center justify-center gap-2 py-8">
+                <button
+                  type="button"
+                  onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
+                  disabled={page === 0}
+                  className="w-8 h-8 rounded-lg border-2 border-primary/20 text-primary/40 hover:border-primary hover:text-primary disabled:opacity-20 transition-all text-sm font-bold"
+                >
+                  ì´ì „
+                </button>
+                {Array.from({ length: totalPages }, (_, index) => index + 1).map(
+                  (pageNumber) => (
+                    <button
+                      key={pageNumber}
+                      type="button"
+                      onClick={() => setPage(pageNumber - 1)}
+                      className={`w-8 h-8 rounded-lg border-2 text-sm font-bold transition-all ${
+                        page === pageNumber - 1
+                          ? "border-primary bg-primary text-white"
+                          : "border-primary/20 text-primary/40 hover:border-primary hover:text-primary"
+                      }`}
+                    >
+                      {pageNumber}
+                    </button>
+                  )
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPage((prev) => Math.min(prev + 1, totalPages - 1))
+                  }
+                  disabled={page >= totalPages - 1}
+                  className="w-8 h-8 rounded-lg border-2 border-primary/20 text-primary/40 hover:border-primary hover:text-primary disabled:opacity-20 transition-all text-sm font-bold"
+                >
+                  ë‹¤ìŒ
+                </button>
+              </div>
+            )}
+
           </>
         )}
+        </div>
       </div>
 
       <BakeryReviewWriteModal
