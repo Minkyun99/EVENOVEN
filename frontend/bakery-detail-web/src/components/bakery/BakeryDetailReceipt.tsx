@@ -155,25 +155,30 @@ export default function BakeryDetailReceipt({
       <main className="min-h-screen bg-[#f3efe8] px-4 py-8 sm:px-6 sm:py-10">
         <div className="mx-auto w-full max-w-3xl">
           <div
-            className="relative w-full max-h-none bg-[#f9f9f9] shadow-2xl flex flex-col text-[#333] overflow-hidden"
-            style={{ filter: "drop-shadow(0 20px 25px rgba(0,0,0,0.2))" }}
+            className="relative w-full max-h-none bg-[#f9f9f9] shadow-sm flex flex-col text-[#333] overflow-hidden"
+            style={{ filter: "drop-shadow(0 20px 25px rgba(0, 0, 0, 0.2))" }}
           >
             <div className="flex-1 overflow-y-auto px-6 py-10 sm:px-10 scrollbar-hide">
-              <div className="text-center mb-8">
-                <p className="text-[10px] font-bold tracking-[0.4em] text-primary/50 mb-3 uppercase">
-                  *** Bakery Receipt ***
-                </p>
-                <h1 className="text-3xl font-black text-primary mb-6 tracking-tight">
-                  {bakery.name}
-                </h1>
-
-                <div className="relative w-full h-44 bg-gray-100 rounded-sm overflow-hidden border border-gray-200 mb-2">
-                  <KakaoMap bakeries={[bakery]} />
+                <div className="text-center mb-8">
+                  <p className="text-[10px] font-bold tracking-[0.4em] text-primary/50 mb-3 uppercase">
+                    *** Bakery Receipt ***
+                  </p>
+                  <h1 className="text-3xl font-black text-primary mb-6 tracking-tight">
+                    {bakery.name}
+                  </h1>
                 </div>
-              </div>
 
               <div className="space-y-6">
+                <div className="mb-10">
+                  <div className="relative overflow-hidden rounded-[36px] border border-primary/20 bg-white shadow-[0_30px_60px_rgba(0,0,0,0.15)]">
+                    <div className="h-[360px] w-full relative">
+                      <KakaoMap bakeries={[bakery]} />
+                    </div>
+                  </div>
+                </div>
+
                 <div className="space-y-3 border-t-2 border-primary pt-6">
+
                   <div className="flex justify-between text-lg font-black text-primary mb-4">
                     <span>INFO</span>
                     <span>DETAILS</span>
@@ -247,7 +252,6 @@ export default function BakeryDetailReceipt({
                   </div>
                 </div>
 
-                <div className="border-b border-dashed border-primary/30 my-4" />
 
                 <div className="border-t-2 border-primary pt-6">
                   <h2 className="text-lg font-black text-primary mb-4 uppercase tracking-tighter">
@@ -272,8 +276,8 @@ export default function BakeryDetailReceipt({
                 </div>
 
                 {keywordEntries.length > 0 && (
-                  <div className="border-t-2 border-primary pt-6">
-                    <h2 className="text-lg font-black text-primary mb-4 uppercase tracking-tighter">
+                  <div className="border-t border-dashed border-primary/30 my-6">
+                    <h2 className="text-lg font-black text-primary mb-4 uppercase tracking-tighter mt-4">
                       Signature Keywords
                     </h2>
                     <div className="flex flex-wrap gap-2">
