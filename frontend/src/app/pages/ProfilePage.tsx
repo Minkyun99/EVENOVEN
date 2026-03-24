@@ -5,10 +5,9 @@ import Header from "../components/Header";
 import BakeryReviewWriteModal from "../components/BakeryReviewWriteModal";
 import { deleteReview, getMyReviews, updateReview } from "../api/Review";
 import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
-import type { Review, WaitingTime } from "../../types/Review";
+import type { Review, WaitingTime } from "../types/Review";
 import { useUserStore } from "../../store/User";
 import { tokenStorage } from "../../shared/auth/tokenStorage";
-import { mockMyReviewPage } from "../../mock/reviews.mock";
 import { uploadImagesToCloudinary } from "../../shared/lib/cloudinary";
 
 import { RECOMMEND_ICONS } from "../../utils/recommendAssets";
@@ -16,8 +15,6 @@ import { getRandomBreadIcon } from "../../utils/breadAssets";
 import { getDisplayNickname } from "../../utils/profileCard";
 
 type MyReviewItem = Review;
-
-const USE_MOCK_REVIEWS = true;
 
 export default function ProfilePage() {
   const navigate = useNavigate();
@@ -54,13 +51,6 @@ export default function ProfilePage() {
   const loadMyReviews = useCallback(
     async (targetPage: number) => {
       try {
-        if (USE_MOCK_REVIEWS) {
-          setMyReviews(mockMyReviewPage.content);
-          setTotalPages(mockMyReviewPage.totalPages);
-          setReviewCount(mockMyReviewPage.totalElements ?? mockMyReviewPage.content.length);
-          return;
-        }
-
         const reviewPage = await getMyReviews(targetPage, size);
         setMyReviews(reviewPage.content);
         setTotalPages(reviewPage.totalPages);
@@ -132,29 +122,6 @@ export default function ProfilePage() {
   }) => {
     if (!selectedReview) return;
 
-    if (USE_MOCK_REVIEWS) {
-      const newImageUrls = payload.newImages.map((file) =>
-        URL.createObjectURL(file)
-      );
-
-      setMyReviews((prev) =>
-        prev.map((review) =>
-          review.reviewId === selectedReview.reviewId
-            ? {
-              ...review,
-              rating: payload.rating,
-              comment: payload.content,
-              visitDate: payload.visitDate,
-              waitingTime: payload.waitingTime,
-              images: [...payload.existingImageUrls, ...newImageUrls],
-              updatedAt: new Date().toISOString(),
-            }
-            : review
-        )
-      );
-      return;
-    }
-
     const uploadedNewImageUrls = await uploadImagesToCloudinary(
       payload.newImages
     );
@@ -181,21 +148,6 @@ export default function ProfilePage() {
 
     try {
       setDeletingReviewId(reviewId);
-
-      if (USE_MOCK_REVIEWS) {
-        const nextItems = myReviews.filter(
-          (review) => review.reviewId !== reviewId
-        );
-
-        setMyReviews(nextItems);
-
-        if (nextItems.length === 0 && page > 0) {
-          setPage((prev) => prev - 1);
-        }
-
-        alert("목데이터 기준으로 리뷰가 삭제되었습니다.");
-        return;
-      }
 
       await deleteReview(reviewId);
 
@@ -586,7 +538,7 @@ export default function ProfilePage() {
           comment: selectedReview?.comment,
           visitDate: selectedReview?.visitDate ?? null,
           waitingTime:
-            (selectedReview?.waitingTime as WaitingTime | null) ?? "NO_WAIT",
+            (selectedReview?.waitingTime as WaitingTime | null) ?? "NONE",
           imageUrls: selectedReview?.images ?? [],
         }}
         onSubmit={handleEditSubmit}

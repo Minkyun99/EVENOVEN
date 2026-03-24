@@ -5,13 +5,54 @@ import type {
   Review,
   ReviewPage,
   UpdateReviewRequest,
-} from "../../types/Review";
+} from "../types/Review";
 
 interface ApiResponse<T> {
   success?: boolean;
   code?: string;
   message?: string;
   data?: T;
+}
+
+
+function getApiErrorMessage(status: number, code?: string, fallback?: string): string {
+  switch (code) {
+    case "REVIEW_INVALID_RATING":
+      return "평점은 0점 이상 5점 이하로 입력해주세요.";
+    case "REVIEW_CONTENT_TOO_LONG":
+      return "리뷰 내용은 500자 이하로 입력해주세요.";
+    case "REVIEW_INVALID_VISIT_DATE":
+      return "방문일 형식이 올바르지 않습니다.";
+    case "REVIEW_INVALID_WAITING_TIME":
+      return "대기 시간 값이 올바르지 않습니다.";
+    case "REVIEW_IMAGE_LIMIT_EXCEEDED":
+      return "이미지는 최대 5장까지 첨부할 수 있습니다.";
+    case "REVIEW_IMAGE_TOO_LARGE":
+      return "이미지 용량이 제한을 초과했습니다.";
+    case "REVIEW_FORBIDDEN":
+      return "해당 리뷰를 수정하거나 삭제할 권한이 없습니다.";
+    case "REVIEW_NOT_FOUND":
+      return "리뷰를 찾을 수 없습니다.";
+    case "BAKERY_NOT_FOUND":
+      return "존재하지 않는 빵집입니다.";
+    case "AUTH_UNAUTHORIZED":
+      return "로그인이 필요합니다.";
+    default:
+      if (status === 401) return "로그인이 필요합니다.";
+      if (status === 403) return "권한이 없습니다.";
+      if (status === 404) return fallback ?? "대상을 찾을 수 없습니다.";
+      return fallback ?? "요청 처리 중 오류가 발생했습니다.";
+  }
+}
+
+async function parseApiResponse<T>(response: Response): Promise<ApiResponse<T> | T> {
+  const text = await response.text();
+
+  if (!text) {
+    return {} as T;
+  }
+
+  return JSON.parse(text) as ApiResponse<T> | T;
 }
 
 function normalizeReview(raw: any): Review {
@@ -39,21 +80,7 @@ function normalizeReview(raw: any): Review {
   };
 }
 
-async function parseApiData<T>(response: Response): Promise<T> {
-  const text = await response.text();
 
-  if (!text) {
-    return {} as T;
-  }
-
-  const json = JSON.parse(text);
-
-  if (json && typeof json === "object" && "data" in json) {
-    return (json as ApiResponse<T>).data as T;
-  }
-
-  return json as T;
-}
 
 export async function createReview(
   bakeryId: string,
@@ -77,20 +104,16 @@ export async function createReview(
     }
   );
 
-  if (response.status === 401) {
-    throw new Error("로그인이 필요합니다.");
-  }
-
-  if (response.status === 404) {
-    throw new Error("존재하지 않는 빵집입니다.");
-  }
+  const parsed = await parseApiResponse<any>(response);
+  const api = parsed as ApiResponse<any>;
 
   if (!response.ok) {
-    const errorText = await response.text().catch(() => "");
-    throw new Error(errorText || "리뷰 작성 실패");
+    throw new Error(
+      getApiErrorMessage(response.status, api?.code, api?.message ?? "리뷰 작성 실패")
+    );
   }
 
-  const data = await parseApiData<any>(response);
+  const data = api && typeof api === "object" && "data" in api ? api.data : parsed;
   return normalizeReview(data);
 }
 
@@ -105,15 +128,16 @@ export async function getMyReviews(
     }
   );
 
-  if (response.status === 401) {
-    throw new Error("로그인이 필요합니다.");
-  }
+  const parsed = await parseApiResponse<any>(response);
+  const api = parsed as ApiResponse<any>;
 
   if (!response.ok) {
-    throw new Error("내 리뷰 목록 조회 실패");
+    throw new Error(
+      getApiErrorMessage(response.status, api?.code, api?.message ?? "내 리뷰 목록 조회 실패")
+    );
   }
 
-  const data = await parseApiData<any>(response);
+  const data = api && typeof api === "object" && "data" in api ? api.data : parsed;
 
   return {
     content: Array.isArray(data?.content)
@@ -134,15 +158,16 @@ export async function getReview(
     method: "GET",
   });
 
-  if (response.status === 401) {
-    throw new Error("로그인이 필요합니다.");
-  }
+  const parsed = await parseApiResponse<any>(response);
+  const api = parsed as ApiResponse<any>;
 
   if (!response.ok) {
-    throw new Error("리뷰 상세 조회 실패");
+    throw new Error(
+      getApiErrorMessage(response.status, api?.code, api?.message ?? "리뷰 상세 조회 실패")
+    );
   }
 
-  const data = await parseApiData<any>(response);
+  const data = api && typeof api === "object" && "data" in api ? api.data : parsed;
   return normalizeReview(data);
 }
 
@@ -165,23 +190,16 @@ export async function updateReview(
     }),
   });
 
-  if (response.status === 401) {
-    throw new Error("로그인이 필요합니다.");
-  }
-
-  if (response.status === 403) {
-    throw new Error("수정 권한이 없습니다.");
-  }
-
-  if (response.status === 404) {
-    throw new Error("리뷰를 찾을 수 없습니다.");
-  }
+  const parsed = await parseApiResponse<any>(response);
+  const api = parsed as ApiResponse<any>;
 
   if (!response.ok) {
-    throw new Error("리뷰 수정 실패");
+    throw new Error(
+      getApiErrorMessage(response.status, api?.code, api?.message ?? "리뷰 수정 실패")
+    );
   }
 
-  const data = await parseApiData<any>(response);
+  const data = api && typeof api === "object" && "data" in api ? api.data : parsed;
   return normalizeReview(data);
 }
 
@@ -192,13 +210,12 @@ export async function deleteReview(
     method: "DELETE",
   });
 
-  if (response.status === 401) {
-    throw new Error("로그인이 필요합니다.");
-  }
+  const parsed = await parseApiResponse<any>(response);
+  const api = parsed as ApiResponse<any>;
 
   if (!response.ok) {
-    throw new Error("리뷰 삭제 실패");
+    throw new Error(
+      getApiErrorMessage(response.status, api?.code, api?.message ?? "리뷰 삭제 실패")
+    );
   }
-
-  await response.text().catch(() => {});
 }
