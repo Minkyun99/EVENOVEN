@@ -2,6 +2,29 @@ import { create } from "zustand";
 import { fetchBakeriesByKeyword, fetchSearchSuggestions } from "../app/api/SearchPage";
 import type { Bakery } from "../types/SearchPage";
 
+const SEARCH_STATE_KEY = "searchPageState";
+
+const loadStoredState = (): Partial<SearchStore> => {
+  if (typeof window === "undefined") return {};
+  const persisted = sessionStorage.getItem(SEARCH_STATE_KEY);
+  if (!persisted) return {};
+  try {
+    return JSON.parse(persisted);
+  } catch {
+    return {};
+  }
+};
+
+const persistState = (state: Partial<SearchStore>) => {
+  if (typeof window === "undefined") return;
+  sessionStorage.setItem(SEARCH_STATE_KEY, JSON.stringify(state));
+};
+
+const clearPersistedState = () => {
+  if (typeof window === "undefined") return;
+  sessionStorage.removeItem(SEARCH_STATE_KEY);
+};
+
 interface SearchStore {
   searchQuery: string;
   suggestions: string[];
@@ -29,100 +52,95 @@ interface SearchStore {
   handlePageChange: (page: number) => Promise<void>;
 }
 
-export const useSearchStore = create<SearchStore>((set, get) => ({
-  searchQuery: "",
-  suggestions: [],
-  filteredBakeries: [],
-  selectedBakery: null,
+export const useSearchStore = create<SearchStore>((set, get) => {
+  const stored = loadStoredState();
 
-  currentPage: 1,
-  itemsPerPage: 5,
+  const persistCurrentState = () => {
+    const state = get();
+    persistState({
+      searchQuery: state.searchQuery,
+      filteredBakeries: state.filteredBakeries,
+      currentPage: state.currentPage,
+      serverPage: state.serverPage,
+      serverTotalPages: state.serverTotalPages,
+      serverTotalElements: state.serverTotalElements,
+      hasNext: state.hasNext,
+    });
+  };
 
-  serverPage: 0,
-  serverTotalPages: 0,
-  serverTotalElements: 0,
-  hasNext: false,
+  return {
+    searchQuery: stored.searchQuery ?? "",
+    suggestions: [],
+    filteredBakeries: stored.filteredBakeries ?? [],
+    selectedBakery: null,
 
-  isLoadingSuggestions: false,
-  isLoadingBakeries: false,
+    currentPage: stored.currentPage ?? 1,
+    itemsPerPage: 5,
 
-  setSearchQuery: (value) => set({ searchQuery: value }),
+    serverPage: stored.serverPage ?? 0,
+    serverTotalPages: stored.serverTotalPages ?? 0,
+    serverTotalElements: stored.serverTotalElements ?? 0,
+    hasNext: stored.hasNext ?? false,
 
-  setSelectedBakery: (bakery) => set({ selectedBakery: bakery }),
+    isLoadingSuggestions: false,
+    isLoadingBakeries: false,
 
-  resetSearch: () =>
-    set({
-      searchQuery: "",
-      suggestions: [],
-      filteredBakeries: [],
-      selectedBakery: null,
-      currentPage: 1,
-      serverPage: 0,
-      serverTotalPages: 0,
-      serverTotalElements: 0,
-      hasNext: false,
-      isLoadingSuggestions: false,
-      isLoadingBakeries: false,
-    }),
+    setSearchQuery: (value) => {
+      set({ searchQuery: value });
+      persistCurrentState();
+    },
 
-  loadSuggestions: async (keyword?: string) => {
-    const targetKeyword = (keyword ?? get().searchQuery).trim();
+    setSelectedBakery: (bakery) => set({ selectedBakery: bakery }),
 
-    if (targetKeyword.length < 1) {
-      set({ suggestions: [] });
-      return;
-    }
-
-    try {
-      set({ isLoadingSuggestions: true });
-
-      const data = await fetchSearchSuggestions(targetKeyword, 5);
-
-      if (data.success && Array.isArray(data.data)) {
-        set({ suggestions: data.data });
-      } else {
-        set({ suggestions: [] });
-      }
-    } catch (error) {
-      console.error("자동완성 조회 실패:", error);
-      set({ suggestions: [] });
-    } finally {
-      set({ isLoadingSuggestions: false });
-    }
-  },
-
-  loadBakeries: async (keyword?: string, page?: number) => {
-    const targetKeyword = (keyword ?? get().searchQuery).trim();
-    const targetPage = page ?? 0;
-    const size = get().itemsPerPage;
-
-    if (targetKeyword.length < 1) {
+    resetSearch: () => {
       set({
+        searchQuery: "",
+        suggestions: [],
         filteredBakeries: [],
+        selectedBakery: null,
+        currentPage: 1,
         serverPage: 0,
         serverTotalPages: 0,
         serverTotalElements: 0,
         hasNext: false,
+        isLoadingSuggestions: false,
+        isLoadingBakeries: false,
       });
-      return;
-    }
+      clearPersistedState();
+    },
 
-    try {
-      set({ isLoadingBakeries: true });
+    loadSuggestions: async (keyword?: string) => {
+      const targetKeyword = (keyword ?? get().searchQuery).trim();
 
-      const data = await fetchBakeriesByKeyword(targetKeyword, targetPage, size);
+      if (targetKeyword.length < 1) {
+        set({ suggestions: [] });
+        return;
+      }
 
-      if (data.success && data.data) {
-        set({
-          filteredBakeries: data.data.content ?? [],
-          serverPage: data.data.page ?? 0,
-          serverTotalPages: data.data.totalPages ?? 0,
-          serverTotalElements: data.data.totalElements ?? 0,
-          hasNext: data.data.hasNext ?? false,
-          currentPage: (data.data.page ?? 0) + 1,
-          suggestions: [],
-        });
-      } else {
+      try {
+        set({ isLoadingSuggestions: true });
+
+        const data = await fetchSearchSuggestions(targetKeyword, 5);
+
+        if (data.success && Array.isArray(data.data)) {
+          set({ suggestions: data.data });
+        } else {
+          set({ suggestions: [] });
+        }
+      } catch (error) {
+        console.error("검색어 추천 요청 실패:", error);
+        set({ suggestions: [] });
+      } finally {
+        set({ isLoadingSuggestions: false });
+      }
+    },
+
+    loadBakeries: async (keyword?: string, page?: number) => {
+      const targetKeyword = (keyword ?? get().searchQuery).trim();
+      const targetPage = page ?? 0;
+      const size = get().itemsPerPage;
+
+      if (targetKeyword.length < 1) {
         set({
           filteredBakeries: [],
           serverPage: 0,
@@ -130,32 +148,60 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
           serverTotalElements: 0,
           hasNext: false,
         });
+        return;
       }
-    } catch (error) {
-      console.error("빵집 검색 실패:", error);
+
+      try {
+        set({ isLoadingBakeries: true });
+
+        const data = await fetchBakeriesByKeyword(targetKeyword, targetPage, size);
+
+        if (data.success && data.data) {
+          set({
+            filteredBakeries: data.data.content ?? [],
+            serverPage: data.data.page ?? 0,
+            serverTotalPages: data.data.totalPages ?? 0,
+            serverTotalElements: data.data.totalElements ?? 0,
+            hasNext: data.data.hasNext ?? false,
+            currentPage: (data.data.page ?? 0) + 1,
+            suggestions: [],
+          });
+          persistCurrentState();
+        } else {
+          set({
+            filteredBakeries: [],
+            serverPage: 0,
+            serverTotalPages: 0,
+            serverTotalElements: 0,
+            hasNext: false,
+          });
+        }
+      } catch (error) {
+        console.error("빵집 검색 요청 실패:", error);
+        set({
+          filteredBakeries: [],
+          serverPage: 0,
+          serverTotalPages: 0,
+          serverTotalElements: 0,
+          hasNext: false,
+        });
+      } finally {
+        set({ isLoadingBakeries: false });
+      }
+    },
+
+    handleSuggestionClick: async (keyword: string) => {
       set({
-        filteredBakeries: [],
-        serverPage: 0,
-        serverTotalPages: 0,
-        serverTotalElements: 0,
-        hasNext: false,
+        searchQuery: keyword,
+        suggestions: [],
       });
-    } finally {
-      set({ isLoadingBakeries: false });
-    }
-  },
 
-  handleSuggestionClick: async (keyword: string) => {
-    set({
-      searchQuery: keyword,
-      suggestions: [],
-    });
+      await get().loadBakeries(keyword, 0);
+    },
 
-    await get().loadBakeries(keyword, 0);
-  },
-
-  handlePageChange: async (page: number) => {
-    const zeroBasedPage = page - 1;
-    await get().loadBakeries(get().searchQuery, zeroBasedPage);
-  },
-}));
+    handlePageChange: async (page: number) => {
+      const zeroBasedPage = page - 1;
+      await get().loadBakeries(get().searchQuery, zeroBasedPage);
+    },
+  };
+});

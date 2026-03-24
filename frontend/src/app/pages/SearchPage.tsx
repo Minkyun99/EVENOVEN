@@ -72,6 +72,14 @@ export default function SearchPage() {
     return serverTotalPages > 0 ? serverTotalPages : 1;
   }, [serverTotalPages]);
 
+  const pageWindow = useMemo(() => {
+    const groupSize = 5;
+    const start = Math.floor((currentPage - 1) / groupSize) * groupSize + 1;
+    const end = Math.min(start + groupSize - 1, totalPages);
+    const numbers = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+    return { start, end, numbers };
+  }, [currentPage, totalPages]);
+
   const currentItems = useMemo(() => {
     return filteredBakeries;
   }, [filteredBakeries]);
@@ -260,7 +268,7 @@ export default function SearchPage() {
                   ‹
                 </button>
 
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
+                {pageWindow.numbers.map((page) => (
                   <button
                     key={page}
                     onClick={() => handlePageChange(page)}
@@ -288,3 +296,4 @@ export default function SearchPage() {
     </div>
   );
 }
+
