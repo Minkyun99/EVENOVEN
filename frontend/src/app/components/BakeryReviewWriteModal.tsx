@@ -7,7 +7,7 @@ import {
   prepareReviewImages,
   REVIEW_IMAGE_LIMITS,
 } from "../../shared/lib/reviewImage";
-import type { WaitingTime } from "../../types/Review";
+import type { WaitingTime } from "../types/Review";
 
 interface InitialReviewData {
   rating?: number;
@@ -55,7 +55,7 @@ export default function BakeryReviewWriteModal({
   const [rating, setRating] = useState(5);
   const [content, setContent] = useState("");
   const [visitDate, setVisitDate] = useState(today);
-  const [waitingTime, setWaitingTime] = useState<WaitingTime>("NO_WAIT");
+  const [waitingTime, setWaitingTime] = useState<WaitingTime>("NONE");
   const [images, setImages] = useState<File[]>([]);
   const [existingImageUrls, setExistingImageUrls] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -72,7 +72,7 @@ export default function BakeryReviewWriteModal({
     setRating(initialReview?.rating ?? 5);
     setContent(initialReview?.comment ?? "");
     setVisitDate(initialReview?.visitDate ?? today);
-    setWaitingTime(initialReview?.waitingTime ?? "NO_WAIT");
+    setWaitingTime(initialReview?.waitingTime ?? "NONE");
     setImages([]);
     setExistingImageUrls(initialReview?.imageUrls ?? []);
   }, [isOpen, initialReview, today]);

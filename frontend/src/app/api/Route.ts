@@ -5,12 +5,16 @@ import type {
   SaveRouteResponse,
 } from "../types/Route";
 
+import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
+
 export const saveRoute = async (
   payload: SaveRouteRequest
 ): Promise<SaveRouteResponse> => {
-  const response = await fetch("/api/v1/routes", {
+  const response = await apiFetchWithAuth("/api/v1/routes", {
     method: "POST",
-    headers: buildAuthHeaders(),
+    headers: {
+      "Content-Type": "application/json",
+    },
     body: JSON.stringify(payload),
   });
 
@@ -48,21 +52,24 @@ export const fetchRoutes = async (): Promise<RouteItem[]> => {
 };
 
 export const getMyRoutes = async (): Promise<RouteItem[]> => {
-  const response = await fetch("/api/v1/users/me/routes", {
+  const response = await apiFetchWithAuth("/api/v1/users/me/routes", {
     method: "GET",
-    headers: buildAuthHeaders(),
   });
+
   if (!response.ok) throw new Error("내 루트 목록 조회 실패");
+
   const text = await response.text();
   if (!text.trim()) return [];
+
   const data = JSON.parse(text);
+
   if (Array.isArray(data)) return data;
   if (data?.data) {
     if (Array.isArray(data.data)) return data.data;
-    // { data: { routes: [...] } } or { data: { <key>: [...] } }
     const nested = Object.values(data.data as Record<string, unknown>).find(Array.isArray);
     if (nested) return nested as RouteItem[];
   }
+
   return [];
 };
 

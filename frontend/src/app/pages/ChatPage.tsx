@@ -26,6 +26,8 @@ import { buildAuthHeaders } from "../api/Common";
 import type { Message, ChatKeywords, RecommendationBakery } from "../types/Chat";
 import type { UserInfo } from "../types/Auth";
 
+import { parseBakeryRouteResponse } from "../../utils/ParseBakeryRouteResponse";
+
 const CHAT_SESSION_ID_STORAGE = "chat_session_id";
 const GUEST_SESSION_KEY_STORAGE = "guest_session_key";
 const GUEST_CHAT_LOCKED_STORAGE = "guest_chat_locked";
@@ -125,6 +127,10 @@ const claimGuestSession = async (
     body: JSON.stringify({ guestSessionKey }),
   });
 
+  if (response.status === 409) {
+    throw new Error("ALREADY_CLAIMED");
+  }
+
   if (!response.ok) {
     throw new Error("게스트 세션 귀속 실패");
   }
@@ -180,11 +186,40 @@ const parseSendMessageResponse = async (
   return response.json();
 };
 
+function normalizeBakeryName(name: string) {
+  return name.replace(/\s+/g, "").trim();
+}
+
+function findMatchedBakery(
+  parsedName: string,
+  recommendations?: RecommendationBakery[]
+) {
+  if (!recommendations?.length) return undefined;
+
+  const normalizedTarget = normalizeBakeryName(parsedName);
+
+  return (
+    recommendations.find((item) => {
+      return normalizeBakeryName(item.name || "") === normalizedTarget;
+    }) ||
+    recommendations.find((item) => {
+      const candidate = normalizeBakeryName(item.name || "");
+      return (
+        candidate.includes(normalizedTarget) ||
+        normalizedTarget.includes(candidate)
+      );
+    })
+  );
+}
+
+function makeSelectionKey(messageId: number, bakeryName: string) {
+  return `${messageId}::${normalizeBakeryName(bakeryName)}`;
+}
+
 export default function ChatPage() {
   const navigate = useNavigate();
   const { navigateToBakery } = useBakeryNavigation();
 
-  // chat store
   const sessionId = useChatStore((state) => state.sessionId);
   const setSessionId = useChatStore((state) => state.setSessionId);
 
@@ -202,13 +237,11 @@ export default function ChatPage() {
   const searchKeywords = useChatStore((state) => state.searchKeywords);
   const setSearchKeywords = useChatStore((state) => state.setSearchKeywords);
 
-  // user store
   const user = useUserStore((state) => state.user);
   const setUser = useUserStore((state) => state.setUser);
   const isAuthLoading = useUserStore((state) => state.isAuthLoading);
   const setIsAuthLoading = useUserStore((state) => state.setIsAuthLoading);
 
-  // ui store
   const isModalOpen = useUIStore((state) => state.isModalOpen);
   const setIsModalOpen = useUIStore((state) => state.setIsModalOpen);
 
@@ -232,11 +265,14 @@ export default function ChatPage() {
   const setActiveMenu = useUIStore((state) => state.setActiveMenu);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
 
   const [isGuestMode, setIsGuestMode] = useState(false);
   const [isGuestLocked, setIsGuestLocked] = useState(false);
   const [guestSessionKey, setGuestSessionKey] = useState<string | null>(null);
+
+  const [selectedRouteKey, setSelectedRouteKey] = useState<string | null>(null);
+  const [selectedRouteName, setSelectedRouteName] = useState<string | null>(null);
+  const [expandedRouteKeys, setExpandedRouteKeys] = useState<Record<number, boolean>>({});
 
   const buildDefaultKeywords = (): ChatKeywords => {
     const today = new Date().toISOString().split("T")[0];
@@ -263,7 +299,52 @@ export default function ChatPage() {
     return false;
   };
 
-  // 사용자 조회
+  const handleShareRoute = async (
+    parsedRoute: ReturnType<typeof parseBakeryRouteResponse>
+  ) => {
+    try {
+      const routeTitle = parsedRoute.visitDate
+        ? `${parsedRoute.visitDate} 빵집 추천 코스`
+        : "빵집 추천 코스";
+
+      const routeLines = parsedRoute.bakeries.map((card, index) => {
+        const arrival = card.arrivalTime ? `도착 ${card.arrivalTime}` : "";
+        const departure = card.nextDepartureTime ? `출발 ${card.nextDepartureTime}` : "";
+        return `${index + 1}. ${card.name} ${[arrival, departure]
+          .filter(Boolean)
+          .join(" · ")}`.trim();
+      });
+
+      const shareText = [
+        `요청하신 방문 기간/시간(${parsedRoute.visitDate ?? "선택한 날짜"} 하루)을 고려해서 (대중교통 이동 기준 동선 포함) 아래와 같이 코스를 구성했습니다.`,
+        parsedRoute.assumedStartTime
+          ? `${parsedRoute.assumedStartTime} 출발 기준`
+          : "",
+        typeof parsedRoute.totalMoveMinutes === "number"
+          ? `총 이동시간 약 ${parsedRoute.totalMoveMinutes}분`
+          : "",
+        "",
+        ...routeLines,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      if (navigator.share) {
+        await navigator.share({
+          title: routeTitle,
+          text: shareText,
+        });
+        return;
+      }
+
+      await navigator.clipboard.writeText(shareText);
+      alert("추천 코스가 클립보드에 복사되었습니다.");
+    } catch (error) {
+      console.error("공유 실패:", error);
+      alert("공유 중 문제가 발생했습니다.");
+    }
+  };
+
   useEffect(() => {
     const checkAuth = async () => {
       try {
@@ -281,7 +362,6 @@ export default function ChatPage() {
     checkAuth();
   }, [setIsAuthLoading, setUser]);
 
-  // URL 키워드 반영
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const keywordsParam = params.get("keywords");
@@ -298,9 +378,10 @@ export default function ChatPage() {
     }
   }, [setSearchKeywords]);
 
-  // 세션 생성 / 복원 / claim
   useEffect(() => {
     if (isAuthLoading) return;
+
+    let cancelled = false;
 
     const initializeSession = async () => {
       try {
@@ -309,59 +390,100 @@ export default function ChatPage() {
         const storedGuestLocked =
           localStorage.getItem(GUEST_CHAT_LOCKED_STORAGE) === "true";
 
-        setIsGuestLocked(storedGuestLocked);
+        if (!cancelled) {
+          setIsGuestLocked(storedGuestLocked);
+        }
 
         if (user) {
-          setIsGuestMode(false);
+          if (!cancelled) {
+            setIsGuestMode(false);
+          }
+
+          if (storedSessionId) {
+            if (!cancelled) {
+              setSessionId(storedSessionId);
+              setIsGuestLocked(false);
+            }
+            return;
+          }
 
           if (storedGuestKey) {
             try {
               const claimed = await claimGuestSession(storedGuestKey);
+
               localStorage.setItem(CHAT_SESSION_ID_STORAGE, claimed.sessionId);
               localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
+              localStorage.removeItem(GUEST_SESSION_KEY_STORAGE);
 
-              setSessionId(claimed.sessionId);
-              setIsGuestLocked(false);
-              setGuestSessionKey(storedGuestKey);
+              if (!cancelled) {
+                setSessionId(claimed.sessionId);
+                setIsGuestLocked(false);
+                setGuestSessionKey(null);
+              }
               return;
             } catch (error) {
               console.error("게스트 세션 귀속 실패:", error);
-            }
-          }
 
-          if (storedSessionId) {
-            setSessionId(storedSessionId);
-            return;
+              localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
+              localStorage.removeItem(GUEST_SESSION_KEY_STORAGE);
+
+              const newSessionId = await createChatSession();
+              localStorage.setItem(CHAT_SESSION_ID_STORAGE, newSessionId);
+
+              if (!cancelled) {
+                setSessionId(newSessionId);
+                setIsGuestLocked(false);
+                setGuestSessionKey(null);
+              }
+              return;
+            }
           }
 
           const newSessionId = await createChatSession();
           localStorage.setItem(CHAT_SESSION_ID_STORAGE, newSessionId);
-          setSessionId(newSessionId);
+
+          if (!cancelled) {
+            setSessionId(newSessionId);
+            setIsGuestLocked(false);
+          }
           return;
         }
 
-        setIsGuestMode(true);
+        if (!cancelled) {
+          setIsGuestMode(true);
+        }
 
         const guestKey = storedGuestKey || ensureGuestSessionKey();
-        setGuestSessionKey(guestKey);
+
+        if (!cancelled) {
+          setGuestSessionKey(guestKey);
+        }
 
         if (storedSessionId) {
-          setSessionId(storedSessionId);
+          if (!cancelled) {
+            setSessionId(storedSessionId);
+          }
           return;
         }
 
         const newGuestSessionId = await createChatSession(guestKey);
         localStorage.setItem(CHAT_SESSION_ID_STORAGE, newGuestSessionId);
-        setSessionId(newGuestSessionId);
+
+        if (!cancelled) {
+          setSessionId(newGuestSessionId);
+        }
       } catch (error) {
         console.error("세션 초기화 실패:", error);
       }
     };
 
     initializeSession();
+
+    return () => {
+      cancelled = true;
+    };
   }, [user, isAuthLoading, setSessionId]);
 
-  // 채팅 기록 조회
   useEffect(() => {
     const loadChatHistory = async () => {
       if (!sessionId) return;
@@ -410,23 +532,11 @@ export default function ChatPage() {
     };
 
     loadChatHistory();
-  }, [sessionId, setIsLoading, setMessages]);
+  }, [sessionId, setIsLoading, setMessages, messages.length]);
 
-  // 메시지 변경 시 하단 스크롤
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isLoading]);
-
-  // 메뉴 활성화 시 스크롤
-  useEffect(() => {
-    if (!activeMenu) return;
-
-    const timer = setTimeout(() => {
-      menuRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 100);
-
-    return () => clearTimeout(timer);
-  }, [activeMenu]);
 
   const handleKeywordToggle = (keyword: string) => {
     setSearchKeywords((prev) => {
@@ -517,18 +627,26 @@ export default function ChatPage() {
       };
 
       addMessage(botMessage);
+      setSelectedRouteKey(null);
+      setSelectedRouteName(null);
 
       if (isGuestMode) {
         setIsGuestLocked(true);
         localStorage.setItem(GUEST_CHAT_LOCKED_STORAGE, "true");
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error(error);
+
+      let errorText = "메시지 전송 중 오류가 발생했어요. 다시 시도해주세요.";
+
+      if (String(error?.message).includes("503")) {
+        errorText = "현재 추천 서버가 불안정합니다. 잠시 후 다시 시도해주세요.";
+      }
 
       const errorMessage: Message = {
         id: Date.now() + 2,
         session_id: currentSessionId,
-        text: "메시지 전송 중 오류가 발생했어요. 다시 시도해주세요.",
+        text: errorText,
         role: "bot",
         timestamp: new Date(),
       };
@@ -786,122 +904,296 @@ export default function ChatPage() {
                   </div>
                 )}
 
-                <div
-                  className={`flex flex-col gap-3 max-w-[85%] ${
-                    message.role === "bot" ? "items-start" : "items-end"
-                  }`}
-                >
-                  <div
-                    className={`px-4 py-1.5 border-2 inline-block ${
-                      message.role === "bot"
-                        ? "bg-white border-primary/20 text-primary rounded-lg shadow-xs"
-                        : "bg-white border-primary text-primary rounded-lg shadow-xs"
-                    }`}
-                  >
-                    <p className="text-primary whitespace-pre-wrap word-break text-sm">
-                      {message.text}
-                    </p>
-                  </div>
+                {(() => {
+                  const parsedRoute =
+                    message.role === "bot"
+                      ? parseBakeryRouteResponse(message.text)
+                      : null;
 
-                  {message.recommendations && (
-                    <motion.div
-                      initial={{ opacity: 0, scale: 0.9 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      className="relative w-full max-w-[320px] drop-shadow-sm mt-2"
-                    >
-                      <div
-                        className="w-full h-2"
-                        style={{
-                          backgroundImage:
-                            "radial-gradient(circle at 10px 0, transparent 4px, white 5px)",
-                          backgroundSize: "20px 10px",
-                          backgroundRepeat: "repeat-x",
-                        }}
-                      />
+                  if (
+                    message.role === "bot" &&
+                    parsedRoute &&
+                    parsedRoute.bakeries.length > 0
+                  ) {
+                    const selectedMatchedBakery =
+                      selectedRouteKey && message.recommendations?.length
+                        ? message.recommendations.find((item) => {
+                            const key = makeSelectionKey(
+                              message.id,
+                              item.name || ""
+                            );
+                            return key === selectedRouteKey;
+                          })
+                        : undefined;
 
-                      <div className="bg-white px-5 py-2 relative z-10 w-full">
-                        <div className="flex justify-between items-center mb-3 mt-1">
-                          <div className="border border-gray-800 rounded-full py-0.5 px-2 mr-5 inline-block bg-primary text-[#fdfaf7]">
-                            <h3 className="font-bold text-[10px] tracking-wider font-mono uppercase">
-                              OVUNI&apos;S PICK
-                            </h3>
-                          </div>
-                          <p className="text-primary text-[10px] font-mono tracking-widest">
-                            {new Date().toLocaleDateString()}
+                    const mapBakeries =
+                      selectedMatchedBakery && message.recommendations?.length
+                        ? [selectedMatchedBakery]
+                        : message.recommendations || [];
+
+                    const isExpanded = Boolean(expandedRouteKeys[message.id]);
+                    const visibleBakeries = isExpanded
+                      ? parsedRoute.bakeries
+                      : parsedRoute.bakeries.slice(0, 3);
+
+                    return (
+                      <div className="w-full max-w-[85%] space-y-4">
+                        <div className="px-4 py-3 border-2 bg-white border-primary/20 text-primary rounded-lg shadow-xs">
+                          <p className="text-sm leading-6 whitespace-pre-wrap">
+                            요청하신 방문 기간/시간({parsedRoute.visitDate ?? "선택한 날짜"} 하루)을 고려해서
+                            (대중교통 이동 기준 동선 포함) 아래와 같이 코스를 구성했습니다.
+                            {"\n"}
+                            {parsedRoute.assumedStartTime
+                              ? `${parsedRoute.assumedStartTime} 출발 기준`
+                              : "출발 기준"}이며,
+                            {typeof parsedRoute.totalMoveMinutes === "number"
+                              ? ` 총 이동시간은 약 ${parsedRoute.totalMoveMinutes}분입니다.`
+                              : " 총 이동시간을 함께 고려했습니다."}
                           </p>
                         </div>
 
-                        <div className="bg-black/3 h-28 mb-4 border-2 border-dashed border-primary/40 group relative overflow-hidden transition-colors hover:bg-black/5 cursor-pointer">
-                          <KakaoMap
-                            bakeries={message.recommendations}
-                            className="w-full h-full"
-                          />
-                          <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity z-20">
-                            <span className="text-white text-[10px] px-3 py-1 border border-white rounded-full">
-                              지도로 크게 보기
-                            </span>
-                          </div>
-                        </div>
+                        {message.recommendations && message.recommendations.length > 0 && (
+                          <div className="relative w-full max-w-[380px] drop-shadow-sm mt-2">
+                            <div
+                              className="w-full h-2"
+                              style={{
+                                backgroundImage:
+                                  "radial-gradient(circle at 10px 0, transparent 4px, white 5px)",
+                                backgroundSize: "20px 10px",
+                                backgroundRepeat: "repeat-x",
+                              }}
+                            />
 
-                        <div className="space-y-3 relative border-b-2 border-dashed border-primary/30 pb-3 mb-3">
-                          {message.recommendations.map(
-                            (bakery: RecommendationBakery, index: number) => (
-                              <div
-                                key={bakery.id ?? index}
-                                onClick={() =>
-                                  navigateToBakery(
-                                    bakery.slug || "",
-                                    bakery.id || ""
-                                  )
-                                }
-                                className="flex flex-col gap-1 cursor-pointer hover:bg-black/5 p-1.5 -mx-1.5 rounded-full transition-colors group/item relative z-20"
-                              >
-                                <div className="flex justify-between items-start">
-                                  <h4 className="text-xs font-bold text-primary line-clamp-1 w-[75%]">
-                                    {bakery.name}
-                                  </h4>
-                                  <span className="text-[10px] text-primary w-[25%] text-right font-mono">
-                                    ★ {bakery.rating}
+                            <div className="bg-white px-5 py-2 relative z-10 w-full">
+                              <div className="flex justify-between items-center mb-3 mt-1">
+                                <div className="border border-gray-800 rounded-full py-0.5 px-2 mr-5 inline-block bg-primary text-[#fdfaf7]">
+                                  <h3 className="font-bold text-[10px] tracking-wider font-mono uppercase">
+                                    OVUNI&apos;S PICK
+                                  </h3>
+                                </div>
+                                <p className="text-primary text-[10px] font-mono tracking-widest">
+                                  {parsedRoute.visitDate
+                                    ? parsedRoute.visitDate.replaceAll("-", ". ") + "."
+                                    : new Date().toLocaleDateString()}
+                                </p>
+                              </div>
+
+                              <div className="bg-black/3 h-52 mb-4 border-2 border-dashed border-primary/40 group relative overflow-hidden transition-colors hover:bg-black/5">
+                                <KakaoMap
+                                  bakeries={mapBakeries}
+                                  className="w-full h-full"
+                                />
+                                <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity z-20 pointer-events-none">
+                                  <span className="text-white text-[10px] px-3 py-1 border border-white rounded-full">
+                                    지도로 크게 보기
                                   </span>
                                 </div>
                               </div>
-                            )
-                          )}
-                        </div>
 
-                        <div className="flex justify-center mb-4 mt-4">
-                          <motion.button
-                            whileHover={!message.isSaved ? { scale: 1.02 } : {}}
-                            whileTap={!message.isSaved ? { scale: 0.98 } : {}}
-                            onClick={
-                              !message.isSaved
-                                ? () => handleSaveRoute(message.id)
-                                : undefined
-                            }
-                            disabled={message.isSaved}
-                            className={`w-full py-2.5 rounded-none font-bold transition-all border-2 border-primary text-[10px] font-mono tracking-widest flex items-center justify-center gap-2 ${
-                              message.isSaved
-                                ? "bg-black/5 text-primary cursor-default border-dashed"
-                                : "bg-transparent text-primary hover:bg-black/5 uppercase"
-                            }`}
+                              <div className="flex gap-2 mb-4 mt-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleShareRoute(parsedRoute)}
+                                  className="flex-1 py-2.5 rounded-none font-bold transition-all border-2 border-primary text-[10px] font-mono tracking-widest flex items-center justify-center gap-2 bg-transparent text-primary hover:bg-black/5 uppercase"
+                                >
+                                  지도 공유하기
+                                </button>
+
+                                <motion.button
+                                  whileHover={!message.isSaved ? { scale: 1.02 } : {}}
+                                  whileTap={!message.isSaved ? { scale: 0.98 } : {}}
+                                  onClick={
+                                    !message.isSaved
+                                      ? () => handleSaveRoute(message.id)
+                                      : undefined
+                                  }
+                                  disabled={message.isSaved}
+                                  className={`flex-1 py-2.5 rounded-none font-bold transition-all border-2 border-primary text-[10px] font-mono tracking-widest flex items-center justify-center gap-2 ${
+                                    message.isSaved
+                                      ? "bg-black/5 text-primary cursor-default border-dashed"
+                                      : "bg-transparent text-primary hover:bg-black/5 uppercase"
+                                  }`}
+                                >
+                                  {message.isSaved ? "ROUTE KEPT" : "KEEP THIS ROUTE"}
+                                </motion.button>
+                              </div>
+                            </div>
+
+                            <div
+                              className="w-full h-2"
+                              style={{
+                                backgroundImage:
+                                  "radial-gradient(circle at 10px 8px, transparent 4px, white 5px)",
+                                backgroundSize: "20px 10px",
+                                backgroundRepeat: "repeat-x",
+                              }}
+                            />
+                          </div>
+                        )}
+
+                        <details
+                          open={isExpanded}
+                          className="w-full rounded-2xl border border-primary/15 bg-white"
+                        >
+                          <summary
+                            onClick={(e) => {
+                              e.preventDefault();
+                              setExpandedRouteKeys((prev) => ({
+                                ...prev,
+                                [message.id]: !prev[message.id],
+                              }));
+                            }}
+                            className="cursor-pointer list-none px-4 py-3 flex items-center justify-between"
                           >
-                            {message.isSaved ? "ROUTE KEPT" : "KEEP THIS ROUTE"}
-                          </motion.button>
-                        </div>
-                      </div>
+                            <span className="text-sm font-bold text-primary">
+                              추천 빵집 리스트
+                            </span>
+                            <span className="text-xs font-semibold text-primary/70">
+                              {isExpanded
+                                ? "접기"
+                                : `${parsedRoute.bakeries.length}곳 중 3곳 보기`}
+                            </span>
+                          </summary>
 
-                      <div
-                        className="w-full h-2"
-                        style={{
-                          backgroundImage:
-                            "radial-gradient(circle at 10px 8px, transparent 4px, white 5px)",
-                          backgroundSize: "20px 10px",
-                          backgroundRepeat: "repeat-x",
-                        }}
-                      />
-                    </motion.div>
-                  )}
-                </div>
+                          <div className="px-4 pb-4 space-y-3">
+                            {visibleBakeries.map((card) => {
+                              const matched = findMatchedBakery(
+                                card.name,
+                                message.recommendations
+                              );
+                              const canOpenDetail = Boolean(matched?.id || matched?.slug);
+                              const cardSelectionKey = makeSelectionKey(
+                                message.id,
+                                card.name
+                              );
+                              const isSelected = selectedRouteKey === cardSelectionKey;
+
+                              return (
+                                <button
+                                  key={`${card.rank}-${card.name}`}
+                                  type="button"
+                                  disabled={!canOpenDetail}
+                                  onClick={() => {
+                                    if (!matched) return;
+
+                                    if (!isSelected) {
+                                      setSelectedRouteKey(cardSelectionKey);
+                                      setSelectedRouteName(card.name);
+                                      return;
+                                    }
+
+                                    navigateToBakery(matched.slug, matched.id);
+                                  }}
+                                  className={`w-full rounded-2xl border px-4 py-4 text-left transition-all ${
+                                    canOpenDetail
+                                      ? isSelected
+                                        ? "border-primary bg-primary/5 shadow-sm"
+                                        : "border-primary/15 bg-white hover:bg-primary/5"
+                                      : "border-gray-200 bg-gray-50 cursor-not-allowed"
+                                  }`}
+                                >
+                                  <div className="flex justify-between items-start gap-3">
+                                    <div className="min-w-0">
+                                      <p className="text-[11px] text-primary/40">추천 {card.rank}</p>
+                                      <h4 className="text-base font-bold text-primary break-words">
+                                        {card.name}
+                                      </h4>
+                                      <p className="text-sm text-primary/60 break-words">
+                                        {card.address || card.district || "위치 정보 없음"}
+                                      </p>
+                                    </div>
+
+                                    {typeof card.rating === "number" && (
+                                      <div className="shrink-0 rounded-full border border-primary/15 px-3 py-1 text-sm font-semibold text-primary bg-white">
+                                        ★ {card.rating}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <div className="mt-3 flex flex-wrap gap-2 text-xs text-primary/75">
+                                    {card.arrivalTime && (
+                                      <span className="rounded-full bg-primary/5 px-2.5 py-1">
+                                        도착 {card.arrivalTime}
+                                      </span>
+                                    )}
+
+                                    {card.nextDepartureTime && (
+                                      <span className="rounded-full bg-primary/5 px-2.5 py-1">
+                                        출발 {card.nextDepartureTime}
+                                      </span>
+                                    )}
+
+                                    {typeof card.waitMinutes === "number" && (
+                                      <span className="rounded-full bg-primary/5 px-2.5 py-1">
+                                        대기 {card.waitMinutes}분
+                                      </span>
+                                    )}
+
+                                    {card.stationName &&
+                                      typeof card.stationWalkMinutes === "number" && (
+                                        <span className="rounded-full bg-primary/5 px-2.5 py-1">
+                                          {card.stationName} 도보 {card.stationWalkMinutes}분
+                                        </span>
+                                      )}
+                                  </div>
+
+                                  <div className="mt-3 flex items-center justify-end">
+                                    <span
+                                      className={`text-xs font-semibold ${
+                                        canOpenDetail
+                                          ? isSelected
+                                            ? "text-primary"
+                                            : "text-primary/70"
+                                          : "text-gray-400"
+                                      }`}
+                                    >
+                                      {canOpenDetail
+                                        ? isSelected
+                                          ? "다시 누르면 상세 페이지로 이동"
+                                          : "누르면 지도에서 강조"
+                                        : "상세 정보 없음"}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+
+                            {parsedRoute.bakeries.length > 3 && !isExpanded && (
+                              <div className="flex justify-center pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedRouteKeys((prev) => ({
+                                      ...prev,
+                                      [message.id]: true,
+                                    }))
+                                  }
+                                  className="rounded-full border border-primary/20 bg-white px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/5 transition"
+                                >
+                                  더보기 ({parsedRoute.bakeries.length - 3}개 더 보기)
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </details>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      className={`px-4 py-1.5 border-2 inline-block ${
+                        message.role === "bot"
+                          ? "bg-white border-primary/20 text-primary rounded-lg shadow-xs"
+                          : "bg-white border-primary text-primary rounded-lg shadow-xs"
+                      }`}
+                    >
+                      <p className="text-primary whitespace-pre-wrap break-words text-sm">
+                        {message.text}
+                      </p>
+                    </div>
+                  );
+                })()}
               </div>
             </motion.div>
           ))}
@@ -975,7 +1267,6 @@ export default function ChatPage() {
       <AnimatePresence>
         {activeMenu && (
           <motion.div
-            ref={menuRef}
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12 }}
