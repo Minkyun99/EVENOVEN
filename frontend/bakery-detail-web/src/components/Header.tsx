@@ -43,15 +43,15 @@ export default function Header({
   };
 
   return (
-    <header className="bg-white/95 backdrop-blur-sm border-b-2 border-primary/20 sticky top-0 z-50">
+    <header className="flex flex-col bg-white/95 backdrop-blur-sm border-b-2 border-primary/20 sticky top-0 z-50">
       <div className="max-w-7xl my-1 mx-4 flex items-center justify-between">
 
         {/* 뒤로가기 */}
         <button
           onClick={handleBack}
-          className="p-2 text-2xl font-bold text-primary"
+          className="p-3 text-2xl font-bold text-primary"
         >
-          ← 돌아가기
+          ←
         </button>
 
         {/* 검색 */}

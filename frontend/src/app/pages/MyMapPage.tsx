@@ -18,10 +18,8 @@ import { getBakeryEmoji } from "../../utils/bakeries";
 import KakaoMap from "../components/KakaoMap";
 import { useBakeryNavigation } from "../../hooks/Navigations";
 
-import rollCake from "../assets/breads/rollcake.png";
-import dad from "../assets/breads/dad.png";
-import baby from "../assets/breads/baby.png";
-import mango from "../assets/breads/mango.png";
+import { getRandomBreadIcon } from "../../utils/breadAssets";
+import { getDisplayNickname } from "../../utils/profileCard";
 
 import type { Bakery } from "../types/Bakery";
 import type { RouteItem as Route } from "../types/Route";
@@ -242,6 +240,7 @@ function BakeryItem({
 // ─── 메인 페이지 ──────────────────────────────────────────────────────────────
 export default function MyMapPage() {
     const navigate = useNavigate();
+    const user = useUserStore((state) => state.user);
     const clearUser = useUserStore((state) => state.clearUser);
     const searchRef = useRef<HTMLDivElement>(null);
     const bakeryListRef = useRef<HTMLDivElement>(null);
@@ -255,7 +254,7 @@ export default function MyMapPage() {
     const [isModalOpen, setIsModalOpen] = useState(false);
 
     const [isOtherUser, setIsOtherUser] = useState(false);
-    const [viewedUser, setViewedUser] = useState<User>(mockUser);
+    const [viewedUser, setViewedUser] = useState<User>(user ?? mockUser);
     const [searchUserQuery, setSearchUserQuery] = useState("");
     const [foundUsers, setFoundUsers] = useState<User[]>([]);
     const [searchSubmitted, setSearchSubmitted] = useState(false);
@@ -278,6 +277,11 @@ export default function MyMapPage() {
         { id: "33333333-3333-4333-8333-333333333317", name: "밀탑", slug: "mealtop", roadAddress: "서울시 서대문구 연희동", category: "카스테라", rating: 4.3, latitude: 37.5722, longitude: 126.9306 },
         { id: "33333333-3333-4333-8333-333333333318", name: "오봉빵집", slug: "obong-bakery", roadAddress: "서울시 마포구 합정동", category: "소금빵", rating: 4.6, latitude: 37.5494, longitude: 126.9138 },
     ];
+
+    useEffect(() => {
+        if (isOtherUser) return;
+        setViewedUser(user ?? mockUser);
+    }, [user, isOtherUser]);
 
     const controls = useAnimation();
     const dragY = useMotionValue(0);
@@ -433,6 +437,10 @@ export default function MyMapPage() {
     };
 
     const activeRoutes = isOtherUser ? allRoutes.filter(r => r.isPublic) : allRoutes;
+    const profileAvatar = getRandomBreadIcon(viewedUser.userId ?? user?.userId ?? 1);
+    const profileNickname = isOtherUser
+        ? getDisplayNickname(viewedUser.nickname)
+        : getDisplayNickname(user?.nickname ?? viewedUser.nickname);
 
     const handleBackToList = () => {
         setSelectedRoute(null);
@@ -589,7 +597,7 @@ export default function MyMapPage() {
                                                     >
                                                         <div className="w-10 h-10 bg-white border border-primary/20 rounded-full flex items-center justify-center p-1 overflow-hidden shrink-0">
                                                             <img
-                                                                src={[rollCake, baby, dad, mango][Number(user.userId) % 4]}
+                                                                src={getRandomBreadIcon(user.userId ?? 1)}
                                                                 alt="avatar"
                                                                 className="w-full h-full object-contain"
                                                             />
@@ -616,13 +624,13 @@ export default function MyMapPage() {
                                     <div className="flex items-center gap-5">
                                         <div className="w-20 h-20 bg-white border-2 border-primary/20 rounded-full flex items-center justify-center p-2 overflow-hidden shrink-0">
                                             <img
-                                                src={[rollCake, baby, dad, mango][Number(viewedUser.userId) % 4]}
+                                                src={profileAvatar}
                                                 alt="avatar"
                                                 className="w-full h-full object-contain"
                                             />
                                         </div>
                                         <div className="flex-1">
-                                            <h3 className="text-2xl font-bold text-primary">{viewedUser.nickname}</h3>
+                                            <h3 className="text-2xl font-bold text-primary">{profileNickname}</h3>
                                         </div>
                                         {!isOtherUser && (
                                             <div className="flex items-center gap-4">

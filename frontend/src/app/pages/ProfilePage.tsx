@@ -11,11 +11,9 @@ import { tokenStorage } from "../../shared/auth/tokenStorage";
 import { mockMyReviewPage } from "../../mock/reviews.mock";
 import { uploadImagesToCloudinary } from "../../shared/lib/cloudinary";
 
-import rollCake from "../assets/breads/rollcake.png";
-import dad from "../assets/breads/dad.png";
-import baby from "../assets/breads/baby.png";
-import mango from "../assets/breads/mango.png";
 import { RECOMMEND_ICONS } from "../../utils/recommendAssets";
+import { getRandomBreadIcon } from "../../utils/breadAssets";
+import { getDisplayNickname } from "../../utils/profileCard";
 
 type MyReviewItem = Review;
 
@@ -230,36 +228,19 @@ export default function ProfilePage() {
     }
   };
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
     const confirmed = window.confirm("로그아웃 하시겠습니까?");
     if (!confirmed) return;
 
     try {
-      const response = await apiFetchWithAuth("/api/v1/auth/logout", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-      });
-
-      if (response.status === 401) {
-        clearUser();
-        moveToLogin();
-        return;
-      }
-
-      if (!response.ok) {
-        throw new Error("로그아웃 실패");
-      }
-
       clearUser();
       sessionStorage.removeItem("loginRedirect");
       setIsMenuOpen(false);
-      alert("로그아웃 되었습니다.");
+      alert("로그아웃되었습니다.");
       navigate("/login", { replace: true });
     } catch (error) {
       console.error("로그아웃 실패:", error);
-      alert("로그아웃 처리 중 오류가 발생했습니다.");
+      alert("로그아웃 도중 문제가 발생했습니다.");
     }
   };
 
@@ -324,7 +305,8 @@ export default function ProfilePage() {
     return RECOMMEND_ICONS[seed % RECOMMEND_ICONS.length];
   };
 
-  const displayNickname = user?.nickname ?? "달달한 단팥빵";
+  const displayNickname = getDisplayNickname(user?.nickname);
+  const avatarIcon = getRandomBreadIcon(user?.userId ?? 1);
 
   if (isPageLoading) {
     return (
@@ -350,7 +332,7 @@ export default function ProfilePage() {
           <div className="flex items-center gap-5">
             <div className="w-20 h-20 bg-white border-2 border-primary/20 rounded-full flex items-center justify-center p-2 overflow-hidden shrink-0">
               <img
-                src={[rollCake, baby, dad, mango][Number(user?.userId || 1) % 4]}
+                src={avatarIcon}
                 alt="avatar"
                 className="w-full h-full object-contain"
               />
