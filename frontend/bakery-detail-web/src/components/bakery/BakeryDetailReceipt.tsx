@@ -153,7 +153,7 @@ export default function BakeryDetailReceipt({
       <Header reactAppUrl={reactAppUrl} />
 
       <main className="min-h-screen bg-[#f3efe8] px-4 py-8 sm:px-6 sm:py-10">
-        <div className="mx-auto w-full max-w-3xl">
+        <div className="mx-auto w-full max-w-4xl">
           <div
             className="relative w-full max-h-none bg-[#f9f9f9] shadow-sm flex flex-col text-[#333] overflow-hidden"
             style={{ filter: "drop-shadow(0 20px 25px rgba(0, 0, 0, 0.2))" }}

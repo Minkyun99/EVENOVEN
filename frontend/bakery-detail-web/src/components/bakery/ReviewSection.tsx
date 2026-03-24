@@ -12,7 +12,7 @@ export default function ReviewSection({
 }: ReviewSectionProps) {
   return (
     <section className="pb-4 space-y-3">
-      <div className="space-y-8">
+      <div className="space-y-6">
         {initialReviews.length > 0 ? (
           initialReviews.map((review) => (
             <ReviewItem
