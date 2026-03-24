@@ -9,8 +9,8 @@ type ReviewItemProps = {
 export default function ReviewItem({ review }: ReviewItemProps) {
   return (
     <div className="group border-t border-primary/10 pt-5">
-      <div className="flex justify-between items-center mb-2">
-        <span className="font-bold text-primary border-b border-primary/20">
+      <div className="flex justify-between items-center mb-2 mt-4">
+        <span className="font-bold text-primary">
           {review.nickname}
         </span>
         <span className="text-xs font-bold text-primary">
