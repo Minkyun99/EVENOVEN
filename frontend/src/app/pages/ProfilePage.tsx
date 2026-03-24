@@ -5,21 +5,16 @@ import Header from "../components/Header";
 import BakeryReviewWriteModal from "../components/BakeryReviewWriteModal";
 import { deleteReview, getMyReviews, updateReview } from "../api/Review";
 import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
-import type { Review, WaitingTime } from "../../types/Review";
+import type { Review, WaitingTime } from "../types/Review";
 import { useUserStore } from "../../store/User";
 import { tokenStorage } from "../../shared/auth/tokenStorage";
-import { mockMyReviewPage } from "../../mock/reviews.mock";
 import { uploadImagesToCloudinary } from "../../shared/lib/cloudinary";
 
-import rollCake from "../assets/breads/rollcake.png";
-import dad from "../assets/breads/dad.png";
-import baby from "../assets/breads/baby.png";
-import mango from "../assets/breads/mango.png";
 import { RECOMMEND_ICONS } from "../../utils/recommendAssets";
+import { getRandomBreadIcon } from "../../utils/breadAssets";
+import { getDisplayNickname } from "../../utils/profileCard";
 
 type MyReviewItem = Review;
-
-const USE_MOCK_REVIEWS = true;
 
 export default function ProfilePage() {
   const navigate = useNavigate();
@@ -34,6 +29,7 @@ export default function ProfilePage() {
   const [page, setPage] = useState(0);
   const [size] = useState(5);
   const [totalPages, setTotalPages] = useState(0);
+  const showLegacyPagination = false;
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -56,13 +52,6 @@ export default function ProfilePage() {
   const loadMyReviews = useCallback(
     async (targetPage: number) => {
       try {
-        if (USE_MOCK_REVIEWS) {
-          setMyReviews(mockMyReviewPage.content);
-          setTotalPages(mockMyReviewPage.totalPages);
-          setReviewCount(mockMyReviewPage.totalElements ?? mockMyReviewPage.content.length);
-          return;
-        }
-
         const reviewPage = await getMyReviews(targetPage, size);
         setMyReviews(reviewPage.content);
         setTotalPages(reviewPage.totalPages);
@@ -134,29 +123,6 @@ export default function ProfilePage() {
   }) => {
     if (!selectedReview) return;
 
-    if (USE_MOCK_REVIEWS) {
-      const newImageUrls = payload.newImages.map((file) =>
-        URL.createObjectURL(file)
-      );
-
-      setMyReviews((prev) =>
-        prev.map((review) =>
-          review.reviewId === selectedReview.reviewId
-            ? {
-              ...review,
-              rating: payload.rating,
-              comment: payload.content,
-              visitDate: payload.visitDate,
-              waitingTime: payload.waitingTime,
-              images: [...payload.existingImageUrls, ...newImageUrls],
-              updatedAt: new Date().toISOString(),
-            }
-            : review
-        )
-      );
-      return;
-    }
-
     const uploadedNewImageUrls = await uploadImagesToCloudinary(
       payload.newImages
     );
@@ -183,21 +149,6 @@ export default function ProfilePage() {
 
     try {
       setDeletingReviewId(reviewId);
-
-      if (USE_MOCK_REVIEWS) {
-        const nextItems = myReviews.filter(
-          (review) => review.reviewId !== reviewId
-        );
-
-        setMyReviews(nextItems);
-
-        if (nextItems.length === 0 && page > 0) {
-          setPage((prev) => prev - 1);
-        }
-
-        alert("목데이터 기준으로 리뷰가 삭제되었습니다.");
-        return;
-      }
 
       await deleteReview(reviewId);
 
@@ -230,36 +181,19 @@ export default function ProfilePage() {
     }
   };
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
     const confirmed = window.confirm("로그아웃 하시겠습니까?");
     if (!confirmed) return;
 
     try {
-      const response = await apiFetchWithAuth("/api/v1/auth/logout", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-      });
-
-      if (response.status === 401) {
-        clearUser();
-        moveToLogin();
-        return;
-      }
-
-      if (!response.ok) {
-        throw new Error("로그아웃 실패");
-      }
-
       clearUser();
       sessionStorage.removeItem("loginRedirect");
       setIsMenuOpen(false);
-      alert("로그아웃 되었습니다.");
+      alert("로그아웃되었습니다.");
       navigate("/login", { replace: true });
     } catch (error) {
       console.error("로그아웃 실패:", error);
-      alert("로그아웃 처리 중 오류가 발생했습니다.");
+      alert("로그아웃 도중 문제가 발생했습니다.");
     }
   };
 
@@ -324,7 +258,8 @@ export default function ProfilePage() {
     return RECOMMEND_ICONS[seed % RECOMMEND_ICONS.length];
   };
 
-  const displayNickname = user?.nickname ?? "달달한 단팥빵";
+  const displayNickname = getDisplayNickname(user?.nickname);
+  const avatarIcon = getRandomBreadIcon(user?.userId ?? 1);
 
   if (isPageLoading) {
     return (
@@ -341,16 +276,17 @@ export default function ProfilePage() {
     <div className="min-h-screen bg-transparent flex flex-col">
       <Header title="내 프로필" />
 
-      <div className="px-6 py-6">
-        <motion.div
-          initial={{ y: -20, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          className="bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative group"
-        >
+      <div className="flex-1 overflow-y-auto px-6 py-6">
+        <div className="max-w-4xl mx-auto w-full space-y-6">
+          <motion.div
+            initial={{ y: -20, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            className="bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative group"
+          >
           <div className="flex items-center gap-5">
             <div className="w-20 h-20 bg-white border-2 border-primary/20 rounded-full flex items-center justify-center p-2 overflow-hidden shrink-0">
               <img
-                src={[rollCake, baby, dad, mango][Number(user?.userId || 1) % 4]}
+                src={avatarIcon}
                 alt="avatar"
                 className="w-full h-full object-contain"
               />
@@ -416,8 +352,7 @@ export default function ProfilePage() {
             animate={{ opacity: 1 }}
             className="text-center py-12"
           >
-            <div className="text-4xl mb-4">📝</div>
-            <p className="text-primary">작성한 리뷰가 없습니다</p>
+            <p className="p-4 text-center text-primary/40 text-md">작성한 리뷰가 없습니다</p>
           </motion.div>
         ) : (
           <>
@@ -560,7 +495,7 @@ export default function ProfilePage() {
               </AnimatePresence>
             </div>
 
-            {totalPages > 1 && (
+            {showLegacyPagination && totalPages > 1 && (
               <div className="flex items-center justify-center gap-3 mt-8">
                 <button
                   type="button"
@@ -587,8 +522,49 @@ export default function ProfilePage() {
                 </button>
               </div>
             )}
+
+            {totalPages > 1 && (
+              <div className="flex items-center justify-center gap-2 py-8">
+                <button
+                  type="button"
+                  onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
+                  disabled={page === 0}
+                  className="w-8 h-8 rounded-lg border-2 border-primary/20 text-primary/40 hover:border-primary hover:text-primary disabled:opacity-20 transition-all text-sm font-bold"
+                >
+                  ì´ì „
+                </button>
+                {Array.from({ length: totalPages }, (_, index) => index + 1).map(
+                  (pageNumber) => (
+                    <button
+                      key={pageNumber}
+                      type="button"
+                      onClick={() => setPage(pageNumber - 1)}
+                      className={`w-8 h-8 rounded-lg border-2 text-sm font-bold transition-all ${
+                        page === pageNumber - 1
+                          ? "border-primary bg-primary text-white"
+                          : "border-primary/20 text-primary/40 hover:border-primary hover:text-primary"
+                      }`}
+                    >
+                      {pageNumber}
+                    </button>
+                  )
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPage((prev) => Math.min(prev + 1, totalPages - 1))
+                  }
+                  disabled={page >= totalPages - 1}
+                  className="w-8 h-8 rounded-lg border-2 border-primary/20 text-primary/40 hover:border-primary hover:text-primary disabled:opacity-20 transition-all text-sm font-bold"
+                >
+                  ë‹¤ìŒ
+                </button>
+              </div>
+            )}
+
           </>
         )}
+        </div>
       </div>
 
       <BakeryReviewWriteModal
@@ -604,7 +580,7 @@ export default function ProfilePage() {
           comment: selectedReview?.comment,
           visitDate: selectedReview?.visitDate ?? null,
           waitingTime:
-            (selectedReview?.waitingTime as WaitingTime | null) ?? "NO_WAIT",
+            (selectedReview?.waitingTime as WaitingTime | null) ?? "NONE",
           imageUrls: selectedReview?.images ?? [],
         }}
         onSubmit={handleEditSubmit}

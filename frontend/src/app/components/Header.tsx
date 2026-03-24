@@ -18,7 +18,7 @@ export default function Header({ title, onBack }: HeaderProps) {
 
   return (
     <header className="bg-white/95 backdrop-blur-sm border-b-2 border-primary/20 sticky top-0 z-50">
-      <div className="max-w-7xl my-1 mx-4 flex items-center justify-between">
+      <div className="max-w-4xl mx-auto px-4 my-1 flex items-center justify-between">
 
         {/* 왼쪽 섹션: 뒤로가기 + 타이틀 혹은 로고 */}
         <div className="flex items-center gap-3">

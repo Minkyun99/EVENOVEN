@@ -46,6 +46,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 
+                        .requestMatchers("/api/v1/auth/logout").authenticated()
                         .requestMatchers(
                                 "/api/v1/auth/**",
                                 "/swagger-ui/**",
@@ -53,21 +54,44 @@ public class SecurityConfig {
                                 "/swagger-ui.html"
                         ).permitAll()
 
-                        .requestMatchers(HttpMethod.GET, "/api/v1/bakeries/*/reviews").permitAll()
+                        // Bakeries
+                        .requestMatchers(HttpMethod.GET, "/api/v1/bakeries").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/bakeries/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/bakeries/*/reviews").authenticated()
 
-                        .requestMatchers("/api/v1/users/me").authenticated()
-                        .requestMatchers("/api/v1/users/me/reviews").authenticated()
-
+                        // Reviews
+                        .requestMatchers(HttpMethod.GET, "/api/v1/reviews/**").permitAll()
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/reviews/*").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/reviews/*").authenticated()
 
-                        .requestMatchers(HttpMethod.GET, "/api/v1/routes/*").permitAll()
+                        // Users - authenticated
+                        .requestMatchers("/api/v1/users/me").authenticated()
+                        .requestMatchers("/api/v1/users/me/reviews").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/users/me/routes").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/users/me/routes/**").authenticated()
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/users/me").authenticated()
+
+                        // Users - public
+                        .requestMatchers(HttpMethod.GET, "/api/v1/users/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/users/nickname/random").permitAll()
+
+                        // Routes
+                        .requestMatchers(HttpMethod.GET, "/api/v1/routes/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/routes").authenticated()
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/routes/*").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/routes/*").authenticated()
 
-                        .anyRequest().permitAll()
+                        // Search - public
+                        .requestMatchers(HttpMethod.GET, "/api/v1/search/**").permitAll()
+
+                        // Chat - guest/public
+                        .requestMatchers(HttpMethod.POST, "/api/v1/chat/sessions").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/chat/sessions/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/chat/sessions/*/messages").permitAll()
+                        // Chat - authenticated
+                        .requestMatchers(HttpMethod.POST, "/api/v1/chat/sessions/claim").authenticated()
+
+                        .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 

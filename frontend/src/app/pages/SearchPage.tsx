@@ -1,3 +1,5 @@
+"use client";
+
 import { useNavigate } from "react-router";
 import { motion, AnimatePresence } from "motion/react";
 import { useEffect, useMemo } from "react";
@@ -5,10 +7,13 @@ import Header from "../components/Header";
 
 import { getBakeryEmoji } from "../../utils/bakeries";
 import { useSearchStore } from "../../store/SearchPage";
-
+// 1. 네비게이션용 커스텀 훅 임포트
+import { useBakeryNavigation } from "../../hooks/Navigations";
 
 export default function SearchPage() {
   const navigate = useNavigate();
+  // 2. 이동 함수 가져오기
+  const { navigateToBakery } = useBakeryNavigation();
 
   const searchQuery = useSearchStore((state) => state.searchQuery);
   const suggestions = useSearchStore((state) => state.suggestions);
@@ -32,6 +37,22 @@ export default function SearchPage() {
   const loadBakeries = useSearchStore((state) => state.loadBakeries);
   const handleSuggestionClick = useSearchStore((state) => state.handleSuggestionClick);
   const handlePageChange = useSearchStore((state) => state.handlePageChange);
+
+  // 3. 클릭 시 상세 페이지로 이동하는 핸들러 추가
+  const handleBakeryClick = (bakery: any) => {
+    setSelectedBakery(bakery); // 스토어에 데이터 저장
+    // 1. 데이터에 slug가 있는지 확인하고, 없으면 이름을 영어 슬러그 형태로 변환하거나 기본값 부여
+    // 보통 상세페이지(Next.js)에서 slug가 검색 키워드로 쓰인다면 이름을 넘겨주는 것이 좋습니다.
+    const targetSlug = bakery.slug || bakery.name.replace(/\s+/g, '-').toLowerCase(); 
+    const targetId = bakery.id;
+
+    // 2. 이동 함수 호출
+    if (targetId) {
+      navigateToBakery(targetSlug, targetId);
+    } else {
+      console.error("빵집 ID가 없어 이동할 수 없습니다.");
+    }
+  };
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -57,11 +78,9 @@ export default function SearchPage() {
 
   return (
     <div className="min-h-screen bg-transparent pb-20">
-
       <div className="flex flex-col">
         <Header title="빵집 검색" onBack={() => navigate("/")} />
       </div>
-
 
       <div className="max-w-4xl mx-auto px-4 py-6">
         <motion.div
@@ -163,7 +182,8 @@ export default function SearchPage() {
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: index * 0.05 }}
-                      onClick={() => setSelectedBakery(bakery)}
+                      // 4. 클릭 핸들러 변경: 상세 페이지 이동 추가
+                      onClick={() => handleBakeryClick(bakery)}
                       className="relative cursor-pointer group"
                     >
                       <div className="flex items-stretch min-h-[120px] drop-shadow-sm group-hover:drop-shadow-lg transition-all">
