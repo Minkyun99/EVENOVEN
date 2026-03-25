@@ -18,6 +18,7 @@ import com.evenoven.api.global.exception.CustomException;
 import com.evenoven.api.user.entity.User;
 import com.evenoven.api.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -225,8 +227,22 @@ public class ChatSessionService {
             }
         }
 
+        Long sessionUserId = session.getUser() != null ? session.getUser().getId() : null;
+
         session.end();
         chatMemoryService.deleteShortMemory(sessionId);
         chatMessageRepository.deleteAllByChatSession_Id(sessionId);
+
+        // 회원 세션 종료 시 AI 키워드 업데이트 (실패 시 1회 재시도 후 pass)
+        if (sessionUserId != null) {
+            boolean success = aiChatbotClient.updateKeyword(sessionUserId);
+            if (!success) {
+                log.warn("[ChatSessionService] updateKeyword 1차 실패, 재시도 userId={}", sessionUserId);
+                boolean retry = aiChatbotClient.updateKeyword(sessionUserId);
+                if (!retry) {
+                    log.warn("[ChatSessionService] updateKeyword 2차 실패, pass userId={}", sessionUserId);
+                }
+            }
+        }
     }
 }

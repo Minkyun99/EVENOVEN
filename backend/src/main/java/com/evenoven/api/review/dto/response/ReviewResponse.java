@@ -26,6 +26,12 @@ public record ReviewResponse(
         UUID bakeryId,
 
         @Schema(
+                description = "빵집 이름",
+                example = "성심당 본점"
+        )
+        String bakeryName,
+
+        @Schema(
                 description = "작성자 유저 ID",
                 example = "12"
         )
