@@ -26,7 +26,7 @@ public class SearchService {
         Pageable pageable = PageRequest.of(page, size);
 
         Page<Bakery> bakeryPage =
-                bakeryRepository.findByNameContainingIgnoreCase(keyword, pageable);
+                bakeryRepository.findByKeywordOrderByRelevance(keyword, pageable);
 
         return BakerySummaryPageResponse.from(
                 bakeryPage.map(BakerySummaryResponse::from)
