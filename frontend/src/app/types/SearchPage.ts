@@ -27,3 +27,21 @@ export interface BakerySearchResponse {
     hasNext: boolean;
   };
 }
+
+export interface UserSummary {
+  userId: number;
+  nickname: string;
+}
+
+export interface UserSearchResponse {
+  success: boolean;
+  message: string;
+  data: {
+    content: UserSummary[];
+    page: number;
+    size: number;
+    totalElements: number;
+    totalPages: number;
+    hasNext: boolean;
+  };
+}
