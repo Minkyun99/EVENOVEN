@@ -79,6 +79,10 @@ class BakeryExpertRAG:
         self.llm_knowledge_model = (
             os.getenv("LLM_KNOWLEDGE_MODEL", "").strip() or self.llm_answer_model
         )
+        self.memory_max_chars = int(os.getenv("MEMORY_MAX_CHARS", "300"))
+        self.memory_use_llm = os.getenv("MEMORY_USE_LLM", "true").strip().lower() in {
+            "1", "true", "y", "yes", "on"
+        }
 
         self.base_keywords: Dict[str, List[str]] = self._load_base_keywords_from_file()
         self.menu_keywords_set = set(self.base_keywords.get("menu", []))
@@ -1045,6 +1049,164 @@ class BakeryExpertRAG:
             "raw_text": keyword_dict.get("raw_text"),
         }
 
+
+    # =========================================================
+    # Memory helpers
+    # =========================================================
+
+    def _truncate_text(self, text: Optional[str], limit: int) -> str:
+        if not text:
+            return ""
+        text = str(text).strip()
+        if len(text) <= limit:
+            return text
+        return text[: max(0, limit - 3)].rstrip() + "..."
+
+    def _normalize_text_for_memory(self, text: Optional[str]) -> str:
+        if not text:
+            return ""
+        return " ".join(str(text).replace("\n", " ").split())
+
+    def _build_memory_seed(
+        self,
+        message: str,
+        final_query: str,
+        normalized_keyword: Dict[str, Any],
+        answer_summary: str,
+        recommended_bakeries: List[Dict[str, Any]],
+    ) -> str:
+        keyword_parts: List[str] = []
+
+        region = normalized_keyword.get("region")
+        city = normalized_keyword.get("city")
+        district = normalized_keyword.get("district")
+        start_date = normalized_keyword.get("startDate")
+        end_date = normalized_keyword.get("endDate")
+        keywords = normalized_keyword.get("keywords") or []
+        transport = normalized_keyword.get("transport")
+
+        if region:
+            keyword_parts.append(f"region={region}")
+        if city:
+            keyword_parts.append(f"city={city}")
+        if district:
+            keyword_parts.append(f"district={district}")
+        if start_date:
+            keyword_parts.append(f"startDate={start_date}")
+        if end_date:
+            keyword_parts.append(f"endDate={end_date}")
+        if keywords:
+            keyword_parts.append(f"keywords={','.join([str(x) for x in keywords[:5]])}")
+        if transport:
+            keyword_parts.append(f"transport={transport}")
+
+        bakery_names = [
+            str(x.get("name")).strip()
+            for x in recommended_bakeries[:3]
+            if x.get("name")
+        ]
+
+        seed_lines = [
+            f"사용자 발화: {self._normalize_text_for_memory(message)}",
+            f"최종 질의: {self._normalize_text_for_memory(final_query)}",
+            f"정규화 조건: {' | '.join(keyword_parts) if keyword_parts else '없음'}",
+            f"추천 결과: {', '.join(bakery_names) if bakery_names else '추천 결과 없음'}",
+            f"응답 요약: {self._normalize_text_for_memory(answer_summary)}",
+        ]
+        return "\n".join(seed_lines)
+
+    def _compress_memory_with_llm(
+        self,
+        prev_short_memory: Optional[str],
+        memory_seed: str,
+    ) -> Optional[str]:
+        if self.llm_client is None or not self.llm_memory_model:
+            return None
+
+        system_prompt = (
+            "당신은 대화 장기기억 요약기입니다. "
+            "사용자의 취향, 지역, 날짜, 이동수단, 핵심 목적, 추천 결과만 짧게 유지하세요. "
+            "중복은 제거하고 한국어 한 문단으로 작성하세요. "
+            f"반드시 {self.memory_max_chars}자 이내로 작성하세요."
+        )
+
+        user_prompt = (
+            f"[이전 메모리]\n{prev_short_memory or '없음'}\n\n"
+            f"[이번 대화 정보]\n{memory_seed}\n\n"
+            "출력 규칙:\n"
+            "1. 한 문단 한국어\n"
+            "2. 불필요한 수식어 제거\n"
+            "3. 다음 턴 추천에 필요한 정보만 유지\n"
+            "4. 글자 수 제한 엄수"
+        )
+
+        try:
+            resp = self.llm_client.chat.completions.create(
+                model=self.llm_memory_model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.2,
+                max_tokens=220,
+            )
+            content = (resp.choices[0].message.content or "").strip()
+            return self._truncate_text(self._normalize_text_for_memory(content), self.memory_max_chars)
+        except Exception:
+            logger.warning("memory compression llm failed", exc_info=True)
+            return None
+
+    def _compress_memory_rule_based(
+        self,
+        prev_short_memory: Optional[str],
+        memory_seed: str,
+    ) -> str:
+        prev_clean = self._normalize_text_for_memory(prev_short_memory)
+        seed_clean = self._normalize_text_for_memory(memory_seed)
+
+        if prev_clean and seed_clean:
+            merged = f"{prev_clean} / {seed_clean}"
+        else:
+            merged = prev_clean or seed_clean
+
+        merged = merged.replace("사용자 발화:", "발화:")
+        merged = merged.replace("최종 질의:", "질의:")
+        merged = merged.replace("정규화 조건:", "조건:")
+        merged = merged.replace("추천 결과:", "결과:")
+        merged = merged.replace("응답 요약:", "요약:")
+
+        return self._truncate_text(merged, self.memory_max_chars)
+
+    def _build_short_memory(
+        self,
+        message: str,
+        final_query: str,
+        normalized_keyword: Dict[str, Any],
+        answer_summary: str,
+        recommended_bakeries: List[Dict[str, Any]],
+        prev_short_memory: Optional[str] = None,
+    ) -> str:
+        memory_seed = self._build_memory_seed(
+            message=message,
+            final_query=final_query,
+            normalized_keyword=normalized_keyword,
+            answer_summary=answer_summary,
+            recommended_bakeries=recommended_bakeries,
+        )
+
+        if self.memory_use_llm:
+            llm_memory = self._compress_memory_with_llm(
+                prev_short_memory=prev_short_memory,
+                memory_seed=memory_seed,
+            )
+            if llm_memory:
+                return llm_memory
+
+        return self._compress_memory_rule_based(
+            prev_short_memory=prev_short_memory,
+            memory_seed=memory_seed,
+        )
+
     def answer_query(
         self,
         message: str,
@@ -1078,6 +1240,7 @@ class BakeryExpertRAG:
         logs.append(f"🧭 질의 타입: {query_type}")
         logs.append(f"🧾 최종 해석 질의: {effective_query}")
         logs.append(f"🧭 의도 플래그: {intent_flags}")
+        logs.append(f"🧠 이전 short_memory 존재 여부: {bool(short_memory)}")
         logs.append("🔍 벡터 검색용 생성 쿼리:")
         for query in search_queries:
             logs.append(f"   - {query}")
@@ -1107,13 +1270,25 @@ class BakeryExpertRAG:
                 transport_mode=transport_mode,
                 menu_keywords=menu_keywords,
             )
+            recommended_bakeries: List[Dict[str, Any]] = []
+
+            new_short_memory = self._build_short_memory(
+                message=message,
+                final_query=effective_query,
+                normalized_keyword=resolved_normalized_keyword,
+                answer_summary=answer_summary,
+                recommended_bakeries=recommended_bakeries,
+                prev_short_memory=short_memory,
+            )
+
             return {
                 "answer": answer_text,
                 "normalized_keyword": resolved_normalized_keyword,
                 "final_query": effective_query,
                 "answer_summary": answer_summary,
+                "short_memory": new_short_memory,
                 "search_queries": search_queries,
-                "recommendedBakeries": [],
+                "recommendedBakeries": recommended_bakeries,
             }
 
         retrieved_candidates = self._search_candidates_vectordb(
@@ -1222,15 +1397,25 @@ class BakeryExpertRAG:
 
         recommended_bakeries = self._build_recommended_bakeries(ranked_bakeries_only)
 
+        new_short_memory = self._build_short_memory(
+            message=message,
+            final_query=effective_query,
+            normalized_keyword=resolved_normalized_keyword,
+            answer_summary=answer_summary,
+            recommended_bakeries=recommended_bakeries,
+            prev_short_memory=short_memory,
+        )
+
         return {
             "answer": answer_body,
             "normalized_keyword": resolved_normalized_keyword,
             "final_query": effective_query,
             "answer_summary": answer_summary,
+            "short_memory": new_short_memory,
             "search_queries": search_queries,
             "recommendedBakeries": recommended_bakeries,
         }
-    
+
     def _safe_int(self, value: Any, default: int = 0) -> int:
         try:
             if value in (None, "", "None"):
