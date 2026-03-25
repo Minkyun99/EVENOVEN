@@ -34,6 +34,7 @@ public class ReviewResponseMapper {
         return new ReviewResponse(
                 review.getId(),
                 review.getBakery().getId(),
+                review.getBakery().getName(),
                 review.getUser().getId(),
                 review.getRating(),
                 review.getContent(),
