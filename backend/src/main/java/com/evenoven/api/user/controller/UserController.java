@@ -203,12 +203,13 @@ public class UserController {
     @Operation(
             summary = "유저 취향 기반 빵집 추천",
             description = """
-                    유저의 preferenceKeywords(취향 키워드)를 기반으로 빵집 3개를 랜덤 추천합니다.
+                    유저의 preferenceKeywords(취향 키워드)를 기반으로 빵집을 랜덤 추천합니다.
 
                     ### 동작 정책
-                    - preferenceKeywords가 없으면 전체 빵집 중 랜덤 3개를 반환합니다.
-                    - preferenceKeywords가 있으면 키워드와 매칭되는 빵집 중 랜덤 3개를 반환합니다.
-                    - 키워드 매칭 결과가 3개 미만이면 나머지는 전체 빵집에서 보충합니다.
+                    - preferenceKeywords가 없으면 빈 목록을 반환합니다.
+                    - preferenceKeywords가 있으면 키워드와 매칭되는 빵집을 반환합니다.
+                    - 매칭 결과가 3개 미만이면 그대로 반환합니다.
+                    - 매칭 결과가 3개 이상이면 랜덤으로 3개를 추출합니다. (새로고침마다 다름)
 
                     ### 에러 코드
                     | HTTP 상태 | 에러 코드 | 설명 |
