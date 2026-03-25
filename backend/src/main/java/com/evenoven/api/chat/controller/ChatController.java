@@ -132,12 +132,14 @@ public class ChatController {
     )
     @PostMapping("/sessions/{sessionId}/messages")
     public ResponseEntity<ApiResponse<ChatMessageSendResponse>> sendChatMessage(
+            @RequestAttribute(value = "userId", required = false) Long userId,
+
             @Parameter(description = "채팅 세션 ID(UUID)", example = "3fa85f64-5717-4562-b3fc-2c963f66afa6")
             @PathVariable UUID sessionId,
 
             @Valid @RequestBody ChatMessageRequest request
     ) {
-        ChatMessageSendResponse response = chatSessionService.sendMessage(sessionId, request.message(), request.keyword());
+        ChatMessageSendResponse response = chatSessionService.sendMessage(sessionId, userId, request.message(), request.keyword());
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
@@ -188,10 +190,12 @@ public class ChatController {
     )
     @DeleteMapping("/sessions/{sessionId}")
     public ResponseEntity<ApiResponse<Void>> deleteChatSession(
+            @RequestAttribute(value = "userId", required = false) Long userId,
+
             @Parameter(description = "채팅 세션 ID(UUID)", example = "3fa85f64-5717-4562-b3fc-2c963f66afa6")
             @PathVariable UUID sessionId
     ) {
-        chatSessionService.endSession(sessionId);
+        chatSessionService.endSession(sessionId, userId);
         return ResponseEntity.ok(ApiResponse.success(null));
     }
 }

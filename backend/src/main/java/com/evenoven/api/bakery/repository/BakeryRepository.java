@@ -36,7 +36,13 @@ public interface BakeryRepository extends JpaRepository<Bakery, UUID> {
             """)
     List<String> findNameSuggestions(@Param("keyword") String keyword, Pageable pageable);
 
-    // rawData(JSON)에 keyword가 포함된 빵집 조회 (preferenceKeywords 매칭용)
-    @Query("SELECT b FROM Bakery b WHERE LOWER(b.rawData) LIKE LOWER(CONCAT('%', :keyword, '%'))")
+    // name/category/district/rawData에 keyword가 포함된 빵집 조회 (preferenceKeywords 매칭용)
+    @Query("""
+            SELECT b FROM Bakery b
+            WHERE LOWER(b.name) LIKE LOWER(CONCAT('%', :keyword, '%'))
+               OR LOWER(b.category) LIKE LOWER(CONCAT('%', :keyword, '%'))
+               OR LOWER(b.district) LIKE LOWER(CONCAT('%', :keyword, '%'))
+               OR LOWER(b.rawData) LIKE LOWER(CONCAT('%', :keyword, '%'))
+            """)
     List<Bakery> findByRawDataContainingKeyword(@Param("keyword") String keyword);
 }

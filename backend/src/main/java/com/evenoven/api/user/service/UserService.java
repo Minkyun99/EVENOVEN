@@ -170,30 +170,28 @@ public class UserService {
 
         List<String> keywords = parsePreferenceKeywords(user.getPreferenceKeywords());
 
-        List<Bakery> candidates;
+        // 키워드 없으면 빈 리스트 반환
         if (keywords.isEmpty()) {
-            // 키워드 없으면 전체 빵집에서 랜덤
-            candidates = bakeryRepository.findAll();
-        } else {
-            // 키워드별 rawData 매칭 → 중복 제거
-            Set<UUID> seen = new LinkedHashSet<>();
-            candidates = new ArrayList<>();
-            for (String keyword : keywords) {
-                for (Bakery bakery : bakeryRepository.findByRawDataContainingKeyword(keyword)) {
-                    if (seen.add(bakery.getId())) {
-                        candidates.add(bakery);
-                    }
+            return new UserRecommendationResponse(List.of());
+        }
+
+        // 키워드별 rawData 매칭 → 중복 제거
+        Set<UUID> seen = new LinkedHashSet<>();
+        List<Bakery> candidates = new ArrayList<>();
+        for (String keyword : keywords) {
+            for (Bakery bakery : bakeryRepository.findByRawDataContainingKeyword(keyword)) {
+                if (seen.add(bakery.getId())) {
+                    candidates.add(bakery);
                 }
             }
-            // 키워드 매칭 결과가 부족하면 전체에서 보충
-            if (candidates.size() < RECOMMENDATION_COUNT) {
-                bakeryRepository.findAll().stream()
-                        .filter(b -> !seen.contains(b.getId()))
-                        .forEach(b -> {
-                            seen.add(b.getId());
-                            candidates.add(b);
-                        });
-            }
+        }
+
+        // 3개 미만이면 그대로 반환, 3개 이상이면 랜덤 추출
+        if (candidates.size() < RECOMMENDATION_COUNT) {
+            List<BakerySummaryResponse> result = candidates.stream()
+                    .map(BakerySummaryResponse::from)
+                    .collect(Collectors.toList());
+            return new UserRecommendationResponse(result);
         }
 
         Collections.shuffle(candidates);

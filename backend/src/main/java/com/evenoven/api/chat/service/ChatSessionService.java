@@ -69,15 +69,26 @@ public class ChatSessionService {
     }
 
     @Transactional
-    public ChatMessageSendResponse sendMessage(UUID sessionId, String message, Object keyword) {
+    public ChatMessageSendResponse sendMessage(UUID sessionId, Long userId, String message, Object keyword) {
         ChatSession session = chatSessionRepository.findById(sessionId)
                 .orElseThrow(() -> new CustomException(ErrorCode.CHAT_SESSION_NOT_FOUND));
+
+        // ENDED 세션 차단
+        if (session.getStatus() == ChatSessionStatus.ENDED) {
+            throw new CustomException(ErrorCode.CHAT_SESSION_ENDED);
+        }
+
+        // 회원 세션 소유자 검증 (게스트 세션은 sessionId 자체가 접근 키)
+        if (session.getUser() != null) {
+            if (userId == null || !session.getUser().getId().equals(userId)) {
+                throw new CustomException(ErrorCode.CHAT_SESSION_FORBIDDEN);
+            }
+        }
 
         // 1. Redis 단기 메모리 조회
         String shortMemory = chatMemoryService.getShortMemory(sessionId);
 
         // 2. AI 서버 호출
-        Long userId = session.getUser() != null ? session.getUser().getId() : null;
         AiChatbotResponse aiResponse = aiChatbotClient.chat(sessionId, userId, message, shortMemory, keyword);
 
         // 3. 사용자 메시지 저장
@@ -177,15 +188,15 @@ public class ChatSessionService {
                 existingSession.touchLastMessageAt();
             }
 
-            // 게스트 세션 종료 및 Redis 삭제
-            guestSession.end();
-            chatMemoryService.deleteShortMemory(guestSession.getId());
-
-            // 기존 세션 Redis 메모리 갱신 (게스트 메모리가 있으면 덮어쓰기)
+            // 기존 세션 Redis 메모리 갱신 (삭제 전에 먼저 읽어야 함)
             String guestMemory = chatMemoryService.getShortMemory(guestSession.getId());
             if (guestMemory != null) {
                 chatMemoryService.saveShortMemory(existingSession.getId(), guestMemory, false);
             }
+
+            // 게스트 세션 종료 및 Redis 삭제
+            guestSession.end();
+            chatMemoryService.deleteShortMemory(guestSession.getId());
 
             return ChatSessionClaimResponse.of(existingSession, true);
         }
@@ -203,9 +214,16 @@ public class ChatSessionService {
     }
 
     @Transactional
-    public void endSession(UUID sessionId) {
+    public void endSession(UUID sessionId, Long userId) {
         ChatSession session = chatSessionRepository.findById(sessionId)
                 .orElseThrow(() -> new CustomException(ErrorCode.CHAT_SESSION_NOT_FOUND));
+
+        // 회원 세션 소유자 검증 (게스트 세션은 sessionId 자체가 접근 키)
+        if (session.getUser() != null) {
+            if (userId == null || !session.getUser().getId().equals(userId)) {
+                throw new CustomException(ErrorCode.CHAT_SESSION_FORBIDDEN);
+            }
+        }
 
         session.end();
         chatMemoryService.deleteShortMemory(sessionId);
