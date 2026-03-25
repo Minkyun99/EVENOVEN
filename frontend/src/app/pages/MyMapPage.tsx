@@ -11,11 +11,14 @@ import {
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useUserStore } from "../../store/User";
 import { getMyRoutes, getUserRoutes, getRouteDetail, deleteRouteAPI, updateRoute } from "../api/Route";
+import { fetchUserByNickname, fetchBakeriesByKeyword } from "../api/SearchPage";
+import { fetchUserProfile } from "../api/User";
 import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
 import { tokenStorage } from "../../shared/auth/tokenStorage";
 import Header from "../components/Header";
 import { getBakeryEmoji } from "../../utils/bakeries";
 import KakaoMap from "../components/KakaoMap";
+import Pagination from "../components/Pagination";
 import { useBakeryNavigation } from "../../hooks/Navigations";
 
 import { getRandomBreadIcon } from "../../utils/breadAssets";
@@ -27,89 +30,7 @@ import type { UserInfo } from "../types/Auth";
 
 type User = UserInfo;
 
-const mockUser: User = {
-    userId: 1,
-    nickname: "달달한 단팥빵",
-};
-
-const otherUsers: User[] = [
-    { userId: 2, nickname: "부드러운 식빵" },
-    { userId: 3, nickname: "바삭한 크로와상" },
-    { userId: 4, nickname: "달콤한 타르트" },
-    { userId: 5, nickname: "촉촉한 타르트" },
-    { userId: 6, nickname: "쌉싸름한 초코바게트" },
-    { userId: 7, nickname: "눅눅한 붕어빵" },
-    { userId: 8, nickname: "달달한 카야바게트" },
-    { userId: 9, nickname: "쫄깃한 식빵" },
-    { userId: 10, nickname: "쫄깃한 찹쌀도넛" },
-];
-
-const userRoutesMap: Record<string | number, Route[]> = {
-    2: [
-        {
-            id: 101,
-            title: "빵순이의 홍대 투어",
-            description: "홍대 근처 핫한 빵집들을 모아봤어요! 🥖",
-            date: "2026.03.01",
-            isPublic: true,
-            bakeries: [
-                { id: "33333333-3333-4333-8333-333333333333", name: "르뺑", slug: "lepain", roadAddress: "서울시 마포구 홍대입구 123", category: "바게트", rating: 4.6, latitude: 37.5563, longitude: 126.9236 },
-                { id: "33333333-3333-4333-8333-333333333334", name: "홍대 크로와상", slug: "hongdae-croissant", roadAddress: "서울시 마포구 서교동 456", category: "크로와상", rating: 4.8, latitude: 37.5543, longitude: 126.9256 },
-            ]
-        },
-        {
-            id: 102,
-            title: "마포구 빵지순례",
-            description: "마포구에서 발견한 숨겨진 빵집들 🥐",
-            date: "2026.02.15",
-            isPublic: true,
-            bakeries: [
-                { id: "33333333-3333-4333-8333-333333333335", name: "마포 베이커리", slug: "mapo-bakery", roadAddress: "서울시 마포구 공덕동 789", category: "식빵", rating: 4.3, latitude: 37.5447, longitude: 126.9506 },
-            ]
-        },
-    ],
-    3: [
-        {
-            id: 201,
-            title: "밀가루러버의 강북 탐방",
-            description: "강북에서 찾은 보석같은 빵집들 🥨",
-            date: "2026.02.28",
-            isPublic: true,
-            bakeries: [
-                { id: "33333333-3333-4333-8333-333333333336", name: "삼청동 베이커리", slug: "samcheong-bakery", roadAddress: "서울시 종로구 삼청동 123", category: "스콘", rating: 4.9, latitude: 37.5849, longitude: 126.9819 },
-                { id: "33333333-3333-4333-8333-333333333337", name: "북촌 브레드", slug: "bukchon-bread", roadAddress: "서울시 종로구 북촌로 456", category: "식빵", rating: 4.5, latitude: 37.5819, longitude: 126.9839 },
-                { id: "33333333-3333-4333-8333-333333333338", name: "경복궁 옆 카페", slug: "gyeongbokgung-cafe", roadAddress: "서울시 종로구 사직로 789", category: "타르트", rating: 4.7, latitude: 37.5799, longitude: 126.9769 },
-            ]
-        },
-    ],
-};
-
-const mockRoutes: Route[] = [
-    {
-        id: 1,
-        title: "성수동 빵지순례",
-        description: "성수동의 핫한 빵집들을 모아봤어요! 🥐",
-        date: "2026.02.24",
-        isPublic: true,
-        bakeries: [
-            { id: "33333333-3333-4333-8333-333333333331", name: "어니언 성수", slug: "onion-seongsu", roadAddress: "서울시 성동구 성수동 123", category: "팡도르", rating: 4.5, latitude: 37.5447, longitude: 127.0567 },
-            { id: "33333333-3333-4333-8333-333333333332", name: "밀도", slug: "meal-do", roadAddress: "서울시 성동구 성수동 456", category: "식빵", rating: 4.7, latitude: 37.5487, longitude: 127.0467 },
-            { id: "33333333-3333-4333-8333-333333333333", name: "슈밤", slug: "shubam", roadAddress: "서울시 성동구 성수동1가 685-458", category: "에그타르트", rating: 4.9, latitude: 37.5480, longitude: 127.0444 },
-            { id: "33333333-3333-4333-8333-333333333334", name: "키베이커리", slug: "key-bakery", roadAddress: "서울시 성동구 성수동1가 656-93", category: "에그타르트", rating: 4.5, latitude: 37.5407, longitude: 127.0407 },
-        ]
-    },
-    {
-        id: 2,
-        title: "강남역 달콤한 오후",
-        description: "당 충전이 필요할 때 가기 좋은 곳들 🧁",
-        date: "2026.02.20",
-        isPublic: false,
-        bakeries: [
-            { id: "33333333-3333-4333-8333-333333333335", name: "달콤한 아침 베이커리", slug: "sweet-morning", roadAddress: "서울시 강남구 테헤란로 123", category: "크로와상", rating: 4.8, latitude: 37.4979, longitude: 127.0276 },
-            { id: "33333333-3333-4333-8333-333333333336", name: "타르트 타임", slug: "tarte-time", roadAddress: "서울시 강남구 역삼동 456", category: "에그타르트", rating: 4.6, latitude: 37.5009, longitude: 127.0306 },
-        ]
-    }
-];
+// Mock 데이터 제거 (DB 연동 완료)
 
 declare global {
     interface Window { kakao: any; }
@@ -254,7 +175,7 @@ export default function MyMapPage() {
     const [isModalOpen, setIsModalOpen] = useState(false);
 
     const [isOtherUser, setIsOtherUser] = useState(false);
-    const [viewedUser, setViewedUser] = useState<User>(user ?? mockUser);
+    const [viewedUser, setViewedUser] = useState<User | null>(user);
     const [searchUserQuery, setSearchUserQuery] = useState("");
     const [foundUsers, setFoundUsers] = useState<User[]>([]);
     const [searchSubmitted, setSearchSubmitted] = useState(false);
@@ -266,21 +187,12 @@ export default function MyMapPage() {
     const [bakerySearchQuery, setBakerySearchQuery] = useState("");
     const bakerySearchRef = useRef<HTMLDivElement>(null);
 
-    // 검색 가능한 전체 빵집 풀 (실제로는 API, 여기선 mock)
-    const allBakeryPool: Bakery[] = [
-        { id: "33333333-3333-4333-8333-333333333311", name: "성심당", slug: "sungsimdang", roadAddress: "대전시 중구 은행동", category: "크로와상", rating: 4.9, latitude: 36.3279, longitude: 127.4271 },
-        { id: "33333333-3333-4333-8333-333333333312", name: "뚜레쥬르 강남", slug: "tous-les-jours-gangnam", roadAddress: "서울시 강남구 역삼동", category: "식빵", rating: 4.2, latitude: 37.5000, longitude: 127.0274 },
-        { id: "33333333-3333-4333-8333-333333333313", name: "파리바게뜨 홍대", slug: "paris-baguette-hongdae", roadAddress: "서울시 마포구 서교동", category: "단팥빵", rating: 4.1, latitude: 37.5563, longitude: 126.9236 },
-        { id: "33333333-3333-4333-8333-333333333314", name: "브레드피트", slug: "bread-pitt", roadAddress: "서울시 성동구 성수동", category: "소금빵", rating: 4.8, latitude: 37.5440, longitude: 127.0557 },
-        { id: "33333333-3333-4333-8333-333333333315", name: "오월의 종", slug: "may-bell", roadAddress: "서울시 종로구 계동", category: "타르트", rating: 4.7, latitude: 37.5803, longitude: 126.9852 },
-        { id: "33333333-3333-4333-8333-333333333316", name: "라뺑", slug: "le-pain", roadAddress: "서울시 용산구 이태원동", category: "바게트", rating: 4.5, latitude: 37.5344, longitude: 126.9943 },
-        { id: "33333333-3333-4333-8333-333333333317", name: "밀탑", slug: "mealtop", roadAddress: "서울시 서대문구 연희동", category: "카스테라", rating: 4.3, latitude: 37.5722, longitude: 126.9306 },
-        { id: "33333333-3333-4333-8333-333333333318", name: "오봉빵집", slug: "obong-bakery", roadAddress: "서울시 마포구 합정동", category: "소금빵", rating: 4.6, latitude: 37.5494, longitude: 126.9138 },
-    ];
+    // 검색 결과 빵집들을 담을 상태 추가
+    const [searchedBakeries, setSearchedBakeries] = useState<Bakery[]>([]);
 
     useEffect(() => {
         if (isOtherUser) return;
-        setViewedUser(user ?? mockUser);
+        setViewedUser(user);
     }, [user, isOtherUser]);
 
     const controls = useAnimation();
@@ -361,23 +273,51 @@ export default function MyMapPage() {
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
-    const handleUserSearch = (query: string) => {
+    const handleUserSearch = async (query: string) => {
         setSearchUserQuery(query);
         setSearchSubmitted(false);
         if (!query.trim()) { setFoundUsers([]); return; }
-        setFoundUsers(otherUsers.filter(u => u.nickname?.toLowerCase().includes(query.toLowerCase())));
+        
+        try {
+            const response = await fetchUserByNickname(query);
+            setFoundUsers(response.data.content);
+        } catch (err) {
+            console.error("사용자 검색 실패:", err);
+            setFoundUsers([]);
+        }
     };
 
-    const handleSearchSubmit = () => {
+    const handleSearchSubmit = async () => {
         if (!searchUserQuery.trim()) return;
-        setFoundUsers(otherUsers.filter(u => u.nickname?.toLowerCase().includes(searchUserQuery.toLowerCase())));
-        setSearchSubmitted(true);
+        try {
+            const response = await fetchUserByNickname(searchUserQuery);
+            setFoundUsers(response.data.content);
+            setSearchSubmitted(true);
+        } catch (err) {
+            console.error("사용자 검색 실패:", err);
+            setFoundUsers([]);
+        }
     };
 
-    // 바텀시트 빵집 삭제
-    const handleDeleteBakery = (bakeryId: string) => {
-        setOrderedBakeries(prev => prev.filter(b => b.id !== bakeryId));
-    };
+    // 바텀시트 빵집 검색 실데이터 연동
+    useEffect(() => {
+        if (!bakerySearchQuery.trim()) {
+            setSearchedBakeries([]);
+            return;
+        }
+
+        const debounceTimer = setTimeout(async () => {
+            try {
+                const response = await fetchBakeriesByKeyword(bakerySearchQuery, 0, 10);
+                setSearchedBakeries(response.data.content);
+            } catch (err) {
+                console.error("빵집 검색 실패:", err);
+                setSearchedBakeries([]);
+            }
+        }, 300);
+
+        return () => clearTimeout(debounceTimer);
+    }, [bakerySearchQuery]);
 
     // 바텀시트 빵집 추가
     const handleAddBakery = (bakery: Bakery) => {
@@ -399,17 +339,34 @@ export default function MyMapPage() {
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
-    const handleViewUser = async (user: UserInfo) => {
-        setViewedUser(user);
-        setIsOtherUser(user.userId !== mockUser.userId);
+    const handleViewUser = async (targetUser: UserInfo | null) => {
+        if (!targetUser) {
+            // 본인으로 돌아오기
+            setIsOtherUser(false);
+            setViewedUser(user);
+            setSearchUserQuery("");
+            setFoundUsers([]);
+            setSearchSubmitted(false);
+            setCurrentPage(1);
+            try {
+                const routes = await getMyRoutes();
+                setAllRoutes(routes);
+            } catch (err) {
+                console.error("내 루트 조회 실패:", err);
+            }
+            return;
+        }
+
+        setViewedUser(targetUser);
+        setIsOtherUser(targetUser.userId !== user?.userId);
         setSearchUserQuery("");
         setFoundUsers([]);
         setSearchSubmitted(false);
         setCurrentPage(1);
 
         try {
-            if (user.userId !== mockUser.userId) {
-                const routes = await getUserRoutes(user.userId);
+            if (targetUser.userId !== user?.userId) {
+                const routes = await getUserRoutes(targetUser.userId);
                 setAllRoutes(routes);
             } else {
                 const routes = await getMyRoutes();
@@ -437,10 +394,10 @@ export default function MyMapPage() {
     };
 
     const activeRoutes = isOtherUser ? allRoutes.filter(r => r.isPublic) : allRoutes;
-    const profileAvatar = getRandomBreadIcon(viewedUser.userId ?? user?.userId ?? 1);
+    const profileAvatar = getRandomBreadIcon(viewedUser?.userId ?? user?.userId ?? 1);
     const profileNickname = isOtherUser
-        ? getDisplayNickname(viewedUser.nickname)
-        : getDisplayNickname(user?.nickname ?? viewedUser.nickname);
+        ? getDisplayNickname(viewedUser?.nickname)
+        : getDisplayNickname(user?.nickname ?? viewedUser?.nickname);
 
     const handleBackToList = () => {
         setSelectedRoute(null);
@@ -573,7 +530,7 @@ export default function MyMapPage() {
                                             <motion.button
                                                 whileHover={{ scale: 1.1 }}
                                                 whileTap={{ scale: 0.9 }}
-                                                onClick={() => handleViewUser(mockUser)}
+                                                onClick={() => handleViewUser(null)}
                                                 className="p-1 bg-transparent text-primary/40 hover:text-primary transition-colors ml-1"
                                             >
                                                 <span className="text-xl font-bold">↺</span>
@@ -618,7 +575,14 @@ export default function MyMapPage() {
                                 <motion.div
                                     initial={{ y: -20, opacity: 0 }}
                                     animate={{ y: 0, opacity: 1 }}
-                                    onClick={() => navigate("/profile")}
+                                    onClick={() => {
+                                        if (isOtherUser) {
+                                            // 다른 유저의 프로필로 이동 (userId 파라미터 전달)
+                                            navigate(`/profile?userId=${viewedUser?.userId}`);
+                                        } else {
+                                            navigate("/profile");
+                                        }
+                                    }}
                                     className="bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative overflow-hidden cursor-pointer hover:bg-primary/5 transition-colors group"
                                 >
                                     <div className="flex items-center gap-5">
@@ -762,30 +726,12 @@ export default function MyMapPage() {
                                 )}
 
                                 {/* ── 페이지네이션 ── */}
-                                {totalPages > 1 && (
-                                    <div className="flex items-center justify-center gap-2 py-8">
-                                        <button
-                                            onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                                            disabled={currentPage === 1}
-                                            className="w-8 h-8 rounded-lg border-2 border-primary/20 text-primary/40 hover:border-primary hover:text-primary disabled:opacity-20 transition-all text-sm font-bold"
-                                        >‹</button>
-                                        {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                                            <button
-                                                key={page}
-                                                onClick={() => setCurrentPage(page)}
-                                                className={`w-8 h-8 rounded-lg border-2 text-sm font-bold transition-all ${currentPage === page
-                                                    ? "border-primary bg-primary text-white"
-                                                    : "border-primary/20 text-primary/40 hover:border-primary hover:text-primary"
-                                                    }`}
-                                            >{page}</button>
-                                        ))}
-                                        <button
-                                            onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                                            disabled={currentPage === totalPages}
-                                            className="w-8 h-8 rounded-lg border-2 border-primary/20 text-primary/40 hover:border-primary hover:text-primary disabled:opacity-20 transition-all text-sm font-bold"
-                                        >›</button>
-                                    </div>
-                                )}
+                                <Pagination
+                                    currentPage={currentPage}
+                                    totalPages={totalPages}
+                                    onPageChange={(page) => setCurrentPage(page)}
+                                    groupSize={totalPages}
+                                />
 
                                 <div className="pb-20" />
                             </div>
@@ -872,10 +818,7 @@ export default function MyMapPage() {
                                                         {/* 검색 결과 */}
                                                         <div className="max-h-56 overflow-y-auto">
                                                             {(() => {
-                                                                const results = allBakeryPool.filter(b =>
-                                                                    b.name.toLowerCase().includes(bakerySearchQuery.toLowerCase()) ||
-                                                                    b.category?.toLowerCase().includes(bakerySearchQuery.toLowerCase())
-                                                                );
+                                                                const results = searchedBakeries;
                                                                 if (!bakerySearchQuery.trim()) {
                                                                     return (
                                                                         <div className="p-4 text-center text-primary/30 text-xs">

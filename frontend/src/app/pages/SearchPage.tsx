@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import { motion, AnimatePresence } from "motion/react";
 import { useEffect, useMemo } from "react";
 import Header from "../components/Header";
+import Pagination from "../components/Pagination";
 
 import { getBakeryEmoji } from "../../utils/bakeries";
 import { useSearchStore } from "../../store/SearchPage";
@@ -16,7 +17,6 @@ export default function SearchPage() {
   const { navigateToBakery } = useBakeryNavigation();
 
   const searchQuery = useSearchStore((state) => state.searchQuery);
-  const suggestions = useSearchStore((state) => state.suggestions);
   const filteredBakeries = useSearchStore((state) => state.filteredBakeries);
   const selectedBakery = useSearchStore((state) => state.selectedBakery);
 
@@ -27,15 +27,12 @@ export default function SearchPage() {
   const serverTotalElements = useSearchStore((state) => state.serverTotalElements);
   const hasNext = useSearchStore((state) => state.hasNext);
 
-  const isLoadingSuggestions = useSearchStore((state) => state.isLoadingSuggestions);
   const isLoadingBakeries = useSearchStore((state) => state.isLoadingBakeries);
 
   const setSearchQuery = useSearchStore((state) => state.setSearchQuery);
   const setSelectedBakery = useSearchStore((state) => state.setSelectedBakery);
   const resetSearch = useSearchStore((state) => state.resetSearch);
-  const loadSuggestions = useSearchStore((state) => state.loadSuggestions);
   const loadBakeries = useSearchStore((state) => state.loadBakeries);
-  const handleSuggestionClick = useSearchStore((state) => state.handleSuggestionClick);
   const handlePageChange = useSearchStore((state) => state.handlePageChange);
 
   // 3. 클릭 시 상세 페이지로 이동하는 핸들러 추가
@@ -57,16 +54,17 @@ export default function SearchPage() {
   useEffect(() => {
     const trimmed = searchQuery.trim();
 
-    if (trimmed.length < 1) {
+    if (trimmed.length === 0) {
+      void loadBakeries("", 0);
       return;
     }
 
     const timer = setTimeout(() => {
-      loadSuggestions(trimmed);
-    }, 250);
+      void loadBakeries(trimmed, 0);
+    }, 350);
 
     return () => clearTimeout(timer);
-  }, [searchQuery, loadSuggestions]);
+  }, [searchQuery, loadBakeries]);
 
   const totalPages = useMemo(() => {
     return serverTotalPages > 0 ? serverTotalPages : 1;
@@ -79,7 +77,7 @@ export default function SearchPage() {
     const numbers = Array.from({ length: end - start + 1 }, (_, i) => start + i);
     return { start, end, numbers };
   }, [currentPage, totalPages]);
-
+  
   const currentItems = useMemo(() => {
     return filteredBakeries;
   }, [filteredBakeries]);
@@ -111,7 +109,7 @@ export default function SearchPage() {
                     loadBakeries(searchQuery, 0);
                   }
                 }}
-                placeholder="빵집 이름, 지역, 빵 종류로 검색해보세요"
+                placeholder="지역 또는 빵집 이름을 입력하세요"
                 className="flex-1 pl-12 pr-4 py-3 bg-transparent rounded-lg outline-none"
               />
 
@@ -126,25 +124,6 @@ export default function SearchPage() {
               </motion.button>
             </div>
 
-            {(suggestions.length > 0 || isLoadingSuggestions) && searchQuery.trim() && (
-              <div className="absolute z-20 mt-2 w-full overflow-hidden rounded-lg border border-primary/20 bg-white shadow-lg">
-                {isLoadingSuggestions && (
-                  <div className="px-4 py-3 text-sm text-primary/60">검색 중...</div>
-                )}
-
-                {!isLoadingSuggestions &&
-                  suggestions.map((item, index) => (
-                    <button
-                      key={`${item}-${index}`}
-                      type="button"
-                      onClick={() => handleSuggestionClick(item)}
-                      className="block w-full px-4 py-3 text-left text-sm hover:bg-primary/5 transition-colors"
-                    >
-                      {item}
-                    </button>
-                  ))}
-              </div>
-            )}
           </div>
         </motion.div>
 
@@ -258,38 +237,12 @@ export default function SearchPage() {
               </AnimatePresence>
             </div>
 
-            {totalPages > 1 && (
-              <div className="flex items-center justify-center gap-2 py-8">
-                <button
-                  onClick={() => handlePageChange(Math.max(currentPage - 1, 1))}
-                  disabled={currentPage === 1}
-                  className="w-8 h-8 rounded-lg border-2 border-primary/20 text-primary/40 hover:border-primary/80 hover:text-primary/80 disabled:opacity-20 transition-all text-sm font-bold"
-                >
-                  ‹
-                </button>
-
-                {pageWindow.numbers.map((page) => (
-                  <button
-                    key={page}
-                    onClick={() => handlePageChange(page)}
-                    className={`w-8 h-8 rounded-lg border-2 text-sm font-bold transition-all ${currentPage === page
-                      ? "border-primary/80 bg-primary/80 text-white"
-                      : "border-primary/40 text-primary/40 hover:border-primary/80 hover:text-primary/80"
-                      }`}
-                  >
-                    {page}
-                  </button>
-                ))}
-
-                <button
-                  onClick={() => handlePageChange(Math.min(currentPage + 1, totalPages))}
-                  disabled={currentPage === totalPages || !hasNext}
-                  className="w-8 h-8 rounded-lg border-2 border-primary/20 text-primary/40 hover:border-primary/80 hover:text-primary disabled:opacity-20 transition-all text-sm font-bold"
-                >
-                  ›
-                </button>
-              </div>
-            )}
+            <Pagination
+              currentPage={currentPage}
+              totalPages={totalPages}
+              hasNext={hasNext}
+              onPageChange={handlePageChange}
+            />
           </>
         )}
       </div>
