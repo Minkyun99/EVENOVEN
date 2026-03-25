@@ -8,17 +8,23 @@ export interface ChatKeywords {
 }
 
 export interface RecommendationBakery {
-  id?: number | string;
-  name: string;
+  id?: string;
+  bakeryId?: string;
+  name?: string;
   slug?: string;
-  rating?: number;
+  district?: string;
   roadAddress?: string;
   jibunAddress?: string;
-  specialty?: string;
-  category?: string;
-  district?: string;
-  latitude?: number | string;
-  longitude?: number | string;
+  address?: string;
+  latitude?: number;
+  longitude?: number;
+  rating?: number;
+  waitingPrediction?: number;
+  routeOrder?: number;
+  arrivalTime?: string;
+  nextDepartureTime?: string;
+  stationName?: string;
+  stationWalkMinutes?: number;
 }
 
 export interface Message {
