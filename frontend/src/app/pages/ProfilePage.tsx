@@ -9,10 +9,13 @@ import type { Review, WaitingTime } from "../types/Review";
 import { useUserStore } from "../../store/User";
 import { tokenStorage } from "../../shared/auth/tokenStorage";
 import { uploadImagesToCloudinary } from "../../shared/lib/cloudinary";
-
+import Pagination from "../components/Pagination";
 import { RECOMMEND_ICONS } from "../../utils/recommendAssets";
 import { getRandomBreadIcon } from "../../utils/breadAssets";
 import { getDisplayNickname } from "../../utils/profileCard";
+import { useLocation } from "react-router";
+import { fetchUserProfile } from "../api/User";
+import { getUserReviews } from "../api/Review";
 
 type MyReviewItem = Review;
 
@@ -21,6 +24,13 @@ export default function ProfilePage() {
 
   const user = useUserStore((state) => state.user);
   const clearUser = useUserStore((state) => state.clearUser);
+
+  const location = useLocation();
+  const queryParams = new URLSearchParams(location.search);
+  const queryUserId = queryParams.get("userId");
+
+  const [targetUser, setTargetUser] = useState<any>(null); // 현재 보고 있는 유저 정보
+  const isOtherUser = queryUserId && user && queryUserId !== String(user.userId);
 
   const [isPageLoading, setIsPageLoading] = useState(true);
   const [myReviews, setMyReviews] = useState<MyReviewItem[]>([]);
@@ -49,17 +59,24 @@ export default function ProfilePage() {
     });
   }, [navigate]);
 
-  const loadMyReviews = useCallback(
+  const loadReviews = useCallback(
     async (targetPage: number) => {
       try {
-        const reviewPage = await getMyReviews(targetPage, size);
+        let reviewPage;
+        if (isOtherUser && queryUserId) {
+          reviewPage = await getUserReviews(queryUserId, targetPage, size);
+        } else {
+          reviewPage = await getMyReviews(targetPage, size);
+        }
+        
         setMyReviews(reviewPage.content);
         setTotalPages(reviewPage.totalPages);
         setReviewCount(reviewPage.totalElements ?? reviewPage.content.length);
       } catch (error) {
-        console.error("내 리뷰 목록 조회 실패:", error);
+        console.error("리뷰 목록 조회 실패:", error);
 
         if (
+          !isOtherUser &&
           error instanceof Error &&
           error.message.includes("로그인이 필요합니다")
         ) {
@@ -72,7 +89,7 @@ export default function ProfilePage() {
         setTotalPages(0);
       }
     },
-    [clearUser, moveToLogin, size]
+    [clearUser, moveToLogin, size, isOtherUser, queryUserId]
   );
 
   useEffect(() => {
@@ -82,19 +99,30 @@ export default function ProfilePage() {
 
         const loggedIn = tokenStorage.isLoggedIn();
 
-        if (!loggedIn) {
+        if (!loggedIn && !isOtherUser) {
           moveToLogin();
           return;
         }
 
-        await loadMyReviews(page);
+        if (isOtherUser && queryUserId) {
+          try {
+            const profile = await fetchUserProfile(queryUserId);
+            setTargetUser(profile);
+          } catch (err) {
+            console.error("유저 프로필 조회 실패:", err);
+          }
+        } else {
+          setTargetUser(user);
+        }
+
+        await loadReviews(page);
       } finally {
         setIsPageLoading(false);
       }
     };
 
     void initPage();
-  }, [page, loadMyReviews, moveToLogin]);
+  }, [page, loadReviews, moveToLogin, isOtherUser, queryUserId, user]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -258,15 +286,15 @@ export default function ProfilePage() {
     return RECOMMEND_ICONS[seed % RECOMMEND_ICONS.length];
   };
 
-  const displayNickname = getDisplayNickname(user?.nickname);
-  const avatarIcon = getRandomBreadIcon(user?.userId ?? 1);
+  const displayNickname = getDisplayNickname(targetUser?.nickname);
+  const avatarIcon = getRandomBreadIcon(targetUser?.userId ?? 1);
 
   if (isPageLoading) {
     return (
-      <div className="min-h-screen bg-transparent">
-        <Header title="내 프로필" />
+      <div className="min-h-screen bg-transparent text-primary">
+        <Header title={isOtherUser ? "유저 프로필" : "내 프로필"} />
         <div className="max-w-4xl mx-auto px-4 py-20 flex items-center justify-center">
-          <p className="text-primary">내 리뷰 정보를 불러오는 중...</p>
+          <p>정보를 불러오는 중...</p>
         </div>
       </div>
     );
@@ -274,7 +302,7 @@ export default function ProfilePage() {
 
   return (
     <div className="min-h-screen bg-transparent flex flex-col">
-      <Header title="내 프로필" />
+      <Header title={isOtherUser ? "유저 프로필" : "내 프로필"} />
 
       <div className="flex-1 overflow-y-auto px-6 py-6">
         <div className="max-w-4xl mx-auto w-full space-y-6">
@@ -302,48 +330,54 @@ export default function ProfilePage() {
               <div
                 className="text-right flex flex-col items-center"
               >
-                <div className="text-xs font-bold text-primary mb-1">내 리뷰</div>
+                <div className="text-xs font-bold text-primary mb-1">
+                    {isOtherUser ? "작성 리뷰" : "내 리뷰"}
+                </div>
                 <div className="text-xl font-black text-primary">{ReviewCount}</div>
               </div>
-              <div className="relative" ref={menuRef}>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsMenuOpen((prev) => !prev);
-                  }}
-                  className="w-10 h-10 rounded-full border border-primary/20 text-primary hover:bg-primary/5 transition-colors flex items-center justify-center text-xl shrink-0 bg-white"
-                  aria-label="프로필 메뉴 열기"
-                >
-                  ⋯
-                </button>
+              {!isOtherUser && (
+                <div className="relative" ref={menuRef}>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsMenuOpen((prev) => !prev);
+                    }}
+                    className="w-10 h-10 rounded-full border border-primary/20 text-primary hover:bg-primary/5 transition-colors flex items-center justify-center text-xl shrink-0 bg-white"
+                    aria-label="프로필 메뉴 열기"
+                  >
+                    ⋯
+                  </button>
 
-                {isMenuOpen && (
-                  <div className="absolute right-0 top-12 w-24 bg-white border border-primary/20 rounded-md shadow-md z-20 overflow-hidden" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      className="w-full px-4 py-3 text-left text-sm text-primary hover:bg-primary/5 transition-colors"
-                    >
-                      로그아웃
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleWithdraw}
-                      className="w-full px-4 py-3 text-left text-sm text-red-500 hover:bg-red-50 transition-colors border-t border-primary/10"
-                    >
-                      회원 탈퇴
-                    </button>
-                  </div>
-                )}
-              </div>
+                  {isMenuOpen && (
+                    <div className="absolute right-0 top-12 w-24 bg-white border border-primary/20 rounded-md shadow-md z-20 overflow-hidden" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="w-full px-4 py-3 text-left text-sm text-primary hover:bg-primary/5 transition-colors"
+                      >
+                        로그아웃
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleWithdraw}
+                        className="w-full px-4 py-3 text-left text-sm text-red-500 hover:bg-red-50 transition-colors border-t border-primary/10"
+                      >
+                        회원 탈퇴
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </motion.div>
 
         <div className="flex items-center justify-between mb-4 mt-10">
-          <h3 className="font-bold text-primary">내가 작성한 리뷰</h3>
-          <span className="text-xs text-primary">{myReviews.length} ITEMS</span>
+          <h3 className="font-bold text-primary">
+            {isOtherUser ? `${displayNickname}님의 리뷰` : "내가 작성한 리뷰"}
+          </h3>
+          <span className="text-xs text-primary">{ReviewCount} ITEMS</span>
         </div>
 
         {myReviews.length === 0 ? (
@@ -453,29 +487,31 @@ export default function ProfilePage() {
 
                           <div className="mt-4 pt-3 border-t-2 border-dashed border-primary/20 flex items-center justify-between">
                             <span className="text-xs text-primary uppercase tracking-wider">
-                              [MY REVIEW]
+                              [{isOtherUser ? "USER REVIEW" : "MY REVIEW"}]
                             </span>
 
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() => handleEditReview(review)}
-                                className="px-3 py-1.5 text-xs font-bold border border-primary/20 text-primary hover:bg-primary/5 rounded-md transition-colors"
-                              >
-                                수정
-                              </button>
+                            {!isOtherUser && (
+                              <div className="flex gap-2">
+                                <button
+                                  onClick={() => handleEditReview(review)}
+                                  className="px-3 py-1.5 text-xs font-bold border border-primary/20 text-primary hover:bg-primary/5 rounded-md transition-colors"
+                                >
+                                  수정
+                                </button>
 
-                              <button
-                                onClick={() =>
-                                  handleDeleteReview(review.reviewId)
-                                }
-                                disabled={deletingReviewId === review.reviewId}
-                                className="px-3 py-1.5 text-xs font-bold border border-red-200 text-red-500 hover:bg-red-50 rounded-md transition-colors disabled:opacity-60"
-                              >
-                                {deletingReviewId === review.reviewId
-                                  ? "삭제 중..."
-                                  : "삭제"}
-                              </button>
-                            </div>
+                                <button
+                                  onClick={() =>
+                                    handleDeleteReview(review.reviewId)
+                                  }
+                                  disabled={deletingReviewId === review.reviewId}
+                                  className="px-3 py-1.5 text-xs font-bold border border-red-200 text-red-500 hover:bg-red-50 rounded-md transition-colors disabled:opacity-60"
+                                >
+                                  {deletingReviewId === review.reviewId
+                                    ? "삭제 중..."
+                                    : "삭제"}
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
                         <div
@@ -524,42 +560,12 @@ export default function ProfilePage() {
             )}
 
             {totalPages > 1 && (
-              <div className="flex items-center justify-center gap-2 py-8">
-                <button
-                  type="button"
-                  onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
-                  disabled={page === 0}
-                  className="w-8 h-8 rounded-lg border-2 border-primary/20 text-primary/40 hover:border-primary hover:text-primary disabled:opacity-20 transition-all text-sm font-bold"
-                >
-                  ì´ì „
-                </button>
-                {Array.from({ length: totalPages }, (_, index) => index + 1).map(
-                  (pageNumber) => (
-                    <button
-                      key={pageNumber}
-                      type="button"
-                      onClick={() => setPage(pageNumber - 1)}
-                      className={`w-8 h-8 rounded-lg border-2 text-sm font-bold transition-all ${
-                        page === pageNumber - 1
-                          ? "border-primary bg-primary text-white"
-                          : "border-primary/20 text-primary/40 hover:border-primary hover:text-primary"
-                      }`}
-                    >
-                      {pageNumber}
-                    </button>
-                  )
-                )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPage((prev) => Math.min(prev + 1, totalPages - 1))
-                  }
-                  disabled={page >= totalPages - 1}
-                  className="w-8 h-8 rounded-lg border-2 border-primary/20 text-primary/40 hover:border-primary hover:text-primary disabled:opacity-20 transition-all text-sm font-bold"
-                >
-                  ë‹¤ìŒ
-                </button>
-              </div>
+              <Pagination
+                currentPage={page + 1}
+                totalPages={totalPages}
+                onPageChange={(target) => setPage(target - 1)}
+                groupSize={totalPages}
+              />
             )}
 
           </>
