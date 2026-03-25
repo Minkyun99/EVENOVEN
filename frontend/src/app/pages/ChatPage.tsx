@@ -32,6 +32,8 @@ import type { UserInfo } from "../types/Auth";
 
 import { parseBakeryRouteResponse } from "../../utils/ParseBakeryRouteResponse";
 
+import type { Bakery } from "../types/Bakery";
+
 const CHAT_SESSION_ID_STORAGE = "chat_session_id";
 const GUEST_SESSION_KEY_STORAGE = "guest_session_key";
 const GUEST_CHAT_LOCKED_STORAGE = "guest_chat_locked";
@@ -943,7 +945,25 @@ export default function ChatPage() {
                     parsedRoute &&
                     parsedRoute.bakeries.length > 0
                   ) {
-                    const mapBakeries = message.recommendations || [];
+                    // KakaoMap은 latitude/longitude가 유효한 숫자여야 마커를 렌더링함
+                    const mapBakeries: Bakery[] = (message.recommendations || [])
+                      .filter((b) => {
+                        const lat = Number(b.latitude);
+                        const lng = Number(b.longitude);
+                        return Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0;
+                      })
+                      .map((b) => ({
+                        id: String(b.id || b.bakeryId || ""),
+                        bakeryId: String(b.bakeryId || b.id || ""),
+                        name: b.name || "",
+                        slug: b.slug || "",
+                        address: b.address || b.roadAddress || b.jibunAddress || "",
+                        roadAddress: b.roadAddress || "",
+                        jibunAddress: b.jibunAddress || "",
+                        district: b.district || "",
+                        latitude: Number(b.latitude),
+                        longitude: Number(b.longitude),
+                      }));
                     const isExpanded = Boolean(expandedRouteKeys[message.id]);
 
                     const visibleBakeryItems = (
@@ -1016,10 +1036,10 @@ export default function ChatPage() {
                                 </div>
 
                                 <div className="bg-black/3 h-52 mb-4 border-2 border-dashed border-primary/40 group relative overflow-hidden transition-colors hover:bg-black/5">
-                                  <KakaoMap
-                                    bakeries={mapBakeries}
-                                    className="w-full h-full"
-                                  />
+                                <KakaoMap
+                                  bakeries={mapBakeries}
+                                  className="w-full h-full"
+                                />
                                   <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity z-20 pointer-events-none">
                                     <span className="text-white text-[10px] px-3 py-1 border border-white rounded-full">
                                       지도로 크게 보기
@@ -1100,9 +1120,25 @@ export default function ChatPage() {
 
                           <div className="px-4 pb-4 space-y-3">
                             {visibleBakeryItems.map(({ card, matched }) => {
-                              const bakeryId = matched?.id || matched?.bakeryId;
-                              const slug = matched?.slug;
+                              const bakeryId =
+                                matched?.id ||
+                                matched?.bakeryId ||
+                                (matched as any)?.bakery_id;
+                              const slug =
+                                matched?.slug ||
+                                (matched as any)?.slug_en ||
+                                (matched as any)?.slug_ko;
                               const canOpenDetail = Boolean(bakeryId && slug);
+                              // 디버그: 개발 중 id/slug 확인
+                              if (!canOpenDetail && matched) {
+                                console.warn("[ChatPage] canOpenDetail=false", {
+                                  name: card.name,
+                                  matchedId: matched?.id,
+                                  matchedBakeryId: matched?.bakeryId,
+                                  matchedSlug: matched?.slug,
+                                  matched,
+                                });
+                              }
 
                               return (
                                 <button

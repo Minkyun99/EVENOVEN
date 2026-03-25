@@ -17,11 +17,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': {
-<<<<<<< HEAD
-        target: 'http://localhost:8080',
-=======
         target: "http://localhost:8080",
->>>>>>> 106e47b1a0abf9ad9b40f18d30e5398bab3ade7f
         changeOrigin: true,
         secure: false,
       },
