@@ -233,14 +233,14 @@ public class ChatSessionService {
         chatMemoryService.deleteShortMemory(sessionId);
         chatMessageRepository.deleteAllByChatSession_Id(sessionId);
 
-        // 회원 세션 종료 시 AI 장기기억 업데이트 (실패 시 1회 재시도 후 pass)
+        // 회원 세션 종료 시 AI 키워드 업데이트 (실패 시 1회 재시도 후 pass)
         if (sessionUserId != null) {
-            boolean success = aiChatbotClient.uploadVectorDb(sessionUserId);
+            boolean success = aiChatbotClient.updateKeyword(sessionUserId);
             if (!success) {
-                log.warn("[ChatSessionService] uploadVectorDb 1차 실패, 재시도 userId={}", sessionUserId);
-                boolean retry = aiChatbotClient.uploadVectorDb(sessionUserId);
+                log.warn("[ChatSessionService] updateKeyword 1차 실패, 재시도 userId={}", sessionUserId);
+                boolean retry = aiChatbotClient.updateKeyword(sessionUserId);
                 if (!retry) {
-                    log.warn("[ChatSessionService] uploadVectorDb 2차 실패, pass userId={}", sessionUserId);
+                    log.warn("[ChatSessionService] updateKeyword 2차 실패, pass userId={}", sessionUserId);
                 }
             }
         }

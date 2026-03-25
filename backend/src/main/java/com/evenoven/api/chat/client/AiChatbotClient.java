@@ -27,32 +27,32 @@ public class AiChatbotClient {
     @Value("${ai.chatbot.url}")
     private String aiChatbotUrl;
 
-    public boolean uploadVectorDb(Long userId) {
+    public boolean updateKeyword(Long userId) {
         Map<String, Object> requestMap = new LinkedHashMap<>();
         requestMap.put("user_id", userId != null ? userId.toString() : null);
 
         try {
             String requestBody = objectMapper.writeValueAsString(requestMap);
-            log.info("[AiChatbotClient] uploadVectorDb userId={}", userId);
+            log.info("[AiChatbotClient] updateKeyword userId={}", userId);
 
             HttpClient httpClient = HttpClient.newBuilder()
                     .version(java.net.http.HttpClient.Version.HTTP_1_1)
                     .connectTimeout(Duration.ofSeconds(10))
                     .build();
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(aiChatbotUrl + "/api/v1/ai/vectordb/upload"))
+                    .uri(URI.create(aiChatbotUrl + "/api/v1/ai/keyword_update"))
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(30))
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody, java.nio.charset.StandardCharsets.UTF_8))
                     .build();
 
             HttpResponse<String> httpResponse = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            log.info("[AiChatbotClient] uploadVectorDb response status={}", httpResponse.statusCode());
+            log.info("[AiChatbotClient] updateKeyword response status={}, body={}", httpResponse.statusCode(), httpResponse.body());
 
             return httpResponse.statusCode() == 200;
 
         } catch (Exception e) {
-            log.warn("[AiChatbotClient] uploadVectorDb failed: {} ({})", e.getMessage(), e.getClass().getSimpleName());
+            log.warn("[AiChatbotClient] updateKeyword failed: {} ({})", e.getMessage(), e.getClass().getSimpleName());
             return false;
         }
     }
