@@ -27,7 +27,6 @@ from schemas_api import (
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 
 logging.basicConfig(
@@ -37,12 +36,10 @@ logging.basicConfig(
 
 logger = logging.getLogger("evenoven.ai.index")
 
-
 container = AIContainer()
 chatbot_service = ChatbotService(container)
 vectordb_service = VectorDBService(container)
 config_service = ConfigService(container)
-
 
 startup_sync_state: Dict[str, Any] = {
     "enabled": False,
@@ -109,7 +106,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="EVENOVEN AI Server",
     description="pgvector 기반 Bakery RAG 서버",
-    version="2.2.0",
+    version="2.3.0",
     lifespan=lifespan,
 )
 
@@ -153,10 +150,11 @@ def chatbot(req: ChatRequest) -> ChatResponse:
         )
 
     logger.info(
-        "POST /api/v1/ai/chatbot called | session_id=%s | user_id=%s | has_keyword=%s",
+        "POST /api/v1/ai/chatbot called | session_id=%s | user_id=%s | has_keyword=%s | has_short_memory=%s",
         req.session_id,
         req.user_id,
         req.keyword is not None,
+        bool(req.short_memory),
     )
 
     try:
