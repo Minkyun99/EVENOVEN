@@ -45,6 +45,7 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers("/error").permitAll()
 
                         .requestMatchers("/api/v1/auth/logout").authenticated()
                         .requestMatchers(
@@ -84,12 +85,9 @@ public class SecurityConfig {
                         // Search - public
                         .requestMatchers(HttpMethod.GET, "/api/v1/search/**").permitAll()
 
-                        // Chat - guest/public
-                        .requestMatchers(HttpMethod.POST, "/api/v1/chat/sessions").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/chat/sessions/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/chat/sessions/*/messages").permitAll()
-                        // Chat - authenticated
+                        // Chat - claim만 authenticated (소유자 검증은 서비스에서 처리)
                         .requestMatchers(HttpMethod.POST, "/api/v1/chat/sessions/claim").authenticated()
+                        .requestMatchers("/api/v1/chat/**").permitAll()
 
                         .anyRequest().authenticated()
                 )

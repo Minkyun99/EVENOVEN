@@ -68,6 +68,8 @@ public enum ErrorCode {
     CHAT_SESSION_NOT_FOUND(HttpStatus.NOT_FOUND, "CHAT_SESSION_NOT_FOUND", "존재하지 않는 채팅 세션입니다."),
     CHAT_GUEST_SESSION_NOT_FOUND(HttpStatus.NOT_FOUND, "CHAT_GUEST_SESSION_NOT_FOUND", "해당 게스트 세션을 찾을 수 없습니다."),
     CHAT_SESSION_ALREADY_CLAIMED(HttpStatus.CONFLICT, "CHAT_SESSION_ALREADY_CLAIMED", "이미 회원에게 귀속된 채팅 세션입니다."),
+    CHAT_SESSION_ENDED(HttpStatus.BAD_REQUEST, "CHAT_SESSION_ENDED", "종료된 채팅 세션에는 메시지를 전송할 수 없습니다."),
+    CHAT_SESSION_FORBIDDEN(HttpStatus.FORBIDDEN, "CHAT_SESSION_FORBIDDEN", "해당 채팅 세션에 접근할 권한이 없습니다."),
     CHAT_MESSAGE_TOO_LONG(HttpStatus.BAD_REQUEST, "CHAT_MESSAGE_TOO_LONG", "메시지는 최대 1000자까지 입력할 수 있습니다."),
     AI_SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI_SERVICE_UNAVAILABLE", "AI 추천 서비스를 현재 사용할 수 없습니다."),
 
