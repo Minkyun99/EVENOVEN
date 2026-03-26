@@ -85,8 +85,9 @@ public class SecurityConfig {
                         // Search - public
                         .requestMatchers(HttpMethod.GET, "/api/v1/search/**").permitAll()
 
-                        // Chat - claim만 authenticated (소유자 검증은 서비스에서 처리)
+                        // Chat - 인증 필요 (claim, keyword-update)
                         .requestMatchers(HttpMethod.POST, "/api/v1/chat/sessions/claim").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/chat/keyword-update").authenticated()
                         .requestMatchers("/api/v1/chat/**").permitAll()
 
                         .anyRequest().authenticated()
