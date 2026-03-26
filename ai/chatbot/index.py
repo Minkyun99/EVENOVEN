@@ -2,10 +2,19 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
+
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+
+env_name = os.getenv("APP_ENV", "").strip().lower()
+if env_name == "local":
+    load_dotenv(BASE_DIR / ".env.local", override=True)
+elif env_name == "prod":
+    load_dotenv(BASE_DIR / ".env.prod", override=True)
 
 from chatbot_service import (
     AIContainer,
@@ -14,7 +23,10 @@ from chatbot_service import (
     VectorDBService,
     create_chat_response,
 )
-from jobs.sync_bakery_snapshot_to_vectordb import sync_bakery_snapshot_to_vectordb
+from jobs.sync_bakery_snapshot_to_vectordb import (
+    fetch_latest_bakery_snapshot_batch_id,
+    sync_bakery_snapshot_to_vectordb,
+)
 from schemas_api import (
     ChatRequest,
     ChatResponse,
@@ -24,8 +36,6 @@ from schemas_api import (
     VectorDBUploadResponse,
 )
 
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 
@@ -44,8 +54,12 @@ config_service = ConfigService(container)
 startup_sync_state: Dict[str, Any] = {
     "enabled": False,
     "ok": False,
+    "skipped": False,
+    "reason": None,
     "error": None,
     "result": None,
+    "latest_gcs_batch_id": None,
+    "latest_pgvector_batch_id": None,
 }
 
 
@@ -56,29 +70,106 @@ def env_flag(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "y", "yes", "on"}
 
 
+def get_latest_pgvector_batch_id() -> Optional[str]:
+    if not container.loaded or container.rag is None:
+        return None
+
+    try:
+        return container.rag.vector_store.fetch_latest_batch_id()
+    except Exception:
+        logger.exception("failed to get latest pgvector batch id")
+        return None
+
+
+def should_skip_startup_vector_sync(
+    latest_gcs_batch_id: Optional[str],
+    latest_pgvector_batch_id: Optional[str],
+) -> bool:
+    if not latest_gcs_batch_id:
+        return False
+    if not latest_pgvector_batch_id:
+        return False
+    return latest_gcs_batch_id == latest_pgvector_batch_id
+
+
 def run_startup_vector_sync() -> None:
     startup_sync_state["enabled"] = env_flag("STARTUP_VECTOR_SYNC_ENABLED", True)
     startup_sync_state["ok"] = False
+    startup_sync_state["skipped"] = False
+    startup_sync_state["reason"] = None
     startup_sync_state["error"] = None
     startup_sync_state["result"] = None
+    startup_sync_state["latest_gcs_batch_id"] = None
+    startup_sync_state["latest_pgvector_batch_id"] = None
 
     if not startup_sync_state["enabled"]:
         logger.info("ℹ️ STARTUP_VECTOR_SYNC_ENABLED=false 이므로 startup 동기화를 건너뜁니다.")
         startup_sync_state["ok"] = True
+        startup_sync_state["skipped"] = True
+        startup_sync_state["reason"] = "STARTUP_VECTOR_SYNC_ENABLED=false"
         return
 
     if not container.loaded or container.rag is None:
         raise RuntimeError("startup 동기화 전에 AI 모델이 로드되어야 합니다.")
 
+    skip_if_batch_match = env_flag("STARTUP_VECTOR_SYNC_SKIP_IF_BATCH_MATCH", True)
+
+    latest_gcs_batch_id = None
+    latest_pgvector_batch_id = None
+
+    try:
+        latest_gcs_batch_id = fetch_latest_bakery_snapshot_batch_id()
+        latest_pgvector_batch_id = get_latest_pgvector_batch_id()
+
+        startup_sync_state["latest_gcs_batch_id"] = latest_gcs_batch_id
+        startup_sync_state["latest_pgvector_batch_id"] = latest_pgvector_batch_id
+
+        logger.info(
+            "startup batch check | latest_gcs_batch_id=%s | latest_pgvector_batch_id=%s",
+            latest_gcs_batch_id,
+            latest_pgvector_batch_id,
+        )
+    except Exception:
+        logger.exception("startup batch id precheck failed - fallback to full sync")
+
+    if (
+        skip_if_batch_match
+        and should_skip_startup_vector_sync(
+            latest_gcs_batch_id=latest_gcs_batch_id,
+            latest_pgvector_batch_id=latest_pgvector_batch_id,
+        )
+    ):
+        startup_sync_state["ok"] = True
+        startup_sync_state["skipped"] = True
+        startup_sync_state["reason"] = "latest batch_id matches; startup vector sync skipped"
+        startup_sync_state["result"] = {
+            "fetched_rows": 0,
+            "uploaded_count": 0,
+            "pgvector_upserted_count": 0,
+            "batch_id": latest_gcs_batch_id,
+            "collection_name": getattr(container.rag, "collection_name", "bakery_collection"),
+            "skipped": True,
+        }
+
+        logger.info(
+            "✅ startup vector sync skipped | batch_id=%s already loaded in pgvector",
+            latest_gcs_batch_id,
+        )
+        return
+
     result = sync_bakery_snapshot_to_vectordb(rag=container.rag)
 
     startup_sync_state["ok"] = True
+    startup_sync_state["skipped"] = bool(result.skipped)
+    startup_sync_state["reason"] = result.skip_reason
     startup_sync_state["result"] = {
         "fetched_rows": result.fetched_rows,
         "uploaded_count": result.uploaded_count,
         "pgvector_upserted_count": result.pgvector_upserted_count,
         "batch_id": result.batch_id,
         "collection_name": result.collection_name,
+        "skipped": result.skipped,
+        "skip_reason": result.skip_reason,
     }
     logger.info("startup vector sync completed: %s", startup_sync_state["result"])
 
@@ -106,7 +197,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="EVENOVEN AI Server",
     description="pgvector 기반 Bakery RAG 서버",
-    version="2.3.0",
+    version="2.4.0",
     lifespan=lifespan,
 )
 
@@ -165,6 +256,7 @@ def chatbot(req: ChatRequest) -> ChatResponse:
             prev_short_memory=req.short_memory,
             user_id=req.user_id,
         )
+        logger.info("response short_memory=%s", result.get("short_memory"))
         return create_chat_response(req=req, result=result)
 
     except HTTPException:

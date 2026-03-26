@@ -30,12 +30,12 @@ from region_config import (
 
 logger = logging.getLogger("evenoven.ai.location_module")
 
-KAKAO_REST_API_KEY = (os.getenv("KAKAO_REST_API_KEY") or "").strip()
+KAKAO_REST_API_KEY = os.getenv("KAKAO_REST_API_KEY", "").strip()
 
 BASE_DIR = Path(__file__).resolve().parent
-SUBWAY_JSON_PATH = BASE_DIR / "daejeon_subway_line1.json"
+SUBWAY_JSON_PATH = BASE_DIR / "subway_transfer_grouped.json"
 if not SUBWAY_JSON_PATH.exists():
-    SUBWAY_JSON_PATH = BASE_DIR / "data" / "daejeon_subway_line1.json"
+    SUBWAY_JSON_PATH = BASE_DIR / "data" / "subway_transfer_grouped.json"
 
 DAEJEON_SUBWAY_STATIONS: List[Dict[str, Any]] = []
 
@@ -80,8 +80,8 @@ def haversine(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     r = 6371.0
     phi1 = math.radians(lat1)
     phi2 = math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlambda = math.radians(lon2 - lon1)
+    dphi = math.radians(lat1 - lat2)
+    dlambda = math.radians(lon1 - lon2)
 
     a = (
         math.sin(dphi / 2.0) ** 2
@@ -140,7 +140,11 @@ def _find_longest_city_token(text: str) -> str:
     if not text:
         return ""
 
-    candidates = sorted(set(CITY_ALIAS_MAP.keys()) | set(CITY_DISTRICT_MAP.keys()) | set(REGION_CITY_MAP.keys()), key=len, reverse=True)
+    candidates = sorted(
+        set(CITY_ALIAS_MAP.keys()) | set(CITY_DISTRICT_MAP.keys()) | set(REGION_CITY_MAP.keys()),
+        key=len,
+        reverse=True,
+    )
     for token in candidates:
         if token and _contains_whole_admin_token(text, token):
             return _normalize_city_name(token)
@@ -163,9 +167,12 @@ def _extract_city_from_text(text: str) -> str:
     text = _safe_str(text)
     if not text:
         return ""
-
     found = _find_longest_city_token(text)
     return found or ""
+
+
+def _normalize_whitespace(text: str) -> str:
+    return re.sub(r"\s+", " ", _safe_str(text)).strip()
 
 
 # --------------------------------------------------
@@ -242,14 +249,59 @@ def annotate_admin_areas(
 # Kakao 로컬 API
 # --------------------------------------------------
 
-def _kakao_keyword_search(query: str) -> Tuple[str, float, float]:
+def _empty_kakao_place(query: str = "") -> Dict[str, Any]:
+    return {
+        "query": _safe_str(query),
+        "place_name": "",
+        "address_name": "",
+        "road_address_name": "",
+        "lat": 0.0,
+        "lon": 0.0,
+        "city": "",
+        "district": "",
+    }
+
+
+def _postprocess_kakao_place(query: str, place: Dict[str, Any]) -> Dict[str, Any]:
+    result = _empty_kakao_place(query)
+
+    place_name = _safe_str(place.get("place_name"))
+    address_name = _safe_str(place.get("address_name"))
+    road_address_name = _safe_str(place.get("road_address_name"))
+
+    lat = 0.0
+    lon = 0.0
+    try:
+        lat = float(place.get("y", 0.0) or 0.0)
+        lon = float(place.get("x", 0.0) or 0.0)
+    except Exception:
+        lat = 0.0
+        lon = 0.0
+
+    addr_for_parse = road_address_name or address_name
+    city, district = _extract_city_district_from_address(addr_for_parse)
+
+    result.update({
+        "query": _safe_str(query),
+        "place_name": place_name,
+        "address_name": address_name,
+        "road_address_name": road_address_name,
+        "lat": lat,
+        "lon": lon,
+        "city": city,
+        "district": district,
+    })
+    return result
+
+
+def _kakao_keyword_search_detail(query: str) -> Dict[str, Any]:
     api_key = KAKAO_REST_API_KEY
     if not api_key:
         logger.warning(
             "[KakaoLocal] KAKAO_REST_API_KEY 미설정으로 위치 검색을 건너뜁니다. query=%s",
             query,
         )
-        return "", 0.0, 0.0
+        return _empty_kakao_place(query)
 
     headers = {"Authorization": f"KakaoAK {api_key}"}
     url = "https://dapi.kakao.com/v2/local/search/keyword.json"
@@ -267,14 +319,9 @@ def _kakao_keyword_search(query: str) -> Tuple[str, float, float]:
         docs = data.get("documents", [])
         if not docs:
             logger.info("[KakaoLocal] 검색 결과 없음. query=%s", query)
-            return "", 0.0, 0.0
+            return _empty_kakao_place(query)
 
-        place = docs[0]
-        y = float(place.get("y", 0.0))
-        x = float(place.get("x", 0.0))
-        name = place.get("place_name", query)
-
-        return name, y, x
+        return _postprocess_kakao_place(query, docs[0])
 
     except Exception:
         logger.warning(
@@ -282,7 +329,223 @@ def _kakao_keyword_search(query: str) -> Tuple[str, float, float]:
             query,
             exc_info=True,
         )
-        return "", 0.0, 0.0
+        return _empty_kakao_place(query)
+
+
+def _kakao_keyword_search(query: str) -> Tuple[str, float, float]:
+    """
+    하위 호환용 래퍼.
+    기존 호출부는 (name, lat, lon)을 기대하므로 유지한다.
+    """
+    detail = _kakao_keyword_search_detail(query)
+    return detail["place_name"], float(detail["lat"]), float(detail["lon"])
+
+
+# --------------------------------------------------
+# 일반 장소명 후보 추출
+# --------------------------------------------------
+
+_LOCATION_INTENT_PATTERNS = [
+    r"\b추천\b",
+    r"\b맛집\b",
+    r"\b빵집\b",
+    r"\b베이커리\b",
+    r"\b카페\b",
+    r"\b디저트\b",
+    r"\b루트\b",
+    r"\b코스\b",
+    r"\b방문\b",
+    r"\b투어\b",
+    r"\b동선\b",
+    r"\b찾아줘\b",
+    r"\b알려줘\b",
+    r"\b골라줘\b",
+    r"\b정리해줘\b",
+    r"\b소개해줘\b",
+    r"\b어디\b",
+    r"\b주변\b",
+    r"\b근처\b",
+    r"\b인근\b",
+    r"\b쪽\b",
+    r"\b부근\b",
+    r"\b출발\b",
+]
+
+_MENUISH_PATTERNS = [
+    r"[가-힣A-Za-z0-9]+빵",
+    r"[가-힣A-Za-z0-9]+케이크",
+    r"[가-힣A-Za-z0-9]+쿠키",
+    r"[가-힣A-Za-z0-9]+도넛",
+    r"[가-힣A-Za-z0-9]+타르트",
+    r"[가-힣A-Za-z0-9]+크루아상",
+    r"[가-힣A-Za-z0-9]+바게트",
+    r"[가-힣A-Za-z0-9]+베이글",
+    r"[가-힣A-Za-z0-9]+식빵",
+    r"[가-힣A-Za-z0-9]+머핀",
+    r"[가-힣A-Za-z0-9]+파이",
+    r"[가-힣A-Za-z0-9]+샌드",
+    r"[가-힣A-Za-z0-9]+샌드위치",
+    r"[가-힣A-Za-z0-9]+브리오슈",
+    r"[가-힣A-Za-z0-9]+프레첼",
+    r"[가-힣A-Za-z0-9]+휘낭시에",
+    r"[가-힣A-Za-z0-9]+마들렌",
+    r"[가-힣A-Za-z0-9]+에그타르트",
+]
+
+_TRANSPORTISH_PATTERNS = [
+    r"\b도보\b",
+    r"\b걸어서\b",
+    r"\b자차\b",
+    r"\b자동차\b",
+    r"\b운전\b",
+    r"\b버스\b",
+    r"\b지하철\b",
+    r"\b전철\b",
+    r"\b대중교통\b",
+]
+
+_ADDRESS_HINT_PATTERN = re.compile(
+    r"""
+    (
+        [가-힣0-9A-Za-z\-]+(?:시|도|군|구|읍|면|동|리)
+        (?:\s+[가-힣0-9A-Za-z\-]+(?:시|군|구|읍|면|동|리))*
+        (?:\s+\d+(?:-\d+)?)?
+    )
+    """,
+    re.VERBOSE,
+)
+
+
+def _cleanup_query_for_place_candidate(text: str) -> str:
+    cleaned = _safe_str(text)
+    if not cleaned:
+        return ""
+
+    cleaned = re.sub(r"[\"'“”‘’\(\)\[\]\{\}\?\!\,]", " ", cleaned)
+
+    for pat in _TRANSPORTISH_PATTERNS:
+        cleaned = re.sub(pat, " ", cleaned)
+
+    for pat in _LOCATION_INTENT_PATTERNS:
+        cleaned = re.sub(pat, " ", cleaned)
+
+    for pat in _MENUISH_PATTERNS:
+        cleaned = re.sub(pat, " ", cleaned)
+
+    cleaned = re.sub(r"\b에서\b|\b으로\b|\b로\b|\b에\b|\b의\b|\b좀\b|\b제일\b|\b가장\b", " ", cleaned)
+    cleaned = _normalize_whitespace(cleaned)
+    return cleaned
+
+
+def _extract_address_like_candidate(text: str) -> str:
+    """
+    명시적 주소가 보이면 그 주소를 우선 후보로 사용한다.
+    예:
+      '대전 유성구 대학로 99 소금빵 추천' -> '대전 유성구 대학로 99'
+    """
+    text = _safe_str(text)
+    if not text:
+        return ""
+
+    matches = _ADDRESS_HINT_PATTERN.findall(text)
+    if not matches:
+        return ""
+
+    candidates = sorted({_normalize_whitespace(m) for m in matches if _safe_str(m)}, key=len, reverse=True)
+    return candidates[0] if candidates else ""
+
+
+def _trim_place_candidate_edges(text: str) -> str:
+    value = _normalize_whitespace(text)
+    if not value:
+        return ""
+
+    # 앞 불필요어 제거
+    value = re.sub(r"^(근처|주변|인근|부근|쪽|추천|맛집)\s+", "", value)
+    # 뒤 불필요어 제거 (다회 반복 처리)
+    for _ in range(5):
+        prev = value
+        value = re.sub(
+            r"\s+(근처|주변|인근|부근|쪽|추천해줘|추천해|추천|맛집|알려줘|찾아줘|골라줘|어디|좀|빵집|베이커리|카페)$",
+            "",
+            value,
+        )
+        if value == prev:
+            break
+    return _normalize_whitespace(value)
+
+
+def extract_general_place_candidates(query: str) -> List[str]:
+    """
+    행정구역/역명이 아닌 일반 장소명 후보를 추출한다.
+
+    예:
+      '한밭대 소금빵 맛집 추천' -> ['한밭대']
+      '성심당 DCC점 근처 빵집 추천' -> ['성심당 DCC점']
+      '대전 유성구 대학로 99 소금빵 추천' -> ['대전 유성구 대학로 99']
+    """
+    text = _safe_str(query)
+    if not text:
+        return []
+
+    candidates: List[str] = []
+
+    # 1) 명시 주소 우선
+    address_like = _extract_address_like_candidate(text)
+    if address_like:
+        candidates.append(address_like)
+
+    # 2) "XXX 근처/주변/인근/부근/쪽" 패턴
+    near_patterns = [
+        r"([가-힣0-9A-Za-z][가-힣0-9A-Za-z\s\-\&]{1,40}?)\s*(?:근처|주변|인근|부근|쪽)",
+        r"([가-힣0-9A-Za-z][가-힣0-9A-Za-z\s\-\&]{1,40}?)\s*에서",
+    ]
+    for pat in near_patterns:
+        for m in re.finditer(pat, text):
+            raw = _trim_place_candidate_edges(m.group(1))
+            if raw:
+                candidates.append(raw)
+
+    # 3) 문장 전체에서 장소 후보 정제
+    cleaned = _cleanup_query_for_place_candidate(text)
+    cleaned = _trim_place_candidate_edges(cleaned)
+    if cleaned:
+        candidates.append(cleaned)
+
+    # 4) 너무 일반적인 행정구역 단독어는 일반 장소 후보에서 제외
+    uniq: List[str] = []
+    seen = set()
+
+    for cand in candidates:
+        cand = _trim_place_candidate_edges(cand)
+        if not cand:
+            continue
+
+        city = _find_longest_city_token(cand)
+        district = _find_longest_district_token(cand)
+
+        if cand in {city, district} and (city or district):
+            continue
+
+        if len(cand) < 2:
+            continue
+
+        # 메뉴 관련 단어만 남은 경우 제외
+        menuish_only = re.compile(
+            r"^(" + "|".join([
+                "소금빵", "에그타르트", "크루아상", "휘낭시에", "마들렌",
+                "식빵", "베이글", "도넛", "케이크", "쿠키", "타르트",
+                "바게트", "머핀", "브리오슈", "프레첼",
+            ]) + r")$"
+        )
+        if menuish_only.match(cand):
+            continue
+
+        if cand not in seen:
+            seen.add(cand)
+            uniq.append(cand)
+
+    return uniq
 
 
 # --------------------------------------------------
@@ -439,7 +702,6 @@ def _find_explicit_city_and_district(text: str) -> Tuple[str, str]:
         if inferred_city:
             city = inferred_city
 
-    # city가 있고 district가 그 city 소속이 아니면 district 무효화
     if city and district:
         city_of_district = get_city_of_district(district)
         if city_of_district and city_of_district != city:
@@ -547,6 +809,57 @@ def filter_bakeries_by_location(
 
 
 # --------------------------------------------------
+# 내부: Kakao 결과를 LocationFilter로 변환
+# --------------------------------------------------
+
+def _build_point_filter_from_kakao_place(
+    place: Dict[str, Any],
+    fallback_city: str = "",
+    fallback_district: str = "",
+    radius_km: float = 1.5,
+) -> Optional[LocationFilter]:
+    if not place:
+        return None
+
+    lat = float(place.get("lat", 0.0) or 0.0)
+    lon = float(place.get("lon", 0.0) or 0.0)
+    if lat == 0.0 and lon == 0.0:
+        return None
+
+    city = _normalize_city_name(place.get("city") or fallback_city or "")
+    district = _normalize_district_name(place.get("district") or fallback_district or "")
+
+    if district and not city:
+        city = get_city_of_district(district) or ""
+
+    return LocationFilter(
+        kind="point",
+        lat=lat,
+        lon=lon,
+        radius_km=radius_km,
+        city=city or None,
+        district=district or None,
+    )
+
+
+def _format_kakao_place_log(place: Dict[str, Any]) -> str:
+    parts = [
+        f"place='{_safe_str(place.get('place_name'))}'",
+        f"lat={float(place.get('lat', 0.0) or 0.0)}",
+        f"lon={float(place.get('lon', 0.0) or 0.0)}",
+    ]
+    if _safe_str(place.get("road_address_name")):
+        parts.append(f"road='{_safe_str(place.get('road_address_name'))}'")
+    elif _safe_str(place.get("address_name")):
+        parts.append(f"addr='{_safe_str(place.get('address_name'))}'")
+    if _safe_str(place.get("city")):
+        parts.append(f"city={_safe_str(place.get('city'))}")
+    if _safe_str(place.get("district")):
+        parts.append(f"district={_safe_str(place.get('district'))}")
+    return ", ".join(parts)
+
+
+# --------------------------------------------------
 # 사용자 질의에서 위치 파싱
 # --------------------------------------------------
 
@@ -554,39 +867,45 @@ def extract_location_from_query(query: str) -> Tuple[LocationFilter, List[str]]:
     """
     우선순위
     1) 역/행정구역 + '근처' -> point
-    2) city + district -> district
-    3) district만 (유일 district면 city 자동 확정)
-    4) city만 -> city
-    5) 아무것도 없으면 kind='none'
+    2) 일반 장소명/건물명/학교명/주소 -> Kakao 검색 기반 point
+    3) city + district -> district
+    4) district만 (유일 district면 city 자동 확정)
+    5) city만 -> city
+    6) 아무것도 없으면 kind='none'
     """
     logs: List[str] = []
     text = _safe_str(query)
 
-    detected_city, detected_district = _find_explicit_city_and_district(text)
+    if not text:
+        logs.append("   ℹ️ 빈 질의 → 위치 없음")
+        return LocationFilter(kind="none"), logs
 
+    detected_city, detected_district = _find_explicit_city_and_district(text)
+    if detected_city or detected_district:
+        logs.append(
+            f"   🧭 행정구역 토큰 감지: city={detected_city or '-'}, district={detected_district or '-'}"
+        )
+
+    # 1) 역 + 근처
     m_station_near = re.search(r"([가-힣0-9A-Za-z]+역)\s*근처", text)
     if m_station_near:
         name = _safe_str(m_station_near.group(1))
         kakao_query = f"{detected_city} {name}".strip() if detected_city else name
-        place, lat, lon = _kakao_keyword_search(kakao_query)
-        if lat != 0.0 and lon != 0.0:
-            logs.append(
-                f"   📍 Kakao 위치 인식: '{place}' → lat={lat}, lon={lon}"
-                + (f", city={detected_city}" if detected_city else "")
-            )
-            return (
-                LocationFilter(
-                    kind="point",
-                    lat=lat,
-                    lon=lon,
-                    radius_km=1.3,
-                    city=detected_city or None,
-                    district=detected_district or None,
-                ),
-                logs,
-            )
+        place = _kakao_keyword_search_detail(kakao_query)
+
+        point_filter = _build_point_filter_from_kakao_place(
+            place,
+            fallback_city=detected_city,
+            fallback_district=detected_district,
+            radius_km=1.3,
+        )
+        if point_filter:
+            logs.append(f"   📍 Kakao 역 위치 인식: {_format_kakao_place_log(place)}")
+            return point_filter, logs
+
         logs.append(f"   ⚠️ Kakao 위치 검색 실패: '{kakao_query}'")
 
+    # 2) 행정구역 + 근처
     m_area_near = re.search(r"([가-힣0-9A-Za-z]+(?:구|군|시|읍|면|동))\s*근처", text)
     if m_area_near:
         area_name = _safe_str(m_area_near.group(1))
@@ -604,49 +923,83 @@ def extract_location_from_query(query: str) -> Tuple[LocationFilter, List[str]]:
                 search_city = get_city_of_district(area_district) or ""
             search_district = area_district
 
-        kakao_query = " ".join(x for x in [search_city, area_district or area_city or area_name] if x).strip()
-        place, lat, lon = _kakao_keyword_search(kakao_query)
-        if lat != 0.0 and lon != 0.0:
-            logs.append(
-                f"   📍 Kakao 위치 인식: '{place}' → lat={lat}, lon={lon}"
-                + (f", city={search_city}" if search_city else "")
-            )
-            return (
-                LocationFilter(
-                    kind="point",
-                    lat=lat,
-                    lon=lon,
-                    radius_km=1.3,
-                    city=search_city or None,
-                    district=search_district or None,
-                ),
-                logs,
-            )
+        kakao_query = " ".join(
+            x for x in [search_city, area_district or area_city or area_name] if x
+        ).strip()
+
+        place = _kakao_keyword_search_detail(kakao_query)
+        point_filter = _build_point_filter_from_kakao_place(
+            place,
+            fallback_city=search_city,
+            fallback_district=search_district,
+            radius_km=1.3,
+        )
+        if point_filter:
+            logs.append(f"   📍 Kakao 행정구역 근처 위치 인식: {_format_kakao_place_log(place)}")
+            return point_filter, logs
+
         logs.append(f"   ⚠️ Kakao 위치 검색 실패: '{kakao_query}'")
 
+    # 3) 역명 단독
     m_station = re.search(r"([가-힣0-9A-Za-z]+역)", text)
     if m_station:
         name = _safe_str(m_station.group(1))
         kakao_query = f"{detected_city} {name}".strip() if detected_city else name
-        place, lat, lon = _kakao_keyword_search(kakao_query)
-        if lat != 0.0 and lon != 0.0:
-            logs.append(
-                f"   📍 Kakao 위치 인식: '{place}' → lat={lat}, lon={lon}"
-                + (f", city={detected_city}" if detected_city else "")
-            )
-            return (
-                LocationFilter(
-                    kind="point",
-                    lat=lat,
-                    lon=lon,
-                    radius_km=1.3,
-                    city=detected_city or None,
-                    district=detected_district or None,
-                ),
-                logs,
-            )
+        place = _kakao_keyword_search_detail(kakao_query)
+
+        point_filter = _build_point_filter_from_kakao_place(
+            place,
+            fallback_city=detected_city,
+            fallback_district=detected_district,
+            radius_km=1.3,
+        )
+        if point_filter:
+            logs.append(f"   📍 Kakao 역 위치 인식: {_format_kakao_place_log(place)}")
+            return point_filter, logs
+
         logs.append(f"   ⚠️ Kakao 위치 검색 실패: '{kakao_query}'")
 
+    # 4) 일반 장소명 / 건물명 / 학교명 / 주소
+    place_candidates = extract_general_place_candidates(text)
+    if place_candidates:
+        logs.append(f"   🧩 일반 장소명 후보 추출: {place_candidates}")
+
+    for cand in place_candidates:
+        search_queries: List[str] = []
+
+        if detected_city and detected_district:
+            search_queries.append(f"{detected_city} {detected_district} {cand}".strip())
+        if detected_city:
+            search_queries.append(f"{detected_city} {cand}".strip())
+        if detected_district:
+            search_queries.append(f"{detected_district} {cand}".strip())
+        search_queries.append(cand)
+
+        uniq_queries: List[str] = []
+        seen = set()
+        for q in search_queries:
+            q = _normalize_whitespace(q)
+            if q and q not in seen:
+                seen.add(q)
+                uniq_queries.append(q)
+
+        for kakao_query in uniq_queries:
+            place = _kakao_keyword_search_detail(kakao_query)
+            point_filter = _build_point_filter_from_kakao_place(
+                place,
+                fallback_city=detected_city,
+                fallback_district=detected_district,
+                radius_km=1.5,
+            )
+            if point_filter:
+                logs.append(
+                    f"   📍 Kakao 일반 장소 위치 인식: query='{kakao_query}', {_format_kakao_place_log(place)}"
+                )
+                return point_filter, logs
+
+            logs.append(f"   ⚠️ Kakao 일반 장소 검색 실패: '{kakao_query}'")
+
+    # 5) 행정구역 범위 기반
     if detected_city and detected_district:
         logs.append(f"   📍 행정구역 기반 검색(범위): city={detected_city}, district={detected_district}")
         return (
