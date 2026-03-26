@@ -29,7 +29,7 @@ public class AiChatbotClient {
 
     public boolean updateKeyword(Long userId) {
         Map<String, Object> requestMap = new LinkedHashMap<>();
-        requestMap.put("user_id", userId != null ? userId.toString() : null);
+        requestMap.put("id", userId);
 
         try {
             String requestBody = objectMapper.writeValueAsString(requestMap);
