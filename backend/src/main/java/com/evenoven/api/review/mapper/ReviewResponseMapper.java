@@ -31,11 +31,15 @@ public class ReviewResponseMapper {
                 .map(ReviewImage::getImageUrl)
                 .toList();
 
+        Long userId = review.getUser() != null ? review.getUser().getId() : null;
+        String userNickname = review.getUser() != null ? review.getUser().getNickname() : "알 수 없음";
+
         return new ReviewResponse(
                 review.getId(),
                 review.getBakery().getId(),
                 review.getBakery().getName(),
-                review.getUser().getId(),
+                userId,
+                userNickname,
                 review.getRating(),
                 review.getContent(),
                 review.getVisitDate(),
