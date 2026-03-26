@@ -27,9 +27,12 @@ public class AiChatbotClient {
     @Value("${ai.chatbot.url}")
     private String aiChatbotUrl;
 
+    @Value("${ai.keyword.url}")
+    private String aiKeywordUrl;
+
     public boolean updateKeyword(Long userId) {
         Map<String, Object> requestMap = new LinkedHashMap<>();
-        requestMap.put("id", userId);
+        requestMap.put("userId", userId);
 
         try {
             String requestBody = objectMapper.writeValueAsString(requestMap);
@@ -40,7 +43,7 @@ public class AiChatbotClient {
                     .connectTimeout(Duration.ofSeconds(10))
                     .build();
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(aiChatbotUrl + "/api/v1/ai/keyword_update"))
+                    .uri(URI.create(aiKeywordUrl + "/api/v1/ai/keyword_update"))
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(30))
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody, java.nio.charset.StandardCharsets.UTF_8))

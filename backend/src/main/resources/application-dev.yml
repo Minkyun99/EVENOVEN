@@ -18,3 +18,5 @@ spring:
 ai:
   chatbot:
     url: ${AI_CHATBOT_URL}
+  keyword:
+    url: ${AI_KEYWORD_URL}
