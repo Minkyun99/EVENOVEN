@@ -14,6 +14,8 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -100,6 +102,15 @@ public class AuthController {
     ) {
         TokenPairResponse response = authService.testLogin(request);
         return ResponseEntity.ok(ApiResponse.success("테스트 로그인에 성공했습니다.", response));
+    }
+
+    @Operation(summary = "데모 로그인 리다이렉트", description = "브라우저에서 접근 시 데모 계정으로 로그인된 프론트엔드로 리다이렉트")
+    @GetMapping("/demo-login")
+    public ResponseEntity<Void> demoRedirectLogin(@RequestParam String secret) {
+        String redirectUrl = authService.demoRedirectLogin(secret);
+        HttpHeaders headers = new HttpHeaders();
+        headers.add(HttpHeaders.LOCATION, redirectUrl);
+        return ResponseEntity.status(HttpStatus.FOUND).headers(headers).build();
     }
 
     @SecurityRequirement(name = "bearerAuth")

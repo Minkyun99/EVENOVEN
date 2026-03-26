@@ -51,6 +51,13 @@ test:
   login:
     secret: ${TEST_LOGIN_SECRET:test-secret}
 
+frontend:
+  url: ${FRONTEND_URL:http://localhost:5173}
+
+demo:
+  user:
+    id: ${DEMO_USER_ID:1}
+
 ai:
   chatbot:
     url: ${AI_CHATBOT_URL:http://localhost:8000}

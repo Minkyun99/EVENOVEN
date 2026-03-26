@@ -26,6 +26,12 @@ public class AuthService {
     @Value("${test.login.secret}")
     private String testLoginSecret;
 
+    @Value("${frontend.url}")
+    private String frontendUrl;
+
+    @Value("${demo.user.id}")
+    private Long demoUserId;
+
     @Transactional
     public TokenPairResponse login(OAuthProvider provider, OAuthLoginRequest request) {
         return switch (provider) {
@@ -59,6 +65,22 @@ public class AuthService {
     public void logout(Long userId) {
         // Redis에서 refresh token 삭제
         refreshTokenService.delete(userId);
+    }
+
+    @Transactional
+    public String demoRedirectLogin(String secret) {
+        if (!testLoginSecret.equals(secret)) {
+            throw new CustomException(ErrorCode.AUTH_UNAUTHORIZED);
+        }
+
+        userRepository.findById(demoUserId)
+                .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
+
+        String accessToken = tokenService.createAccessToken(demoUserId);
+        String refreshToken = tokenService.createRefreshToken(demoUserId);
+        refreshTokenService.save(demoUserId, refreshToken);
+
+        return frontendUrl + "/auth/kakao/callback?accessToken=" + accessToken + "&refreshToken=" + refreshToken;
     }
 
     @Transactional
