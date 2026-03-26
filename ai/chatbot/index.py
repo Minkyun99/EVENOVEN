@@ -256,7 +256,12 @@ def chatbot(req: ChatRequest) -> ChatResponse:
             prev_short_memory=req.short_memory,
             user_id=req.user_id,
         )
-        logger.info("response short_memory=%s", result.get("short_memory"))
+        logger.info(
+            "response short_memory=%s | recommended_count=%s | first_bakery=%s",
+            result.get("short_memory"),
+            len(result.get("recommendedBakeries") or []),
+            ((result.get("recommendedBakeries") or [{}])[0].get("name") if (result.get("recommendedBakeries") or []) else None),
+        )
         return create_chat_response(req=req, result=result)
 
     except HTTPException:
