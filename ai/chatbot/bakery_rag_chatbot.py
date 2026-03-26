@@ -7,6 +7,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from pgvector_config import PGVectorConfig
 from pgvector_store import PGVectorStore
 
+from subway_route_planner import optimize_transit_bakery_route, RouteStep
+
 from request_parser import resolve_request_context, ResolvedRequestContext
 from location_module import (
     annotate_admin_areas,
@@ -451,6 +453,137 @@ class BakeryExpertRAG:
             0.0,
         )
         return lat, lon
+    
+    def _resolve_route_start_point(
+        self,
+        loc_filter: Optional[LocationFilter],
+    ) -> Tuple[Optional[float], Optional[float]]:
+        if loc_filter is None:
+            return None, None
+
+        if getattr(loc_filter, "kind", None) == "point":
+            lat = self._safe_float(getattr(loc_filter, "lat", None), 0.0)
+            lon = self._safe_float(getattr(loc_filter, "lon", None), 0.0)
+            if lat > 0.0 and lon > 0.0:
+                return lat, lon
+
+        return None, None
+
+
+    def _apply_subway_route_steps(
+        self,
+        ordered_bakeries: List[Dict[str, Any]],
+        route_steps: List[RouteStep],
+    ) -> List[Dict[str, Any]]:
+        """
+        subway_route_planner 결과(RouteStep)를 bakery dict에 다시 주입한다.
+        render_answer(), _build_recommended_bakeries()에서 사용할 수 있도록
+        _route_* 메타데이터를 append한다.
+        """
+        if not ordered_bakeries:
+            return []
+
+        result = [dict(b) for b in ordered_bakeries]
+        if not route_steps:
+            return result
+
+        step_map: Dict[str, RouteStep] = {}
+
+        for step in route_steps:
+            bakery = step.bakery or {}
+            key = str(
+                bakery.get("_doc_id")
+                or bakery.get("bakery_id")
+                or bakery.get("id")
+                or bakery.get("name")
+            )
+            step_map[key] = step
+
+        for idx, bakery in enumerate(result, start=1):
+            key = str(
+                bakery.get("_doc_id")
+                or bakery.get("bakery_id")
+                or bakery.get("id")
+                or bakery.get("name")
+            )
+            step = step_map.get(key)
+            if not step:
+                continue
+
+            bakery["_route_order"] = idx
+            bakery["_arrival_time_min"] = round(step.arrival_time_min, 1)
+            bakery["_route_travel_min"] = round(step.travel_from_prev_min, 1)
+            bakery["_route_walk_min"] = round(step.walk_to_bakery_min, 1)
+            bakery["_route_transfer_count"] = int(step.transfer_count)
+            bakery["_subway_path"] = list(step.subway_path or [])
+
+            if step.subway_path:
+                bakery["_nearest_station_name"] = step.subway_path[-1]
+
+        return result
+
+
+    def _plan_route_with_subway_support(
+        self,
+        bakeries: List[Dict[str, Any]],
+        transport_mode: TransportMode,
+        loc_filter: Optional[LocationFilter],
+        logs: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        - SUBWAY 모드: subway_route_planner 기반 전국 지하철 그래프 최적화
+        - 그 외: 기존 route_planner_module 경로 계획 사용
+        """
+        if not bakeries:
+            return []
+
+        if transport_mode != TransportMode.SUBWAY:
+            return self._plan_route(
+                bakeries=bakeries,
+                transport_mode=transport_mode,
+                loc_filter=loc_filter,
+            )
+
+        subway_json = resolve_subway_json_path()
+        start_lat, start_lng = self._resolve_route_start_point(loc_filter)
+
+        try:
+            ordered_bakeries, route_steps = optimize_transit_bakery_route(
+                ranked_bakeries=bakeries,
+                subway_json_path=subway_json,
+                start_lat=start_lat,
+                start_lng=start_lng,
+                score_key="final_score",
+                max_walk_min=15.0,
+                max_leg_min=20.0,
+                max_results=min(len(bakeries), 10),
+            )
+
+            enriched = self._apply_subway_route_steps(ordered_bakeries, route_steps)
+
+            if logs is not None:
+                logs.append(
+                    f"🚇 전국 지하철 그래프 기반 경로 계산: {len(route_steps)}개 스텝 / 시작좌표={'있음' if start_lat and start_lng else '없음'}"
+                )
+
+            logger.info(
+                "[SubwayRoute] ordered=%d steps=%d start=(%s,%s)",
+                len(ordered_bakeries),
+                len(route_steps),
+                start_lat,
+                start_lng,
+            )
+            return enriched
+
+        except Exception:
+            logger.exception("subway route optimization failed")
+            if logs is not None:
+                logs.append("⚠️ 지하철 경로 최적화 실패 → 기존 일반 경로 계획으로 fallback")
+            return self._plan_route(
+                bakeries=bakeries,
+                transport_mode=transport_mode,
+                loc_filter=loc_filter,
+            )
 
     def _plan_route(
         self,
@@ -612,7 +745,9 @@ class BakeryExpertRAG:
             depart_time_min = bakery.get("_depart_time_min")
             wait_min = self._safe_int(bakery.get("_expected_wait_min"), 0)
             stay_min = self._safe_int(bakery.get("_stay_min"), 0)
-            walk_min = self._safe_int(round(self._safe_float(bakery.get("_route_walk_min"), 0.0)))
+            walk_min = self._safe_int(
+                round(self._safe_float(bakery.get("_route_walk_min"), 0.0))
+            )
             transfer_count = self._safe_int(bakery.get("_route_transfer_count"), 0)
 
             nearest_station = (
@@ -628,6 +763,8 @@ class BakeryExpertRAG:
             item = {
                 "id": str(bakery_id) if bakery_id is not None else None,
                 "bakeryId": str(bakery_id) if bakery_id is not None else None,
+                "bakery_id": str(bakery_id) if bakery_id is not None else None,
+
                 "name": str(name).strip(),
                 "slug": str(slug).strip() if slug else None,
 
@@ -639,8 +776,12 @@ class BakeryExpertRAG:
                 "roadAddress": road_address,
                 "jibunAddress": jibun_address,
 
-                "latitude": latitude if latitude is not None else None,
-                "longitude": longitude if longitude is not None else None,
+                "latitude": latitude,
+                "longitude": longitude,
+                "lat": latitude,
+                "lon": longitude,
+                "lng": longitude,   # 프론트 호환용
+                "lot": longitude,   # 사용하신 lot 표기 대응용
 
                 "rating": round(rating, 2),
                 "reviewCount": review_count,
@@ -1006,14 +1147,15 @@ class BakeryExpertRAG:
         ranked_bakeries_only = [bakery for bakery, _score in ranked_list]
         logs.append(f"🏅 랭킹 후 후보 수: {len(ranked_bakeries_only)}개")
         logger.info("[AfterRank] count=%d", len(ranked_bakeries_only))
-
+        
         route_planned_bakeries: List[Dict[str, Any]] = list(ranked_bakeries_only)
 
         if route_planned_bakeries:
-            route_planned_bakeries = self._plan_route(
+            route_planned_bakeries = self._plan_route_with_subway_support(
                 bakeries=route_planned_bakeries,
                 transport_mode=transport_mode,
                 loc_filter=loc_filter,
+                logs=logs,
             )
 
         logs.append(f"🛣️ 경로 최적화 후 후보 수: {len(route_planned_bakeries)}개")
@@ -1310,6 +1452,11 @@ class BakeryExpertRAG:
                 or bakery.get("slug_en")
                 or f"빵집 {idx}"
             )
+            bakery_id = (
+                bakery.get("bakery_id")
+                or bakery.get("id")
+                or bakery.get("_doc_id")
+            )
             lines.append(self._format_single_route_line(bakery, idx, transport_mode))
             lines.append("==================================================")
             lines.append(f"🥖 추천 {idx}: {name}")
@@ -1318,6 +1465,8 @@ class BakeryExpertRAG:
             review_count = self._safe_int(bakery.get("review_count"), 0)
             popularity = compute_popularity_score(bakery, self.review_stats_cache)
 
+            if bakery_id is not None:
+                lines.append(f"🆔 bakery_id: {bakery_id}")
             lines.append(f"⭐ 통합 평점: {rating:.2f} / 5.00")
             lines.append(f"🧾 리뷰 규모: {review_count}개")
             lines.append(f"🔥 인기도 점수: {popularity:.2f} / 10.00")
@@ -1328,6 +1477,7 @@ class BakeryExpertRAG:
 
             lat, lon = self._extract_bakery_lat_lon(bakery)
             if lat and lon:
+                lines.append(f"📍 좌표: lat={lat}, lon={lon}")
                 place_url = build_kakao_place_url(name, lat, lon)
                 lines.append(f"🔗 카카오맵 링크: {place_url}")
 

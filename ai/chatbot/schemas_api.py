@@ -1,6 +1,6 @@
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class KeywordRequest(BaseModel):
@@ -15,40 +15,64 @@ class KeywordRequest(BaseModel):
 
 
 class RecommendedBakeryItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     id: Optional[str] = None
+
     bakeryId: Optional[str] = None
+    bakery_id: Optional[str] = None
+
     name: Optional[str] = None
     slug: Optional[str] = None
 
     city: Optional[str] = None
     district: Optional[str] = None
     dong: Optional[str] = None
+    region: Optional[str] = None
 
     address: Optional[str] = None
     roadAddress: Optional[str] = None
+    road_address: Optional[str] = None
     jibunAddress: Optional[str] = None
+    jibun_address: Optional[str] = None
 
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    lng: Optional[float] = None
 
     rating: Optional[float] = None
     reviewCount: Optional[int] = None
+    review_count: Optional[int] = None
     popularityScore: Optional[float] = None
+    popularity_score: Optional[float] = None
 
     routeOrder: Optional[int] = None
+    route_order: Optional[int] = None
     arrivalTime: Optional[str] = None
+    arrival_time: Optional[str] = None
     nextDepartureTime: Optional[str] = None
+    next_departure_time: Optional[str] = None
 
     waitingPrediction: Optional[int] = None
+    waiting_prediction: Optional[int] = None
     waitMinutes: Optional[int] = None
+    wait_minutes: Optional[int] = None
     stayMinutes: Optional[int] = None
+    stay_minutes: Optional[int] = None
 
     stationName: Optional[str] = None
+    station_name: Optional[str] = None
     stationWalkMinutes: Optional[int] = None
+    station_walk_minutes: Optional[int] = None
     transferCount: Optional[int] = None
+    transfer_count: Optional[int] = None
 
     transportMode: Optional[str] = None
+    transport_mode: Optional[str] = None
     kakaoMapUrl: Optional[str] = None
+    kakao_map_url: Optional[str] = None
 
     keywords: List[str] = Field(default_factory=list)
 

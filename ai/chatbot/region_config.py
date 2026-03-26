@@ -1,224 +1,405 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 BASE_DIR = Path(__file__).resolve().parent
 REGION_DATA_PATH = BASE_DIR / "region_data.json"
 
-
-def _safe_str(value: Any) -> str:
-    return str(value or "").strip()
-
-
-def _load_region_data() -> Dict[str, Any]:
-    if not REGION_DATA_PATH.exists():
-        raise FileNotFoundError(f"region_data.json not found: {REGION_DATA_PATH}")
-
-    with REGION_DATA_PATH.open("r", encoding="utf-8") as f:
-        return json.load(f)
-
-
-_REGION_DATA = _load_region_data()
-
-REGION_ALIAS_MAP: Dict[str, str] = _REGION_DATA.get("region_alias_map", {})
-REGION_CITY_MAP: Dict[str, List[str]] = _REGION_DATA.get("region_city_map", {})
-CITY_DISTRICT_MAP: Dict[str, List[str]] = _REGION_DATA.get("city_district_map", {})
-CITY_ALIAS_MAP: Dict[str, str] = _REGION_DATA.get("city_alias_map", {})
-DISTRICT_ALIAS_MAP: Dict[str, str] = _REGION_DATA.get("district_alias_map", {})
-DISTRICT_TO_CITY_MAP: Dict[str, str] = _REGION_DATA.get("district_to_city_map", {})
-
-# 하위 호환용: 기존 코드에서 REGION_DISTRICT_MAP 사용 중이므로 유지
-REGION_DISTRICT_MAP: Dict[str, List[str]] = REGION_CITY_MAP
-
-ALL_REGIONS: List[str] = list(REGION_CITY_MAP.keys())
-ALL_CITIES: List[str] = list(CITY_DISTRICT_MAP.keys())
-
-# alias -> canonical city
-for region in ALL_REGIONS:
-    CITY_ALIAS_MAP.setdefault(region, region)
-
-for city in ALL_CITIES:
-    CITY_ALIAS_MAP.setdefault(city, city)
-
-# alias -> canonical district
-for city, districts in CITY_DISTRICT_MAP.items():
-    for district in districts:
-        DISTRICT_ALIAS_MAP.setdefault(district, district)
-
-# region -> city 역매핑
-CITY_TO_REGION_MAP: Dict[str, str] = {}
-for region, cities in REGION_CITY_MAP.items():
-    for city in cities:
-        CITY_TO_REGION_MAP[city] = region
-
-# district_to_city_map 보정
-for city, districts in CITY_DISTRICT_MAP.items():
-    for district in districts:
-        DISTRICT_TO_CITY_MAP.setdefault(district, city)
-
-# 기존 location_module 하위 호환용
-DISTRICT_TO_CITIES: Dict[str, List[str]] = {}
-for district, city in DISTRICT_TO_CITY_MAP.items():
-    DISTRICT_TO_CITIES.setdefault(district, []).append(city)
-
-ALL_DISTRICT_CANDIDATES: List[str] = sorted(
-    DISTRICT_TO_CITY_MAP.keys(),
-    key=len,
-    reverse=True,
-)
-
-ALL_CITY_CANDIDATES: List[str] = sorted(
-    set(ALL_REGIONS) | set(ALL_CITIES) | set(CITY_ALIAS_MAP.keys()),
-    key=len,
-    reverse=True,
-)
-
-ALL_REGION_CANDIDATES: List[str] = sorted(
-    set(ALL_REGIONS) | set(REGION_ALIAS_MAP.keys()),
-    key=len,
-    reverse=True,
-)
-
-CITY_PATTERN = re.compile(
-    "|".join(re.escape(x) for x in ALL_CITY_CANDIDATES if x),
-)
-DISTRICT_PATTERN = re.compile(
-    "|".join(re.escape(x) for x in ALL_DISTRICT_CANDIDATES if x),
+# 접미사 제거용
+ADMIN_SUFFIXES: Tuple[str, ...] = (
+    "특별자치도",
+    "특별자치시",
+    "특별시",
+    "광역시",
+    "자치시",
+    "자치도",
+    "출장소",
+    "시",
+    "군",
+    "구",
+    "읍",
+    "면",
+    "동",
+    "리",
 )
 
 
-def normalize_region_name(value: Optional[str]) -> Optional[str]:
-    raw = _safe_str(value)
-    if not raw:
+def _clean_text(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _strip_admin_suffix(name: str) -> str:
+    text = _clean_text(name)
+    if not text:
+        return text
+
+    for suffix in ADMIN_SUFFIXES:
+        if text.endswith(suffix) and len(text) > len(suffix):
+            return text[: -len(suffix)]
+    return text
+
+
+def _put_alias(alias_map: Dict[str, str], alias: str, canonical: str) -> None:
+    alias = _clean_text(alias)
+    canonical = _clean_text(canonical)
+    if not alias or not canonical:
+        return
+    alias_map.setdefault(alias, canonical)
+
+
+def _expand_single_alias_map(seed_map: Dict[str, str]) -> Dict[str, str]:
+    """
+    예)
+    강릉시 -> 강릉시
+    강릉   -> 강릉시
+    대전광역시 -> 대전
+    대전 -> 대전
+    """
+    result: Dict[str, str] = {}
+
+    for raw_alias, canonical in (seed_map or {}).items():
+        raw_alias = _clean_text(raw_alias)
+        canonical = _clean_text(canonical)
+        if not raw_alias or not canonical:
+            continue
+
+        _put_alias(result, raw_alias, canonical)
+        _put_alias(result, _strip_admin_suffix(raw_alias), canonical)
+        _put_alias(result, canonical, canonical)
+        _put_alias(result, _strip_admin_suffix(canonical), canonical)
+
+    return result
+
+
+def _expand_multi_alias_map(seed_map: Dict[str, List[str]]) -> Dict[str, List[str]]:
+    """
+    모호한 별칭 처리를 위한 멀티 alias map.
+    예)
+    성산 -> [성산구, 성산읍]
+    """
+    result: Dict[str, List[str]] = {}
+
+    for raw_alias, canonicals in (seed_map or {}).items():
+        raw_alias = _clean_text(raw_alias)
+        if not raw_alias:
+            continue
+
+        cleaned_canonicals = []
+        for item in canonicals or []:
+            item = _clean_text(item)
+            if item:
+                cleaned_canonicals.append(item)
+
+        if not cleaned_canonicals:
+            continue
+
+        candidate_aliases = {
+            raw_alias,
+            _strip_admin_suffix(raw_alias),
+        }
+
+        for canonical in cleaned_canonicals:
+            candidate_aliases.add(canonical)
+            candidate_aliases.add(_strip_admin_suffix(canonical))
+
+        for alias in candidate_aliases:
+            alias = _clean_text(alias)
+            if not alias:
+                continue
+            bucket = result.setdefault(alias, [])
+            for canonical in cleaned_canonicals:
+                if canonical not in bucket:
+                    bucket.append(canonical)
+
+    return result
+
+
+def _build_region_alias_map(
+    region_alias_map: Dict[str, str],
+    region_city_map: Dict[str, List[str]],
+) -> Dict[str, str]:
+    merged: Dict[str, str] = dict(region_alias_map or {})
+
+    for region in (region_city_map or {}).keys():
+        region = _clean_text(region)
+        if not region:
+            continue
+        merged.setdefault(region, region)
+        merged.setdefault(_strip_admin_suffix(region), region)
+
+    return _expand_single_alias_map(merged)
+
+
+def _build_city_alias_map(
+    region_city_map: Dict[str, List[str]],
+    seed_city_alias_map: Dict[str, str],
+) -> Dict[str, str]:
+    merged: Dict[str, str] = dict(seed_city_alias_map or {})
+
+    for region, cities in (region_city_map or {}).items():
+        region = _clean_text(region)
+
+        # 광역시는 city처럼도 많이 들어오므로 region 자체도 city alias로 허용
+        if region:
+            merged.setdefault(region, region)
+            merged.setdefault(_strip_admin_suffix(region), region)
+
+        for city in cities or []:
+            city = _clean_text(city)
+            if not city:
+                continue
+            merged.setdefault(city, city)
+            merged.setdefault(_strip_admin_suffix(city), city)
+
+    return _expand_single_alias_map(merged)
+
+
+def _build_district_alias_maps(
+    city_district_map: Dict[str, List[str]],
+    seed_district_alias_map: Dict[str, str],
+) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
+    """
+    1) district_alias_map: 단일 후보만 있는 경우 빠른 매핑
+    2) district_alias_multi_map: 모호한 별칭(예: 성산) 처리
+    """
+    alias_candidates: Dict[str, Set[str]] = {}
+
+    def add_candidate(alias: str, canonical: str) -> None:
+        alias = _clean_text(alias)
+        canonical = _clean_text(canonical)
+        if not alias or not canonical:
+            return
+        alias_candidates.setdefault(alias, set()).add(canonical)
+
+    for raw_alias, canonical in (seed_district_alias_map or {}).items():
+        raw_alias = _clean_text(raw_alias)
+        canonical = _clean_text(canonical)
+        if not raw_alias or not canonical:
+            continue
+
+        for alias in {
+            raw_alias,
+            _strip_admin_suffix(raw_alias),
+            canonical,
+            _strip_admin_suffix(canonical),
+        }:
+            add_candidate(alias, canonical)
+
+    for _, districts in (city_district_map or {}).items():
+        for district in districts or []:
+            district = _clean_text(district)
+            if not district:
+                continue
+
+            for alias in {
+                district,
+                _strip_admin_suffix(district),
+            }:
+                add_candidate(alias, district)
+
+    single_map: Dict[str, str] = {}
+    multi_seed: Dict[str, List[str]] = {}
+
+    for alias, canonical_set in alias_candidates.items():
+        canonicals = sorted(canonical_set)
+        if len(canonicals) == 1:
+            single_map[alias] = canonicals[0]
+        else:
+            multi_seed[alias] = canonicals
+
+    multi_map = _expand_multi_alias_map(multi_seed)
+    return single_map, multi_map
+
+
+def _build_city_to_region_map(region_city_map: Dict[str, List[str]]) -> Dict[str, str]:
+    result: Dict[str, str] = {}
+
+    for region, cities in (region_city_map or {}).items():
+        region = _clean_text(region)
+        if not region:
+            continue
+
+        # 광역시/특별시 계열은 자기 자신도 city처럼 쓰일 수 있음
+        result.setdefault(region, region)
+
+        for city in cities or []:
+            city = _clean_text(city)
+            if city:
+                result[city] = region
+
+    return result
+
+
+def _build_district_to_city_map(
+    city_district_map: Dict[str, List[str]],
+    seed_district_to_city_map: Dict[str, str],
+) -> Dict[str, str]:
+    result: Dict[str, str] = dict(seed_district_to_city_map or {})
+
+    for city, districts in (city_district_map or {}).items():
+        city = _clean_text(city)
+        if not city:
+            continue
+
+        for district in districts or []:
+            district = _clean_text(district)
+            if district and district not in result:
+                result[district] = city
+
+    return result
+
+
+def load_region_config(path: Path = REGION_DATA_PATH) -> Dict[str, Any]:
+    with open(path, "r", encoding="utf-8") as f:
+        raw = json.load(f)
+
+    region_city_map: Dict[str, List[str]] = raw.get("region_city_map", {}) or {}
+    city_district_map: Dict[str, List[str]] = raw.get("city_district_map", {}) or {}
+
+    region_alias_map = _build_region_alias_map(
+        raw.get("region_alias_map", {}) or {},
+        region_city_map,
+    )
+
+    city_alias_map = _build_city_alias_map(
+        region_city_map,
+        raw.get("city_alias_map", {}) or {},
+    )
+
+    district_alias_map, district_alias_multi_map = _build_district_alias_maps(
+        city_district_map,
+        raw.get("district_alias_map", {}) or {},
+    )
+
+    city_to_region_map = _build_city_to_region_map(region_city_map)
+    district_to_city_map = _build_district_to_city_map(
+        city_district_map,
+        raw.get("district_to_city_map", {}) or {},
+    )
+
+    return {
+        "region_alias_map": region_alias_map,
+        "region_city_map": region_city_map,
+        "city_district_map": city_district_map,
+        "city_alias_map": city_alias_map,
+        "district_alias_map": district_alias_map,
+        "district_alias_multi_map": district_alias_multi_map,
+        "district_to_city_map": district_to_city_map,
+        "city_to_region_map": city_to_region_map,
+    }
+
+
+REGION_CONFIG = load_region_config()
+
+REGION_ALIAS_MAP: Dict[str, str] = REGION_CONFIG["region_alias_map"]
+REGION_CITY_MAP: Dict[str, List[str]] = REGION_CONFIG["region_city_map"]
+CITY_DISTRICT_MAP: Dict[str, List[str]] = REGION_CONFIG["city_district_map"]
+CITY_ALIAS_MAP: Dict[str, str] = REGION_CONFIG["city_alias_map"]
+DISTRICT_ALIAS_MAP: Dict[str, str] = REGION_CONFIG["district_alias_map"]
+DISTRICT_ALIAS_MULTI_MAP: Dict[str, List[str]] = REGION_CONFIG["district_alias_multi_map"]
+DISTRICT_TO_CITY_MAP: Dict[str, str] = REGION_CONFIG["district_to_city_map"]
+CITY_TO_REGION_MAP: Dict[str, str] = REGION_CONFIG["city_to_region_map"]
+
+
+def normalize_region(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    value = _clean_text(value)
+    return REGION_ALIAS_MAP.get(value) or REGION_ALIAS_MAP.get(_strip_admin_suffix(value))
+
+
+def normalize_city(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    value = _clean_text(value)
+    return CITY_ALIAS_MAP.get(value) or CITY_ALIAS_MAP.get(_strip_admin_suffix(value))
+
+
+def normalize_district(
+    value: Optional[str],
+    city: Optional[str] = None,
+) -> Optional[str]:
+    if not value:
         return None
 
-    if raw in REGION_ALIAS_MAP:
-        return REGION_ALIAS_MAP[raw]
+    value = _clean_text(value)
 
-    if raw in REGION_CITY_MAP:
-        return raw
+    # 단일 매핑 먼저
+    direct = DISTRICT_ALIAS_MAP.get(value) or DISTRICT_ALIAS_MAP.get(_strip_admin_suffix(value))
+    if direct:
+        return direct
 
-    return None
-
-
-def normalize_city_name(value: Optional[str]) -> Optional[str]:
-    raw = _safe_str(value)
-    if not raw:
+    # 모호한 별칭은 city 문맥으로 해소
+    candidates = DISTRICT_ALIAS_MULTI_MAP.get(value) or DISTRICT_ALIAS_MULTI_MAP.get(_strip_admin_suffix(value))
+    if not candidates:
         return None
 
-    if raw in CITY_ALIAS_MAP:
-        return CITY_ALIAS_MAP[raw]
+    normalized_city = normalize_city(city) if city else None
+    if normalized_city:
+        for candidate in candidates:
+            if DISTRICT_TO_CITY_MAP.get(candidate) == normalized_city:
+                return candidate
 
-    if raw in CITY_TO_REGION_MAP:
-        return raw
-
-    # region이 city처럼 들어오는 케이스 허용 (서울, 대전, 부산 등)
-    if raw in REGION_CITY_MAP:
-        return raw
-
-    return None
+    return candidates[0]
 
 
-def normalize_district_name(value: Optional[str]) -> Optional[str]:
-    raw = _safe_str(value)
-    if not raw:
+def infer_city_from_district(district: Optional[str]) -> Optional[str]:
+    normalized_district = normalize_district(district)
+    if not normalized_district:
+        return None
+    return DISTRICT_TO_CITY_MAP.get(normalized_district)
+
+
+def infer_region_from_city(city: Optional[str]) -> Optional[str]:
+    normalized_city = normalize_city(city)
+    if not normalized_city:
         return None
 
-    if raw in DISTRICT_ALIAS_MAP:
-        return DISTRICT_ALIAS_MAP[raw]
+    # 광역시/특별시는 자기 자신이 region인 경우가 많음
+    if normalized_city in REGION_CITY_MAP:
+        return normalized_city
 
-    if raw in DISTRICT_TO_CITY_MAP:
-        return raw
-
-    return None
+    return CITY_TO_REGION_MAP.get(normalized_city)
 
 
-def get_region_of_city(city: Optional[str]) -> Optional[str]:
-    city = normalize_city_name(city)
-    if not city:
-        return None
-
-    if city in CITY_TO_REGION_MAP:
-        return CITY_TO_REGION_MAP[city]
-
-    if city in REGION_CITY_MAP:
-        return city
-
-    return None
-
-
-def get_city_of_district(district: Optional[str]) -> Optional[str]:
-    district = normalize_district_name(district)
-    if not district:
-        return None
-    return DISTRICT_TO_CITY_MAP.get(district)
-
-
-def get_region_of_district(district: Optional[str]) -> Optional[str]:
-    city = get_city_of_district(district)
-    return get_region_of_city(city)
-
-
-def get_districts_of_city(city: Optional[str]) -> List[str]:
-    city = normalize_city_name(city)
-    if not city:
-        return []
-    return list(CITY_DISTRICT_MAP.get(city, []))
-
-
-def is_city_in_region(city: Optional[str], region: Optional[str]) -> bool:
-    city = normalize_city_name(city)
-    region = normalize_region_name(region)
-    if not city or not region:
-        return False
-    return get_region_of_city(city) == region
-
-
-def is_district_in_city(district: Optional[str], city: Optional[str]) -> bool:
-    district = normalize_district_name(district)
-    city = normalize_city_name(city)
-    if not district or not city:
-        return False
-    return get_city_of_district(district) == city
-
-
-def resolve_admin_area(
+def normalize_admin_pair(
     region: Optional[str] = None,
     city: Optional[str] = None,
     district: Optional[str] = None,
-) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    """
-    입력된 region/city/district를 상호 보정해 canonical 형태로 반환.
-    반환 순서: (region, city, district)
-    """
-    norm_region = normalize_region_name(region)
-    norm_city = normalize_city_name(city)
-    norm_district = normalize_district_name(district)
+) -> Dict[str, Optional[str]]:
+    nr = normalize_region(region)
+    nc = normalize_city(city)
+    nd = normalize_district(district, city=nc)
 
-    if norm_district and not norm_city:
-        norm_city = get_city_of_district(norm_district)
+    if nd and not nc:
+        nc = infer_city_from_district(nd)
 
-    if norm_city and not norm_region:
-        norm_region = get_region_of_city(norm_city)
+    if nc and not nr:
+        nr = infer_region_from_city(nc)
 
-    if norm_region and norm_city and not is_city_in_region(norm_city, norm_region):
-        # region과 city가 충돌하면 city 기준으로 region 보정
-        norm_region = get_region_of_city(norm_city)
+    if nr and not nc and nr in REGION_CITY_MAP:
+        # "서울", "대전" 같은 광역 단위는 city처럼도 사용 가능
+        nc = nr
 
-    if norm_city and norm_district and not is_district_in_city(norm_district, norm_city):
-        # city와 district가 충돌하면 district 기준으로 city/region 보정
-        norm_city = get_city_of_district(norm_district)
-        norm_region = get_region_of_city(norm_city)
-
-    return norm_region, norm_city, norm_district
+    return {
+        "region": nr,
+        "city": nc,
+        "district": nd,
+    }
 
 
-def iter_all_city_tokens() -> List[str]:
-    return list(ALL_CITY_CANDIDATES)
+def get_all_region_tokens() -> List[str]:
+    return sorted(REGION_ALIAS_MAP.keys(), key=len, reverse=True)
 
 
-def iter_all_district_tokens() -> List[str]:
-    return list(ALL_DISTRICT_CANDIDATES)
+def get_all_city_tokens() -> List[str]:
+    return sorted(CITY_ALIAS_MAP.keys(), key=len, reverse=True)
+
+
+def get_all_district_tokens() -> List[str]:
+    tokens = set(DISTRICT_ALIAS_MAP.keys()) | set(DISTRICT_ALIAS_MULTI_MAP.keys())
+    return sorted(tokens, key=len, reverse=True)

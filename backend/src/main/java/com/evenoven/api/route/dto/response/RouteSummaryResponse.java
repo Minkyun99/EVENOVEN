@@ -38,6 +38,12 @@ public record RouteSummaryResponse(
         Long ownerUserId,
 
         @Schema(
+                description = "작성자 닉네임",
+                example = "빵순이"
+        )
+        String ownerNickname,
+
+        @Schema(
                 description = "생성 시간",
                 example = "2026-03-23T10:00:00"
         )

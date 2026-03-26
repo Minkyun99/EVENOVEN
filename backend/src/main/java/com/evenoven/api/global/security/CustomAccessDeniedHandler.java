@@ -1,7 +1,7 @@
 package com.evenoven.api.global.security;
 
 import com.evenoven.api.global.error.ErrorCode;
-import com.evenoven.api.global.response.ErrorResponse;
+import com.evenoven.api.global.response.ApiResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,7 +31,7 @@ public class CustomAccessDeniedHandler implements AccessDeniedHandler {
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
 
-        ErrorResponse errorResponse = ErrorResponse.of(ErrorCode.AUTH_FORBIDDEN);
+        ApiResponse<Void> errorResponse = ApiResponse.error(ErrorCode.AUTH_FORBIDDEN.getCode(), ErrorCode.AUTH_FORBIDDEN.getMessage());
         response.getWriter().write(objectMapper.writeValueAsString(errorResponse));
     }
 
