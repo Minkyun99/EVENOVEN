@@ -186,7 +186,7 @@ def generate_search_queries(
 
     # 1) 위치 + 디저트/빵집 기본 쿼리
     if loc_prefix:
-        queries.append(f"{loc_prefix} 디저트 빵집 베이커리")
+        queries.append(f"{loc_prefix} 유명한 빵집 베이커리")
         if menu_keywords:
             queries.append(f"{loc_prefix} {' '.join(menu_keywords)} 맛집 빵집 베이커리")
 
@@ -194,7 +194,7 @@ def generate_search_queries(
     if menu_keywords:
         mk_text = " ".join(menu_keywords)
         queries.append(f"{mk_text} 맛집 빵집 베이커리")
-        queries.append(f"{mk_text} 겉바속촉 촉촉한 구움과자 전문 빵집")
+        queries.append(f"{mk_text} 전문 유명 빵집")
 
     # 3) 빵지순례/대표 코스 의도일 때
     if intent_flags.get("is_flagship_tour"):

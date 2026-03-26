@@ -4,6 +4,7 @@ import com.evenoven.api.chat.entity.ChatSession;
 import com.evenoven.api.chat.entity.ChatSessionStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,5 +24,8 @@ public interface ChatSessionRepository extends JpaRepository<ChatSession, UUID> 
 
     // 비회원 세션 검증 + 조회 (비로그인 상태에서 특정 채팅방 접근할 때, 비회원도 세션 탈취 못하게 막는 장치)
     Optional<ChatSession> findByIdAndGuestSessionKey(UUID sessionId, UUID guestSessionKey);
+
+    // 회원 탈퇴 시 해당 유저의 모든 채팅 세션 조회
+    List<ChatSession> findAllByUser_Id(Long userId);
 
 }

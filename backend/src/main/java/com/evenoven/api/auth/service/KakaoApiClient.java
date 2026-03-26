@@ -35,6 +35,9 @@ public class KakaoApiClient {
     @Value("${kakao.user-info-uri}")
     private String userInfoUri;
 
+    @Value("${kakao.admin-key}")
+    private String adminKey;
+
     public KakaoTokenResponse getToken(String code) {
         // 인가코드(code) 받아서  토큰 받아오는 api
         MultiValueMap<String, String> formData = new LinkedMultiValueMap<>();
@@ -58,6 +61,20 @@ public class KakaoApiClient {
                 .header("Authorization", "Bearer " + accessToken)
                 .retrieve()
                 .body(KakaoUserInfoResponse.class);
+    }
+
+    public void unlinkUser(String kakaoUserId) {
+        MultiValueMap<String, String> formData = new LinkedMultiValueMap<>();
+        formData.add("target_id_type", "user_id");
+        formData.add("target_id", kakaoUserId);
+
+        restClient.post()
+                .uri("https://kapi.kakao.com/v1/user/unlink")
+                .header("Authorization", "KakaoAK " + adminKey)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body(formData)
+                .retrieve()
+                .toBodilessEntity();
     }
 
 }

@@ -14,7 +14,7 @@ from location_module import (
     filter_bakeries_by_location,
 )
 from schemas import DateTimeConstraint, LocationFilter, TransportMode
-from time_module import build_business_hours_index, is_available_in_period
+from time_module import build_business_hours_index, is_available_in_period, get_trip_days
 from ranking_module import (
     KNOWN_FLAGSHIP_NAMES,
     build_review_stats_cache,
@@ -22,22 +22,17 @@ from ranking_module import (
 )
 from ranking_utils import (
     _safe_rating,
-    estimate_transit_time_minutes,
-    estimate_walk_time_minutes,
-    haversine_distance_km,
     rank_bakeries,
 )
 
+from route_planner_module import (
+    DEFAULT_ROUTE_POLICY,
+    plan_bakery_route,
+    resolve_subway_json_path,
+)
+from visit_scheduler_module import schedule_bakery_visits
+
 logger = logging.getLogger("evenoven.ai.bakery_rag_chatbot")
-
-try:
-    from subway_route_planner import optimize_transit_bakery_route
-
-    _SUBWAY_PLANNER_AVAILABLE = True
-except ImportError:
-    _SUBWAY_PLANNER_AVAILABLE = False
-    logger.warning("subway_route_planner 모듈을 찾을 수 없습니다. 기본 greedy 순서를 사용합니다.")
-
 
 DEFAULT_BASE_KEYWORDS_PATH = (
     r"C:\Users\SSAFY\Desktop\특화pjt\evenoven\keyword_model_server\artifacts\keywords\base_keywords.json"
@@ -90,19 +85,31 @@ class BakeryExpertRAG:
         self.vector_store = PGVectorStore(self.pgvector_config)
         self._embedding_client = self._build_optional_embedding_client()
 
+        self.lazy_load_bakeries_on_startup = os.getenv(
+            "LAZY_LOAD_BAKERIES_ON_STARTUP", "true"
+        ).strip().lower() in {"1", "true", "y", "yes", "on"}
+        self.bakeries: List[Dict[str, Any]] = []
+        self.business_hours_index: Dict[str, Any] = {}
+        self.review_stats_cache: Dict[str, Any] = {}
+        self._runtime_indexes_loaded = False
+        self._runtime_indexes_loading = False
+
         self.vector_store.ensure_extension()
-        self.bakeries: List[Dict[str, Any]] = self.vector_store.load_bakeries()
 
-        annotate_admin_areas(self.bakeries, debug=False)
-        self.business_hours_index = build_business_hours_index(self.bakeries)
-        self.review_stats_cache = build_review_stats_cache(self.bakeries)
-
-        logger.info(
-            "BakeryExpertRAG initialized | bakeries=%s | menu_keywords=%s | pg_table=%s",
-            len(self.bakeries),
-            len(self.menu_keywords_set),
-            self.pgvector_config.table,
-        )
+        if self.lazy_load_bakeries_on_startup:
+            logger.info(
+                "BakeryExpertRAG initialized in lazy mode | bakeries=deferred | menu_keywords=%s | pg_table=%s",
+                len(self.menu_keywords_set),
+                self.pgvector_config.table,
+            )
+        else:
+            loaded_count = self.reload_bakeries_from_source(force=True)
+            logger.info(
+                "BakeryExpertRAG initialized | bakeries=%s | menu_keywords=%s | pg_table=%s",
+                loaded_count,
+                len(self.menu_keywords_set),
+                self.pgvector_config.table,
+            )
 
     # =========================================================
     # Request parsing bridge
@@ -119,12 +126,16 @@ class BakeryExpertRAG:
             menu_keywords_set=self.menu_keywords_set,
         )
 
-        for log in ctx.logs:
-            print(log)
-
-        print(f"🧩 effective_query: {ctx.effective_query}")
-        print(f"🧩 keyword_dict: {ctx.keyword_dict}")
-        print(f"🧩 search_queries: {ctx.search_queries}")
+        logger.info(
+            "[RequestContext]\n%s",
+            "\n".join(ctx.logs),
+        )
+        logger.info(
+            "[RequestContext] effective_query=%s | loc_filter=%s | search_queries=%s",
+            ctx.effective_query,
+            ctx.loc_filter,
+            ctx.search_queries,
+        )
 
         return ctx
 
@@ -220,116 +231,43 @@ class BakeryExpertRAG:
             logger.exception("failed to load base keywords")
             return default
 
-    def _parse_bakery_document(
-        self,
-        doc: Optional[str],
-        meta: Optional[Dict[str, Any]],
-    ) -> Dict[str, Any]:
-        bakery: Dict[str, Any] = {}
-
-        if doc:
-            try:
-                parsed = json.loads(doc)
-                if isinstance(parsed, dict):
-                    bakery.update(parsed)
-            except Exception:
-                bakery["document"] = doc
-
-        if meta and isinstance(meta, dict):
-            for k, v in meta.items():
-                if k not in bakery or bakery.get(k) in (None, "", [], {}):
-                    bakery[k] = v
-
-        if "name" not in bakery:
-            bakery["name"] = (
-                bakery.get("bakery_name")
-                or bakery.get("slug")
-                or bakery.get("slug_en")
-                or bakery.get("slug_ko")
-                or "이름 없는 빵집"
-            )
-
-        if "review_keywords" not in bakery or not isinstance(
-            bakery.get("review_keywords"),
-            list,
-        ):
-            bakery["review_keywords"] = []
-
-        if "keyword_details" not in bakery or not isinstance(
-            bakery.get("keyword_details"),
-            dict,
-        ):
-            bakery["keyword_details"] = {"final_keywords": []}
-
-        return bakery
-
     def reload_base_keywords_from_source(self) -> int:
         self.base_keywords = self._load_base_keywords_from_file()
         self.menu_keywords_set = set(self.base_keywords.get("menu", []))
         return sum(len(v) for v in self.base_keywords.values())
 
-    def reload_bakeries_from_source(self) -> int:
-        self.bakeries = self.vector_store.load_bakeries()
-        annotate_admin_areas(self.bakeries, debug=False)
-        self.business_hours_index = build_business_hours_index(self.bakeries)
-        self.review_stats_cache = build_review_stats_cache(self.bakeries)
-        return len(self.bakeries)
+    def _build_runtime_indexes(self, bakeries: List[Dict[str, Any]]) -> None:
+        annotate_admin_areas(bakeries, debug=False)
+        self.business_hours_index = build_business_hours_index(bakeries)
+        self.review_stats_cache = build_review_stats_cache(bakeries)
 
-    def _build_recommended_bakeries(
-        self,
-        ranked_bakeries: List[Dict[str, Any]],
-    ) -> List[Dict[str, Any]]:
-        results: List[Dict[str, Any]] = []
+    def ensure_runtime_indexes_loaded(self, force: bool = False) -> int:
+        if self._runtime_indexes_loaded and not force:
+            return len(self.bakeries)
 
-        for bakery in ranked_bakeries:
-            bakery_id = (
-                bakery.get("bakery_id")
-                or bakery.get("id")
-                or bakery.get("_doc_id")
-                or bakery.get("bakeryId")
-                or bakery.get("doc_id")
+        if self._runtime_indexes_loading and not force:
+            logger.info("runtime bakery indexes are already loading; using current cache")
+            return len(self.bakeries)
+
+        self._runtime_indexes_loading = True
+        try:
+            started_at = datetime.now()
+            bakeries = self.vector_store.load_bakeries()
+            self._build_runtime_indexes(bakeries)
+            self.bakeries = bakeries
+            self._runtime_indexes_loaded = True
+            elapsed = (datetime.now() - started_at).total_seconds()
+            logger.info(
+                "runtime bakery indexes loaded | bakeries=%s | elapsed=%.2fs",
+                len(self.bakeries),
+                elapsed,
             )
-            slug = (
-                bakery.get("slug")
-                or bakery.get("slug_en")
-                or bakery.get("slug_ko")
-            )
-            name = (
-                bakery.get("name")
-                or bakery.get("bakery_name")
-                or "이름 없는 빵집"
-            )
+            return len(self.bakeries)
+        finally:
+            self._runtime_indexes_loading = False
 
-            latitude = bakery.get("latitude", bakery.get("lat", bakery.get("y")))
-            longitude = bakery.get("longitude", bakery.get("lng", bakery.get("x")))
-
-            item = {
-                "id": str(bakery_id) if bakery_id else None,
-                "bakeryId": str(bakery_id) if bakery_id else None,
-                "name": name,
-                "slug": slug,
-                "district": bakery.get("district") or bakery.get("_district"),
-                "roadAddress": bakery.get("road_address") or bakery.get("roadAddress") or bakery.get("address"),
-                "jibunAddress": bakery.get("jibun_address") or bakery.get("jibunAddress"),
-                "address": bakery.get("address") or bakery.get("road_address") or bakery.get("roadAddress"),
-                "latitude": latitude,
-                "longitude": longitude,
-                "rating": _safe_rating(bakery),
-                "waitingPrediction": int(round(self._safe_float(bakery.get("_expected_wait_min"), 0.0))),
-                "routeOrder": bakery.get("_route_order"),
-                "arrivalTime": self._format_minutes_to_hhmm(
-                    int(round(self._safe_float(bakery.get("_arrival_time_min"), 0.0)))
-                ) if bakery.get("_arrival_time_min") is not None else None,
-                "nextDepartureTime": self._format_minutes_to_hhmm(
-                    int(round(self._safe_float(bakery.get("_depart_time_min"), 0.0)))
-                ) if bakery.get("_depart_time_min") is not None else None,
-                "stationName": bakery.get("_nearest_station_name"),
-                "stationWalkMinutes": int(round(self._safe_float(bakery.get("_route_walk_min"), 0.0))),
-            }
-
-            results.append(item)
-
-        return results
+    def reload_bakeries_from_source(self, force: bool = True) -> int:
+        return self.ensure_runtime_indexes_loaded(force=force)
 
     # =========================================================
     # Embedding / VectorDB
@@ -454,6 +392,7 @@ class BakeryExpertRAG:
         limit_per_query: int = 12,
     ) -> List[Dict[str, Any]]:
         if not queries:
+            self.ensure_runtime_indexes_loaded()
             return list(self.bakeries)
 
         by_key: Dict[str, Dict[str, Any]] = {}
@@ -468,6 +407,7 @@ class BakeryExpertRAG:
                     q,
                     exc_info=True,
                 )
+                self.ensure_runtime_indexes_loaded()
                 return list(self.bakeries)
 
             for bakery in results:
@@ -482,30 +422,22 @@ class BakeryExpertRAG:
         if by_key:
             return list(by_key.values())
 
+        self.ensure_runtime_indexes_loaded()
         return list(self.bakeries)
-
-    def _resolve_subway_json_path(self) -> Optional[str]:
-        env_path = (os.getenv("SUBWAY_TRANSFER_JSON_PATH") or "").strip()
-        if env_path and os.path.exists(env_path):
-            return env_path
-
-        base_dir = os.path.dirname(os.path.abspath(__file__))
-
-        candidates = [
-            os.path.join(base_dir, "subway_transfer_grouped.json"),
-            os.path.join(base_dir, "data", "subway_transfer_grouped.json"),
-        ]
-
-        for path in candidates:
-            if os.path.exists(path):
-                return path
-        return None
 
     def _safe_float(self, value: Any, default: float = 0.0) -> float:
         try:
             if value in (None, "", "None"):
                 return default
             return float(value)
+        except Exception:
+            return default
+
+    def _safe_int(self, value: Any, default: int = 0) -> int:
+        try:
+            if value in (None, "", "None"):
+                return default
+            return int(value)
         except Exception:
             return default
 
@@ -520,262 +452,20 @@ class BakeryExpertRAG:
         )
         return lat, lon
 
-    def _estimate_pair_cost_minutes(
-        self,
-        from_lat: float,
-        from_lon: float,
-        to_lat: float,
-        to_lon: float,
-        transport_mode: TransportMode,
-    ) -> float:
-        dist_km = haversine_distance_km(from_lat, from_lon, to_lat, to_lon)
-
-        if transport_mode == TransportMode.WALK:
-            return estimate_walk_time_minutes(dist_km)
-
-        if transport_mode == TransportMode.CAR:
-            return max(8.0, dist_km * 3.5)
-
-        if transport_mode == TransportMode.BUS:
-            return estimate_transit_time_minutes(dist_km, TransportMode.BUS)
-
-        if transport_mode == TransportMode.SUBWAY:
-            return estimate_transit_time_minutes(dist_km, TransportMode.SUBWAY)
-
-        return estimate_transit_time_minutes(dist_km, TransportMode.TRANSIT_MIXED)
-
-    def _attach_route_meta_from_steps(
-        self,
-        ordered: List[Dict[str, Any]],
-        route_steps: List[Any],
-        transport_mode: TransportMode,
-    ) -> List[Dict[str, Any]]:
-        step_map = {id(step.bakery): step for step in route_steps}
-
-        for index, bakery in enumerate(ordered, start=1):
-            step = step_map.get(id(bakery))
-            bakery["_route_order"] = index
-            bakery["_route_transport_mode"] = (
-                transport_mode.value if hasattr(transport_mode, "value") else str(transport_mode)
-            )
-
-            if not step:
-                continue
-
-            bakery["_route_travel_min"] = round(float(step.travel_from_prev_min), 1)
-            bakery["_route_walk_min"] = round(float(step.walk_to_bakery_min), 1)
-            bakery["_route_transfer_count"] = int(step.transfer_count)
-            bakery["_route_subway_path"] = step.subway_path or []
-            bakery["_route_arrival_time_min"] = round(float(step.arrival_time_min), 1)
-
-            if step.subway_path:
-                bakery["_nearest_station_name"] = step.subway_path[-1]
-
-        return ordered
-
-    def _route_with_subway_graph(
+    def _plan_route(
         self,
         bakeries: List[Dict[str, Any]],
         transport_mode: TransportMode,
-        start_lat: Optional[float],
-        start_lon: Optional[float],
-    ) -> Optional[List[Dict[str, Any]]]:
-        if not _SUBWAY_PLANNER_AVAILABLE:
-            return None
-
-        subway_json = self._resolve_subway_json_path()
-        if not subway_json:
-            logger.warning("[Route] subway_transfer_grouped.json 경로를 찾지 못했습니다.")
-            return None
-
-        try:
-            ordered, route_steps = optimize_transit_bakery_route(
-                ranked_bakeries=bakeries,
-                subway_json_path=subway_json,
-                start_lat=start_lat,
-                start_lng=start_lon,
-                score_key="final_score",
-                max_results=len(bakeries),
-            )
-            ordered = self._attach_route_meta_from_steps(
-                ordered=ordered,
-                route_steps=route_steps,
-                transport_mode=transport_mode,
-            )
-
-            logger.info(
-                "[Route] subway graph routing 완료 | mode=%s | ordered=%s",
-                transport_mode,
-                len(ordered),
-            )
-            return ordered
-
-        except Exception:
-            logger.warning(
-                "[Route] subway graph routing 실패. 좌표 기반 fallback 사용",
-                exc_info=True,
-            )
-            return None
-
-    def _route_with_coordinate_greedy(
-        self,
-        bakeries: List[Dict[str, Any]],
-        transport_mode: TransportMode,
-        start_lat: Optional[float],
-        start_lon: Optional[float],
-    ) -> List[Dict[str, Any]]:
-        if len(bakeries) <= 1:
-            return bakeries
-
-        valid: List[Dict[str, Any]] = []
-        invalid: List[Dict[str, Any]] = []
-
-        for b in bakeries:
-            lat, lon = self._extract_bakery_lat_lon(b)
-            if lat == 0.0 and lon == 0.0:
-                invalid.append(b)
-            else:
-                valid.append(b)
-
-        if not valid:
-            return bakeries
-
-        remaining = list(valid)
-        ordered: List[Dict[str, Any]] = []
-
-        if start_lat is not None and start_lon is not None:
-            best_idx = 0
-            best_cost = float("inf")
-            for idx, bakery in enumerate(remaining):
-                lat, lon = self._extract_bakery_lat_lon(bakery)
-                cost = self._estimate_pair_cost_minutes(
-                    start_lat,
-                    start_lon,
-                    lat,
-                    lon,
-                    transport_mode,
-                )
-                if cost < best_cost:
-                    best_idx = idx
-                    best_cost = cost
-            first = remaining.pop(best_idx)
-            first["_route_travel_min"] = round(best_cost, 1)
-            first["_route_walk_min"] = 0.0
-            first["_route_transfer_count"] = 0
-            first["_route_subway_path"] = []
-            ordered.append(first)
-        else:
-            remaining.sort(
-                key=lambda b: (
-                    -(self._safe_float(b.get("final_score"), 0.0)),
-                    self._safe_float(b.get("review_count"), 0.0) * -1.0,
-                )
-            )
-            first = remaining.pop(0)
-            first["_route_travel_min"] = 0.0
-            first["_route_walk_min"] = 0.0
-            first["_route_transfer_count"] = 0
-            first["_route_subway_path"] = []
-            ordered.append(first)
-
-        while remaining:
-            last = ordered[-1]
-            last_lat, last_lon = self._extract_bakery_lat_lon(last)
-
-            best_idx = 0
-            best_cost = float("inf")
-
-            for idx, bakery in enumerate(remaining):
-                lat, lon = self._extract_bakery_lat_lon(bakery)
-                cost = self._estimate_pair_cost_minutes(
-                    last_lat,
-                    last_lon,
-                    lat,
-                    lon,
-                    transport_mode,
-                )
-
-                score_bonus = self._safe_float(bakery.get("final_score"), 0.0) * 0.15
-                adjusted_cost = cost - score_bonus
-
-                if adjusted_cost < best_cost:
-                    best_cost = adjusted_cost
-                    best_idx = idx
-
-            chosen = remaining.pop(best_idx)
-            raw_cost = self._estimate_pair_cost_minutes(
-                last_lat,
-                last_lon,
-                *self._extract_bakery_lat_lon(chosen),
-                transport_mode,
-            )
-            chosen["_route_travel_min"] = round(raw_cost, 1)
-            chosen["_route_walk_min"] = 0.0
-            chosen["_route_transfer_count"] = 0
-            chosen["_route_subway_path"] = []
-            ordered.append(chosen)
-
-        for i, bakery in enumerate(ordered, start=1):
-            bakery["_route_order"] = i
-            bakery["_route_transport_mode"] = (
-                transport_mode.value if hasattr(transport_mode, "value") else str(transport_mode)
-            )
-
-        if invalid:
-            for b in invalid:
-                b["_route_order"] = len(ordered) + 1
-                b["_route_transport_mode"] = (
-                    transport_mode.value if hasattr(transport_mode, "value") else str(transport_mode)
-                )
-                b["_route_travel_min"] = 0.0
-                b["_route_walk_min"] = 0.0
-                b["_route_transfer_count"] = 0
-                b["_route_subway_path"] = []
-                ordered.append(b)
-
-        logger.info(
-            "[Route] coordinate greedy routing 완료 | mode=%s | ordered=%s",
-            transport_mode,
-            len(ordered),
-        )
-        return ordered
-
-    def _order_bakeries_by_route(
-        self,
-        bakeries: List[Dict[str, Any]],
         loc_filter: Optional[LocationFilter],
-        transport_mode: TransportMode = TransportMode.TRANSIT_MIXED,
-        constraint: Optional[DateTimeConstraint] = None,
-        menu_keywords: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
-        if len(bakeries) <= 1:
-            return bakeries
+        subway_json = resolve_subway_json_path()
 
-        start_lat = getattr(loc_filter, "lat", None) if loc_filter else None
-        start_lon = getattr(loc_filter, "lon", None) if loc_filter else None
-
-        if transport_mode is None:
-            transport_mode = TransportMode.TRANSIT_MIXED
-
-        if transport_mode in {
-            TransportMode.SUBWAY,
-            TransportMode.TRANSIT_MIXED,
-            TransportMode.BUS,
-        }:
-            graph_ordered = self._route_with_subway_graph(
-                bakeries=bakeries,
-                transport_mode=transport_mode,
-                start_lat=start_lat,
-                start_lon=start_lon,
-            )
-            if graph_ordered:
-                return graph_ordered
-
-        return self._route_with_coordinate_greedy(
+        return plan_bakery_route(
             bakeries=bakeries,
             transport_mode=transport_mode,
-            start_lat=start_lat,
-            start_lon=start_lon,
+            loc_filter=loc_filter,
+            subway_json_path=subway_json,
+            policy=DEFAULT_ROUTE_POLICY,
         )
 
     def _rerank_with_llm(
@@ -801,6 +491,16 @@ class BakeryExpertRAG:
             )
 
         now = datetime.now()
+
+        is_today_request = bool(getattr(dt_constraint, "is_today_request", False))
+        is_immediate_request = bool(getattr(dt_constraint, "is_immediate_request", False))
+
+        if is_immediate_request:
+            return now.hour * 60 + now.minute, now.strftime("%H:%M")
+
+        if is_today_request:
+            return now.hour * 60 + now.minute, now.strftime("%H:%M")
+
         if getattr(dt_constraint, "use_now_if_missing", False):
             return now.hour * 60 + now.minute, now.strftime("%H:%M")
 
@@ -811,45 +511,6 @@ class BakeryExpertRAG:
         hour = (total_minutes // 60) % 24
         minute = total_minutes % 60
         return f"{hour:02d}:{minute:02d}"
-
-    def _get_earliest_open_minutes(self, bakery: Dict[str, Any]) -> Optional[int]:
-        name = bakery.get("name") or bakery.get("slug_en") or ""
-        weekly = self.business_hours_index.get(name)
-        if not weekly:
-            return None
-
-        today = datetime.now().weekday()
-        today_info = weekly.get(today)
-        if not today_info:
-            return None
-
-        open_t = today_info.get("open")
-        if open_t is None:
-            return None
-
-        return open_t.hour * 60 + open_t.minute
-
-    def _get_expected_wait_minutes(
-        self,
-        bakery: Dict[str, Any],
-        dt_constraint: DateTimeConstraint,
-    ) -> float:
-        popularity = compute_popularity_score(bakery, self.review_stats_cache)
-        base = 5.0
-
-        if popularity >= 8.5:
-            base = 18.0
-        elif popularity >= 7.0:
-            base = 12.0
-        elif popularity >= 5.5:
-            base = 8.0
-
-        now_or_start = dt_constraint.start_time
-        if now_or_start is not None:
-            if 10 <= now_or_start.hour <= 13 or 17 <= now_or_start.hour <= 19:
-                base += 5.0
-
-        return base
 
     def _build_answer_summary(
         self,
@@ -879,11 +540,13 @@ class BakeryExpertRAG:
                 loc_desc = str(loc_filter.city)
 
         menu_desc = ", ".join(menu_keywords[:3]) if menu_keywords else "일반 추천"
+        trip_days = get_trip_days(dt_constraint)
 
         return (
             f"사용자는 '{final_query}' 조건으로 빵집 추천을 요청했다. "
             f"지역은 '{loc_desc or '전체'}', 이동수단은 '{transport_mode.value}', "
-            f"메뉴 포커스는 '{menu_desc}'이며 추천 매장은 {', '.join(names)}이다."
+            f"메뉴 포커스는 '{menu_desc}', 일정은 '{trip_days}일'이며 "
+            f"추천 매장은 {', '.join(names)}이다."
         )
 
     # =========================================================
@@ -984,6 +647,8 @@ class BakeryExpertRAG:
                 "popularityScore": round(popularity, 2),
 
                 "routeOrder": self._safe_int(bakery.get("_route_order"), idx),
+                "tripDayIndex": bakery.get("_trip_day_index"),
+                "visitDate": bakery.get("_visit_date"),
                 "arrivalTime": (
                     self._format_minutes_to_hhmm(int(arrival_time_min))
                     if arrival_time_min is not None
@@ -1038,6 +703,11 @@ class BakeryExpertRAG:
             city = getattr(loc_filter, "city", None) or city
             district = getattr(loc_filter, "district", None) or district
 
+            # loc_filter가 message 파싱 결과로 더 신뢰할 수 있으므로
+            # stale keyword_dict(region=대전 등)를 방지하기 위해 region도 city 기준으로 갱신
+            if city:
+                region = city
+
         return {
             "region": region,
             "city": city,
@@ -1048,8 +718,6 @@ class BakeryExpertRAG:
             "transport": str(getattr(transport_mode, "value", transport_mode)),
             "raw_text": keyword_dict.get("raw_text"),
         }
-
-
     # =========================================================
     # Memory helpers
     # =========================================================
@@ -1291,6 +959,8 @@ class BakeryExpertRAG:
                 "recommendedBakeries": recommended_bakeries,
             }
 
+        self.ensure_runtime_indexes_loaded()
+
         retrieved_candidates = self._search_candidates_vectordb(
             search_queries,
             limit_per_query=12,
@@ -1323,7 +993,7 @@ class BakeryExpertRAG:
             intent_flags=intent_flags,
             review_stats_cache=self.review_stats_cache,
             known_flagship_names=KNOWN_FLAGSHIP_NAMES,
-            top_k=10,
+            top_k=20,
         )
 
         if self.llm_client is not None and ranked_list:
@@ -1334,38 +1004,45 @@ class BakeryExpertRAG:
             )
 
         ranked_bakeries_only = [bakery for bakery, _score in ranked_list]
+        logs.append(f"🏅 랭킹 후 후보 수: {len(ranked_bakeries_only)}개")
+        logger.info("[AfterRank] count=%d", len(ranked_bakeries_only))
 
-        if ranked_bakeries_only:
-            ranked_bakeries_only = self._order_bakeries_by_route(
-                bakeries=ranked_bakeries_only,
-                loc_filter=loc_filter,
+        route_planned_bakeries: List[Dict[str, Any]] = list(ranked_bakeries_only)
+
+        if route_planned_bakeries:
+            route_planned_bakeries = self._plan_route(
+                bakeries=route_planned_bakeries,
                 transport_mode=transport_mode,
-                constraint=dt_constraint,
-                menu_keywords=menu_keywords,
+                loc_filter=loc_filter,
             )
 
-        current_time_min, _ = self._infer_start_minutes(dt_constraint)
+        logs.append(f"🛣️ 경로 최적화 후 후보 수: {len(route_planned_bakeries)}개")
+        logger.info("[AfterRoutePlan] count=%d", len(route_planned_bakeries))
 
-        for bakery in ranked_bakeries_only:
-            travel_min = self._safe_float(bakery.get("_route_travel_min"), 0.0)
+        scheduled_bakeries = schedule_bakery_visits(
+            ranked_bakeries=route_planned_bakeries,
+            business_hours_index=self.business_hours_index,
+            review_stats_cache=self.review_stats_cache,
+            dt_constraint=dt_constraint,
+            avg_purchase_minutes=self.avg_purchase_minutes,
+            popularity_func=compute_popularity_score,
+            now_dt=datetime.now(),
+        )
 
-            arrival_time_min = current_time_min + travel_min
+        logs.append(f"🗓️ 방문 스케줄링 후 후보 수: {len(scheduled_bakeries)}개")
+        logger.info("[AfterVisitSchedule] count=%d", len(scheduled_bakeries))
 
-            open_min = self._get_earliest_open_minutes(bakery)
-            wait_for_open = max(0, open_min - arrival_time_min) if open_min else 0
-
-            base_wait = self._get_expected_wait_minutes(bakery, dt_constraint)
-            stay_minutes = self.avg_purchase_minutes
-
-            depart_time_min = arrival_time_min + wait_for_open + base_wait + stay_minutes
-
-            bakery["_arrival_time_min"] = arrival_time_min
-            bakery["_wait_open_min"] = wait_for_open
-            bakery["_expected_wait_min"] = base_wait
-            bakery["_stay_min"] = stay_minutes
-            bakery["_depart_time_min"] = depart_time_min
-
-            current_time_min = depart_time_min
+        if route_planned_bakeries and not scheduled_bakeries:
+            logs.append("⚠️ 스케줄링 결과가 0건이라 경로 최적화 결과를 fallback으로 사용합니다.")
+            logger.warning(
+                "[ScheduleFallback] route_count=%d schedule_count=%d query=%s",
+                len(route_planned_bakeries),
+                len(scheduled_bakeries),
+                effective_query,
+            )
+            ranked_bakeries_only = route_planned_bakeries
+        else:
+            ranked_bakeries_only = scheduled_bakeries
 
         answer_body = self.render_answer(
             user_query=effective_query,
@@ -1415,14 +1092,6 @@ class BakeryExpertRAG:
             "search_queries": search_queries,
             "recommendedBakeries": recommended_bakeries,
         }
-
-    def _safe_int(self, value: Any, default: int = 0) -> int:
-        try:
-            if value in (None, "", "None"):
-                return default
-            return int(value)
-        except Exception:
-            return default
 
     def _format_route_header(self, transport_mode: TransportMode) -> str:
         if transport_mode == TransportMode.SUBWAY:
@@ -1571,6 +1240,7 @@ class BakeryExpertRAG:
             return "\n".join(lines)
 
         _start_minutes, start_label = self._infer_start_minutes(dt_constraint)
+        trip_days = get_trip_days(dt_constraint)
 
         total_travel_min = 0.0
         total_wait_min = 0.0
@@ -1603,6 +1273,13 @@ class BakeryExpertRAG:
         if menu_keywords:
             context_parts.append(f"선호 키워드: {', '.join(menu_keywords[:4])}")
 
+        if trip_days == 1:
+            context_parts.append("당일 일정")
+        elif trip_days == 2:
+            context_parts.append("1박 2일 일정")
+        elif trip_days >= 3:
+            context_parts.append("2박 3일 일정")
+
         if context_parts:
             lines.append(" / ".join(context_parts))
 
@@ -1613,7 +1290,20 @@ class BakeryExpertRAG:
         lines.append("")
         lines.append("[방문 순서 추천]")
 
+        current_day_index = None
+
         for idx, bakery in enumerate(ranked_bakeries, start=1):
+            bakery_day_index = bakery.get("_trip_day_index")
+            visit_date = bakery.get("_visit_date")
+
+            if bakery_day_index != current_day_index:
+                current_day_index = bakery_day_index
+                if bakery_day_index is not None and trip_days > 1:
+                    lines.append("")
+                    lines.append(f"[{bakery_day_index}일차 추천 루트]")
+                    if visit_date:
+                        lines.append(f"- 방문 날짜: {visit_date}")
+
             name = (
                 bakery.get("name")
                 or bakery.get("bakery_name")
@@ -1743,13 +1433,13 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     rag = BakeryExpertRAG()
     result = rag.answer_query(
-        message="추천해줘",
+        message="오늘 한밭대 근처 소금빵 추천해줘",
         keyword={
-            "region": "서울",
-            "district": "중구",
-            "startDate": "2026-03-24",
-            "endDate": "2026-03-24",
-            "keywords": [],
+            "region": "대전",
+            "district": "유성구",
+            "startDate": "2026-03-26",
+            "endDate": "2026-03-26",
+            "keywords": ["소금빵"],
             "transport": "대중교통",
         },
     )

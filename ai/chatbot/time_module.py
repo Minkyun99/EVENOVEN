@@ -1,27 +1,12 @@
 # time_module.py
+from __future__ import annotations
+
 import re
 from datetime import date, datetime, time as dtime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from schemas import DateTimeConstraint
 
-class DateTimeParser:
-    """
-    시간/날짜 관련 함수를 감싸는 래퍼 클래스.
-    기존 코드에서 self.time_parser.extract_datetime_constraint(query)
-    형태로 호출할 수 있게 해주는 호환용 클래스입니다.
-    """
-
-    def extract_datetime_constraint(self, query: str):
-        # 기존 parse_date_time_from_query를 그대로 재사용
-        return parse_date_time_from_query(query)
-
-    def is_open_at(self, business_hours, dt):
-        return is_open_at(business_hours, dt)
-
-    def is_available_in_period(self, business_hours, start_dt, end_dt):
-        return is_available_in_period(business_hours, start_dt, end_dt)
-    
 
 WEEKDAYS = ["monday", "tuesday", "wednesday",
             "thursday", "friday", "saturday", "sunday"]
@@ -37,71 +22,152 @@ KOREAN_WEEKDAY_MAP = {
 }
 
 
-def parse_business_hours_field(
-    field: str
-) -> Optional[Tuple[dtime, dtime, Optional[dtime]]]:
+class DateTimeParser:
+    def extract_datetime_constraint(self, query: str):
+        return parse_date_time_from_query(query)
+
+    def is_open_at(self, business_hours, dt):
+        return is_open_at(business_hours, dt)
+
+    def is_available_in_period(self, business_hours, start_dt, end_dt):
+        return is_available_in_period(business_hours, start_dt, end_dt)
+
+
+def _safe_str(v: Any) -> str:
+    return str(v or "").strip()
+
+
+def _parse_hhmm(token: str) -> Optional[dtime]:
+    token = _safe_str(token)
+    if not token:
+        return None
+
+    m = re.match(r"^(\d{1,2}):(\d{2})$", token)
+    if m:
+        hh, mm = map(int, m.groups())
+        if 0 <= hh <= 23 and 0 <= mm <= 59:
+            return dtime(hour=hh, minute=mm)
+
+    m = re.match(r"^(\d{1,2})시(?:(\d{1,2})분)?$", token)
+    if m:
+        hh = int(m.group(1))
+        mm = int(m.group(2) or 0)
+        if 0 <= hh <= 23 and 0 <= mm <= 59:
+            return dtime(hour=hh, minute=mm)
+
+    return None
+
+
+def _minutes(t: dtime) -> int:
+    return t.hour * 60 + t.minute
+
+
+def _time_from_minutes(m: int) -> dtime:
+    m = max(0, min(m, 23 * 60 + 59))
+    return dtime(hour=m // 60, minute=m % 60)
+
+
+def _extract_time_range(text: str) -> Optional[Tuple[dtime, dtime]]:
+    text = _safe_str(text)
+
+    patterns = [
+        r"(\d{1,2}:\d{2})\s*[-~]\s*(\d{1,2}:\d{2})",
+        r"(\d{1,2}시(?:\d{1,2}분)?)\s*[-~]\s*(\d{1,2}시(?:\d{1,2}분)?)",
+    ]
+
+    for pat in patterns:
+        m = re.search(pat, text)
+        if not m:
+            continue
+        t1 = _parse_hhmm(m.group(1))
+        t2 = _parse_hhmm(m.group(2))
+        if t1 and t2:
+            return t1, t2
+    return None
+
+
+def parse_business_hours_field(field: str) -> Optional[Dict[str, Any]]:
     """
-    예) '11:00 - 22:00 (21:15 라스트오더)' → (11:00, 22:00, 21:15)
+    반환 예시:
+    {
+        "is_closed": False,
+        "open": dtime(9,0),
+        "close": dtime(21,0),
+        "last_order": dtime(20,30) or None,
+        "break_start": dtime(15,0) or None,
+        "break_end": dtime(17,0) or None,
+        "raw": "09:00-21:00 / 브레이크타임 15:00-17:00 / 라스트오더 20:30"
+    }
     """
-    text = field.strip()
-    if any(x in text for x in ["휴무", "쉼", "휴점", "정기휴무"]):
+    raw = _safe_str(field)
+    if not raw:
         return None
 
-    m = re.search(r"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})", text)
-    if not m:
+    compact = raw.replace(" ", "")
+
+    if any(token in compact for token in ["휴무", "정기휴무", "휴점", "closed", "CLOSED"]):
+        return {
+            "is_closed": True,
+            "open": None,
+            "close": None,
+            "last_order": None,
+            "break_start": None,
+            "break_end": None,
+            "raw": raw,
+        }
+
+    open_close = _extract_time_range(raw)
+    if not open_close:
         return None
 
-    oh, om, ch, cm = map(int, m.groups())
-
-    # 24:00 처리
-    if ch == 24 and cm == 0:
-        ch, cm = 23, 59
-
-    if not (0 <= oh <= 23 and 0 <= om <= 59 and 0 <= ch <= 23 and 0 <= cm <= 59):
-        return None
-
-    open_t = dtime(hour=oh, minute=om)
-    close_t = dtime(hour=ch, minute=cm)
-
+    open_t, close_t = open_close
     last_order_t: Optional[dtime] = None
+    break_start: Optional[dtime] = None
+    break_end: Optional[dtime] = None
 
-    # (21:15 라스트오더) 형식
-    m_lo = re.search(r"(\d{1,2}):(\d{2})\s*라스트오더", text)
-    if m_lo:
-        l_h, l_m = map(int, m_lo.groups())
-        if 0 <= l_h <= 23 and 0 <= l_m <= 59:
-            last_order_t = dtime(hour=l_h, minute=l_m)
-    else:
-        # '21시 15분 라스트오더' 형식
-        m_lo2 = re.search(r"(\d{1,2})\s*시\s*(\d{1,2})?\s*분?\s*라스트오더", text)
-        if m_lo2:
-            l_h = int(m_lo2.group(1))
-            l_m = int(m_lo2.group(2) or 0)
-            if 0 <= l_h <= 23 and 0 <= l_m <= 59:
-                last_order_t = dtime(hour=l_h, minute=l_m)
+    last_order_match = re.search(
+        r"(?:라스트오더|lastorder|last\s*order)[^\d]*(\d{1,2}:\d{2}|\d{1,2}시(?:\d{1,2}분)?)",
+        raw,
+        re.IGNORECASE,
+    )
+    if last_order_match:
+        last_order_t = _parse_hhmm(last_order_match.group(1))
 
-    return open_t, close_t, last_order_t
+    break_match = re.search(
+        r"(?:브레이크타임|브레이크|휴게시간|휴게타임|breaktime|break)[^\d]*(\d{1,2}:\d{2}|\d{1,2}시(?:\d{1,2}분)?)\s*[-~]\s*(\d{1,2}:\d{2}|\d{1,2}시(?:\d{1,2}분)?)",
+        raw,
+        re.IGNORECASE,
+    )
+    if break_match:
+        break_start = _parse_hhmm(break_match.group(1))
+        break_end = _parse_hhmm(break_match.group(2))
+
+    return {
+        "is_closed": False,
+        "open": open_t,
+        "close": close_t,
+        "last_order": last_order_t,
+        "break_start": break_start,
+        "break_end": break_end,
+        "raw": raw,
+    }
 
 
 def build_business_hours_index(
     bakeries: List[Dict[str, Any]]
-) -> Dict[str, Dict[int, Dict[str, Optional[dtime]]]]:
-    """
-    dessert_en.json의 monday~sunday 필드를 파싱해서 요일별 영업시간 인덱스를 만든다.
-    return: { bakery_name: { weekday_int: {"open":t, "close":t, "last_order":t or None}, ... }, ... }
-    """
-    index: Dict[str, Dict[int, Dict[str, Optional[dtime]]]] = {}
+) -> Dict[str, Dict[int, Dict[str, Any]]]:
+    index: Dict[str, Dict[int, Dict[str, Any]]] = {}
 
     for b in bakeries:
         name = b.get("name") or b.get("slug_en") or ""
         if not name:
             continue
 
-        weekly_info: Dict[int, Dict[str, Optional[dtime]]] = {}
+        weekly_info: Dict[int, Dict[str, Any]] = {}
         has_any = False
 
         for idx, wd in enumerate(WEEKDAYS):
-            field = (b.get(wd) or "").strip()
+            field = _safe_str(b.get(wd))
             if not field:
                 continue
 
@@ -109,12 +175,7 @@ def build_business_hours_index(
             if parsed is None:
                 continue
 
-            open_t, close_t, last_order_t = parsed
-            weekly_info[idx] = {
-                "open": open_t,
-                "close": close_t,
-                "last_order": last_order_t,
-            }
+            weekly_info[idx] = parsed
             has_any = True
 
         if has_any:
@@ -123,69 +184,113 @@ def build_business_hours_index(
     return index
 
 
-def parse_date_time_from_query(query: str) -> DateTimeConstraint:
-    """
-    쿼리에서 2025.12.25 ~ 2025.12.26, 8시, 밤 9시, 21:00 같은 패턴을 추출.
-    """
-    text = query.replace(" ", "")
-    date_matches = list(re.finditer(r"(\d{4})[./-](\d{1,2})[./-](\d{1,2})", text))
+def _parse_absolute_dates(text: str) -> List[date]:
+    matches = list(re.finditer(r"(\d{4})[./-](\d{1,2})[./-](\d{1,2})", text))
+    results: List[date] = []
+    for m in matches:
+        try:
+            y, mm, dd = map(int, m.groups())
+            results.append(date(y, mm, dd))
+        except Exception:
+            continue
+    return results
 
-    start_date: Optional[date] = None
-    end_date: Optional[date] = None
-    has_date_range = False
 
-    if len(date_matches) >= 2:
-        y1, m1, d1 = map(int, date_matches[0].groups())
-        y2, m2, d2 = map(int, date_matches[-1].groups())
-        start_date = date(y1, m1, d1)
-        end_date = date(y2, m2, d2)
-        has_date_range = True
-    elif len(date_matches) == 1:
-        y, m, d = map(int, date_matches[0].groups())
-        start_date = end_date = date(y, m, d)
-        has_date_range = True
-
-    # 시간
+def _parse_time_mentions(text: str) -> List[Tuple[dtime, int]]:
     times: List[Tuple[dtime, int]] = []
 
-    # 21:00
     for m in re.finditer(r"(\d{1,2}):(\d{2})", text):
         h, mm = map(int, m.groups())
         if 0 <= h <= 23 and 0 <= mm <= 59:
             times.append((dtime(hour=h, minute=mm), m.start()))
 
-    # (밤 9시, 오후 3시 30분 등)
-    for m in re.finditer(r"(오전|오후|밤|저녁|새벽)?(\d{1,2})시(\d{1,2})?분?", text):
-        ampm = m.group(1) or ""
+    for m in re.finditer(r"(오전|오후|아침|점심|저녁|밤|새벽)?\s*(\d{1,2})시(?:(\d{1,2})분)?", text):
+        prefix = _safe_str(m.group(1))
         h = int(m.group(2))
         mm = int(m.group(3) or 0)
-        if "오후" in ampm or "밤" in ampm or "저녁" in ampm:
-            if h < 12:
-                h += 12
-        elif "새벽" in ampm and h == 12:
+
+        if prefix in ("오후", "저녁", "밤") and 1 <= h <= 11:
+            h += 12
+        elif prefix == "새벽" and h == 12:
             h = 0
+        elif prefix in ("오전", "아침") and h == 12:
+            h = 0
+
         if 0 <= h <= 23 and 0 <= mm <= 59:
             times.append((dtime(hour=h, minute=mm), m.start()))
 
-    times = sorted(times, key=lambda x: x[1])
+    dedup: Dict[Tuple[int, int], Tuple[dtime, int]] = {}
+    for t, pos in times:
+        dedup[(t.hour, t.minute)] = (t, pos)
+
+    return sorted(dedup.values(), key=lambda x: x[1])
+
+
+def parse_date_time_from_query(query: str) -> DateTimeConstraint:
+    """
+    지원:
+    - 절대 날짜: 2026-03-26, 2026.03.26
+    - 상대 날짜: 오늘 / 내일 / 모레
+    - 즉시성: 지금 / 당장 / 바로
+    - 시간: 21:00 / 오후 3시 / 15시 30분
+    """
+    raw = _safe_str(query)
+    compact = raw.replace(" ", "")
+    today = datetime.now().date()
+
+    abs_dates = _parse_absolute_dates(raw)
+
+    is_today_keyword = any(token in compact for token in ["오늘", "금일"])
+    is_immediate_keyword = any(token in compact for token in ["지금", "당장", "바로", "즉시"])
+    is_tomorrow_keyword = "내일" in compact
+    is_day_after_tomorrow_keyword = "모레" in compact
+
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    has_date_range = False
+
+    if len(abs_dates) >= 2:
+        start_date = abs_dates[0]
+        end_date = abs_dates[-1]
+        has_date_range = True
+    elif len(abs_dates) == 1:
+        start_date = end_date = abs_dates[0]
+        has_date_range = True
+    elif is_day_after_tomorrow_keyword:
+        start_date = end_date = today + timedelta(days=2)
+        has_date_range = True
+    elif is_tomorrow_keyword:
+        start_date = end_date = today + timedelta(days=1)
+        has_date_range = True
+    elif is_today_keyword or is_immediate_keyword:
+        start_date = end_date = today
+        has_date_range = True
+
+    time_mentions = _parse_time_mentions(raw)
     start_time: Optional[dtime] = None
     end_time: Optional[dtime] = None
 
-    if len(times) >= 2:
-        start_time = times[0][0]
-        end_time = times[-1][0]
-    elif len(times) == 1:
-        t, idx = times[0]
-        if "까지" in text[idx: idx + 10]:
-            end_time = t
-        elif "부터" in text[max(0, idx - 10): idx + 3]:
-            start_time = t
-        else:
-            end_time = t
+    if len(time_mentions) >= 2:
+        start_time = time_mentions[0][0]
+        end_time = time_mentions[-1][0]
+    elif len(time_mentions) == 1:
+        start_time = time_mentions[0][0]
 
-    use_now_if_missing = not has_date_range and (start_time is None and end_time is None)
+    is_today_request = bool(
+        (start_date == today and end_date == today)
+        or is_today_keyword
+        or is_immediate_keyword
+    )
 
-    return DateTimeConstraint(
+    use_now_if_missing = False
+    if is_immediate_keyword:
+        use_now_if_missing = True
+    elif is_today_request and start_time is None:
+        use_now_if_missing = True
+    elif not has_date_range and start_time is None:
+        use_now_if_missing = False
+
+    dt = DateTimeConstraint(
         has_date_range=has_date_range,
         start_date=start_date,
         end_date=end_date,
@@ -194,114 +299,183 @@ def parse_date_time_from_query(query: str) -> DateTimeConstraint:
         use_now_if_missing=use_now_if_missing,
     )
 
+    # 스키마 변경 없이 동적 속성 부착
+    for key, value in {
+        "is_today_request": is_today_request,
+        "is_immediate_request": is_immediate_keyword,
+        "trip_days": _compute_trip_days(start_date, end_date),
+        "raw_query": raw,
+    }.items():
+        try:
+            setattr(dt, key, value)
+        except Exception:
+            pass
 
-def is_open_at(
-    bakery: Dict[str, Any],
-    dt: datetime,
-    business_hours_index: Dict[str, Dict[int, Dict[str, Optional[dtime]]]],
-) -> bool:
-    """
-    특정 datetime에 '빵 구매 가능' 여부 (라스트오더 포함).
-    """
-    name = bakery.get("name") or bakery.get("slug_en") or ""
-    if not name or name not in business_hours_index:
-        return False
+    return dt
 
-    weekday = dt.weekday()
-    day_info = business_hours_index[name].get(weekday)
-    if not day_info:
+
+def _compute_trip_days(start_date: Optional[date], end_date: Optional[date]) -> int:
+    if not start_date and not end_date:
+        return 1
+    if start_date and not end_date:
+        return 1
+    if end_date and not start_date:
+        return 1
+    if not start_date or not end_date:
+        return 1
+    return max(1, (end_date - start_date).days + 1)
+
+
+def get_trip_days(constraint: DateTimeConstraint) -> int:
+    trip_days = getattr(constraint, "trip_days", None)
+    if isinstance(trip_days, int) and trip_days > 0:
+        return min(trip_days, 3)
+    return min(_compute_trip_days(
+        getattr(constraint, "start_date", None),
+        getattr(constraint, "end_date", None),
+    ), 3)
+
+
+def is_open_at(day_info: Dict[str, Any], at_time: dtime) -> bool:
+    if not day_info or day_info.get("is_closed"):
         return False
 
     open_t = day_info.get("open")
     close_t = day_info.get("close")
-    last_t = day_info.get("last_order")
+    break_start = day_info.get("break_start")
+    break_end = day_info.get("break_end")
+    last_order_t = day_info.get("last_order") or close_t
+
     if not open_t or not close_t:
         return False
 
-    effective_close = last_t or close_t
-    current = dt.time()
+    if at_time < open_t:
+        return False
+    if at_time > last_order_t:
+        return False
 
-    return (open_t <= current <= effective_close)
+    if break_start and break_end and break_start <= at_time < break_end:
+        return False
+
+    return True
+
+
+def get_visit_day_info(
+    bakery_name: str,
+    business_hours_index: Dict[str, Dict[int, Dict[str, Any]]],
+    visit_date: date,
+) -> Optional[Dict[str, Any]]:
+    weekly = business_hours_index.get(bakery_name)
+    if not weekly:
+        return None
+    return weekly.get(visit_date.weekday())
+
+
+def can_visit_at(
+    bakery_name: str,
+    business_hours_index: Dict[str, Dict[int, Dict[str, Any]]],
+    visit_date: date,
+    arrival_minutes: int,
+    stay_minutes: int,
+) -> Tuple[bool, Optional[int], Optional[int], Optional[Dict[str, Any]]]:
+    """
+    return:
+    - feasible
+    - adjusted_arrival_minutes
+    - depart_minutes
+    - day_info
+    """
+    day_info = get_visit_day_info(bakery_name, business_hours_index, visit_date)
+    if not day_info or day_info.get("is_closed"):
+        return False, None, None, day_info
+
+    open_t = day_info.get("open")
+    close_t = day_info.get("close")
+    break_start = day_info.get("break_start")
+    break_end = day_info.get("break_end")
+    last_order_t = day_info.get("last_order") or close_t
+
+    if not open_t or not close_t:
+        return False, None, None, day_info
+
+    open_min = _minutes(open_t)
+    close_min = _minutes(close_t)
+    last_order_min = _minutes(last_order_t)
+
+    arrival = max(arrival_minutes, open_min)
+
+    if break_start and break_end:
+        b1 = _minutes(break_start)
+        b2 = _minutes(break_end)
+        if b1 <= arrival < b2:
+            arrival = b2
+
+    depart = arrival + stay_minutes
+
+    if arrival > last_order_min:
+        return False, None, None, day_info
+    if depart > close_min:
+        return False, None, None, day_info
+
+    return True, arrival, depart, day_info
 
 
 def is_available_in_period(
     bakery: Dict[str, Any],
+    business_hours_index: Dict[str, Dict[int, Dict[str, Any]]],
     constraint: DateTimeConstraint,
-    business_hours_index: Dict[str, Dict[int, Dict[str, Optional[dtime]]]],
-) -> Tuple[bool, Optional[dtime]]:
-    """
-    기간/시간 제약에서 '빵 구매 가능' 여부.
-    반환: (해당 기간 중 최소 하루라도 가능 여부, 마지막 날짜 기준 라스트오더/마감시간)
-    """
+) -> bool:
     name = bakery.get("name") or bakery.get("slug_en") or ""
-    if not name or name not in business_hours_index:
-        return False, None
+    if not name:
+        return True
 
-    weekly = business_hours_index[name]
+    weekly = business_hours_index.get(name)
+    if not weekly:
+        return True
 
-    # 날짜 범위가 없는 경우: 요일 패턴만 보고 가능 여부 판단
-    if not constraint.has_date_range:
-        if constraint.start_time is None and constraint.end_time is None:
-            return True, None
+    start_date = getattr(constraint, "start_date", None)
+    end_date = getattr(constraint, "end_date", None)
+    start_time = getattr(constraint, "start_time", None)
+    end_time = getattr(constraint, "end_time", None)
 
-        for wd in range(7):
-            day_info = weekly.get(wd)
-            if not day_info:
-                continue
-            open_t = day_info.get("open")
-            close_t = day_info.get("close")
-            last_t = day_info.get("last_order")
-            if not open_t or not close_t:
-                continue
-            effective_close = last_t or close_t
+    if not start_date and not end_date:
+        today = datetime.now().date()
+        day_info = weekly.get(today.weekday())
+        if not day_info:
+            return False
+        if day_info.get("is_closed"):
+            return False
+        return True
 
-            if constraint.start_time and constraint.end_time:
-                if (open_t <= constraint.end_time and
-                        effective_close >= constraint.start_time):
-                    return True, effective_close
-            elif constraint.start_time:
-                if effective_close >= constraint.start_time:
-                    return True, effective_close
-            elif constraint.end_time:
-                if open_t <= constraint.end_time:
-                    return True, effective_close
-        return False, None
+    if start_date and not end_date:
+        end_date = start_date
+    if end_date and not start_date:
+        start_date = end_date
 
-    # 날짜 범위가 있는 경우
-    current_date = constraint.start_date
-    last_day_close: Optional[dtime] = None
+    current = start_date
+    while current and end_date and current <= end_date:
+        day_info = weekly.get(current.weekday())
+        if day_info and not day_info.get("is_closed"):
+            if start_time or end_time:
+                open_t = day_info.get("open")
+                close_t = day_info.get("close")
+                last_t = day_info.get("last_order") or close_t
+                if open_t and close_t:
+                    if start_time and end_time:
+                        if open_t <= end_time and last_t >= start_time:
+                            return True
+                    elif start_time:
+                        if last_t >= start_time:
+                            return True
+                    elif end_time:
+                        if open_t <= end_time:
+                            return True
+            else:
+                return True
+        current += timedelta(days=1)
 
-    while current_date and constraint.end_date and current_date <= constraint.end_date:
-        wd = current_date.weekday()
-        day_info = weekly.get(wd)
-        if day_info:
-            open_t = day_info.get("open")
-            close_t = day_info.get("close")
-            last_t = day_info.get("last_order")
-            if open_t and close_t:
-                effective_close = last_t or close_t
+    return False
 
-                if constraint.start_time and constraint.end_time:
-                    if (open_t <= constraint.end_time and
-                            effective_close >= constraint.start_time):
-                        if current_date == constraint.end_date:
-                            last_day_close = effective_close
-                        return True, last_day_close
-                elif constraint.start_time:
-                    if effective_close >= constraint.start_time:
-                        if current_date == constraint.end_date:
-                            last_day_close = effective_close
-                        return True, last_day_close
-                elif constraint.end_time:
-                    if open_t <= constraint.end_time:
-                        if current_date == constraint.end_date:
-                            last_day_close = effective_close
-                        return True, last_day_close
-                else:
-                    if current_date == constraint.end_date:
-                        last_day_close = effective_close
-                    return True, last_day_close
 
-        current_date += timedelta(days=1)
-
-    return False, None
+def compute_day_visit_capacity(trip_days: int) -> int:
+    return 8 if trip_days <= 1 else 5
