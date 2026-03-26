@@ -47,6 +47,10 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
 
+test:
+  login:
+    secret: ${TEST_LOGIN_SECRET:test-secret}
+
 ai:
   chatbot:
     url: ${AI_CHATBOT_URL:http://localhost:8000}
