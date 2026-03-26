@@ -20,7 +20,7 @@ class AIContainer:
             self.rag = BakeryExpertRAG(
                 base_keywords_path=os.getenv("BASE_KEYWORDS_PATH"),
                 vectordb_path=os.getenv("VECTORDB_PATH", "./bakery_vectordb_tuned"),
-                collection_name=os.getenv("VECTORDB_COLLECTION_NAME", "bakery_collection"),
+                collection_name=os.getenv("PGVECTOR_TABLE", "bakery_embedding"),
             )
             self.loaded = True
             self.load_error = None
