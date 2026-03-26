@@ -1,4 +1,4 @@
-import { buildAuthHeaders } from "./Common";
+import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
 import type {
   ClaimSessionResponse,
   CreateSessionResponse,
@@ -9,13 +9,13 @@ interface CreateSessionParams {
 }
 
 export const createSession = async (
-  params?: CreateSessionParams
+  params?: CreateSessionParams | string
 ): Promise<string> => {
-  const response = await fetch("/api/v1/chat/sessions", {
+  const finalParams = typeof params === "string" ? { guestSessionKey: params } : params;
+  const response = await apiFetchWithAuth("/api/v1/chat/sessions", {
     method: "POST",
-    headers: buildAuthHeaders(),
     body: JSON.stringify(
-      params?.guestSessionKey ? { guestSessionKey: params.guestSessionKey } : {}
+      finalParams?.guestSessionKey ? { guestSessionKey: finalParams.guestSessionKey } : {}
     ),
   });
 
@@ -42,9 +42,8 @@ export const refreshSession = async (
 export const claimGuestSession = async (
   guestSessionKey: string
 ): Promise<{ sessionId: string; merged: boolean }> => {
-  const response = await fetch("/api/v1/chat/sessions/claim", {
+  const response = await apiFetchWithAuth("/api/v1/chat/sessions/claim", {
     method: "POST",
-    headers: buildAuthHeaders(),
     body: JSON.stringify({ guestSessionKey }),
   });
 
@@ -66,9 +65,8 @@ export const claimGuestSession = async (
 };
 
 export const endChatSession = async (sessionId: string): Promise<void> => {
-  const response = await fetch(`/api/v1/chat/sessions/${sessionId}`, {
+  const response = await apiFetchWithAuth(`/api/v1/chat/sessions/${sessionId}`, {
     method: "DELETE",
-    headers: buildAuthHeaders(),
   });
 
   if (!response.ok) {
@@ -77,10 +75,12 @@ export const endChatSession = async (sessionId: string): Promise<void> => {
 };
 
 export const softEndChatSession = async (sessionId: string): Promise<void> => {
-  const response = await fetch(`/api/v1/chat/sessions/${sessionId}/soft-end`, {
-    method: "POST",
-    headers: buildAuthHeaders(),
-  });
+  const response = await apiFetchWithAuth(
+    `/api/v1/chat/sessions/${sessionId}/soft-end`,
+    {
+      method: "POST",
+    }
+  );
 
   if (!response.ok) {
     throw new Error("소프트 종료 실패");
