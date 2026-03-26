@@ -1,3 +1,4 @@
+import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
 import { buildAuthHeaders } from "./Common";
 import type {
   ChatHistoryItem,
@@ -14,9 +15,8 @@ const normalizeRole = (role: string): "user" | "bot" => {
 export const fetchChatHistory = async (
   sessionId: string
 ): Promise<ChatHistoryItem[]> => {
-  const response = await fetch(`/api/v1/chat/sessions/${sessionId}/history`, {
+  const response = await apiFetchWithAuth(`/api/v1/chat/sessions/${sessionId}/history`, {
     method: "GET",
-    headers: buildAuthHeaders(),
   });
 
   if (!response.ok) {
@@ -31,9 +31,8 @@ export const sendChatMessage = async (
   sessionId: string,
   payload: SendChatMessageRequest
 ): Promise<Response> => {
-  return fetch(`/api/v1/chat/sessions/${sessionId}/messages`, {
+  return apiFetchWithAuth(`/api/v1/chat/sessions/${sessionId}/messages`, {
     method: "POST",
-    headers: buildAuthHeaders(),
     body: JSON.stringify(payload),
   });
 };

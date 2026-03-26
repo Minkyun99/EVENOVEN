@@ -46,7 +46,7 @@ export const tokenStorage = {
     localStorage.removeItem(REFRESH_TOKEN_KEY);
     localStorage.removeItem(USER_ID_KEY);
     localStorage.removeItem(LOGIN_FLAG_KEY);
-    localStorage.removeItem("chat_session_id");
+    localStorage.removeItem("session_id");
     localStorage.removeItem("guest_session_key");
     localStorage.removeItem("guest_chat_locked");
   },
