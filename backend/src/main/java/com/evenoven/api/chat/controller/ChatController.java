@@ -62,9 +62,7 @@ public class ChatController {
             summary = "채팅 세션 상세 조회",
             description = """
                     특정 채팅 세션의 메타 정보와 전체 대화 목록을 반환합니다.
-
-                    ### 제약사항
-                    - sessionId는 존재하는 UUID여야 합니다.
+                    RDB(이전 soft-end 플러시)와 Redis(현재 세션) 메시지를 합산해서 반환합니다.
 
                     ### 에러 코드
                     | HTTP 상태 | 에러 코드 | 설명 |
@@ -85,6 +83,7 @@ public class ChatController {
             summary = "채팅 히스토리 페이징 조회",
             description = """
                     채팅 세션의 메시지 목록을 페이징으로 조회합니다.
+                    RDB(이전 soft-end 플러시)와 Redis(현재 세션) 메시지를 합산한 후 페이징을 적용합니다.
 
                     ### 동작 정책
                     - sessionId를 알고 있으면 게스트/회원 구분 없이 조회 가능합니다.
@@ -115,12 +114,10 @@ public class ChatController {
             summary = "메시지 전송 (추천 요청)",
             description = """
                     채팅 세션에 메시지를 전송하여 빵집 추천을 요청합니다.
+                    메시지는 Redis에 임시 저장되며, soft-end 시 RDB로 플러시됩니다.
 
                     ### 제약사항
                     - message는 최대 1000자입니다.
-
-                    ### 동작 정책
-                    - 직전 대화의 단기 요약 맥락을 Redis에서 불러와 AI 서버에 함께 전달합니다.
 
                     ### 에러 코드
                     | HTTP 상태 | 에러 코드 | 설명 |
@@ -145,13 +142,67 @@ public class ChatController {
 
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
+            summary = "채팅 Soft-end (메시지 영구 저장, 세션 유지)",
+            description = """
+                    Redis에 임시 저장된 메시지를 RDB로 플러시하고, 단기 메모리를 longMemorySummary에 반영합니다.
+                    세션 상태는 ACTIVE로 유지됩니다.
+
+                    ### 동작 정책
+                    - 프론트엔드가 원하는 타이밍에 호출합니다 (예: 채팅방 나가기 버튼 클릭 시).
+                    - 게스트 세션도 소프트 종료 가능합니다.
+
+                    ### 에러 코드
+                    | HTTP 상태 | 에러 코드 | 설명 |
+                    |---|---|---|
+                    | 403 | CHAT_SESSION_FORBIDDEN | 세션 소유자 불일치 |
+                    | 404 | CHAT_SESSION_NOT_FOUND | 존재하지 않는 채팅 세션 |
+                    | 409 | CHAT_SESSION_ENDED | 이미 종료된 세션 |
+                    """
+    )
+    @PostMapping("/sessions/{sessionId}/soft-end")
+    public ResponseEntity<ApiResponse<Void>> softEndChatSession(
+            @RequestAttribute(value = "userId", required = false) Long userId,
+
+            @Parameter(description = "채팅 세션 ID(UUID)", example = "3fa85f64-5717-4562-b3fc-2c963f66afa6")
+            @PathVariable UUID sessionId
+    ) {
+        chatSessionService.softEndSession(sessionId, userId);
+        return ResponseEntity.ok(ApiResponse.success(null));
+    }
+
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(
+            summary = "키워드 업데이트 (AI 프록시)",
+            description = """
+                    AI 서버의 키워드 업데이트 API를 프록시로 호출합니다.
+                    프론트엔드가 원하는 타이밍에 호출합니다.
+
+                    ### 에러 코드
+                    | HTTP 상태 | 에러 코드 | 설명 |
+                    |---|---|---|
+                    | 401 | AUTH_UNAUTHORIZED | 인증 필요 |
+                    """
+    )
+    @PostMapping("/keyword-update")
+    public ResponseEntity<ApiResponse<Void>> updateKeyword(
+            @RequestAttribute(value = "userId", required = false) Long userId
+    ) {
+        if (userId == null) {
+            throw new CustomException(ErrorCode.AUTH_UNAUTHORIZED);
+        }
+        chatSessionService.updateKeyword(userId);
+        return ResponseEntity.ok(ApiResponse.success(null));
+    }
+
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(
             summary = "게스트 채팅 세션 귀속 (로그인 후 호출)",
             description = """
                     로그인 성공 직후, 게스트로 진행하던 채팅 세션을 현재 로그인한 회원에게 귀속합니다.
 
                     ### 동작 정책
                     - **기존 세션 없음**: 게스트 세션을 그대로 회원 세션으로 전환합니다. (`merged: false`)
-                    - **기존 세션 있음**: 게스트 메시지를 기존 회원 세션에 병합하고, 게스트 세션은 종료합니다. (`merged: true`)
+                    - **기존 세션 있음**: 게스트 메시지를 기존 회원 세션 Redis에 병합하고, 게스트 세션은 종료합니다. (`merged: true`)
                     - 이후 채팅은 반환된 sessionId 기준으로 이어서 진행합니다.
 
                     ### 에러 코드
@@ -177,14 +228,16 @@ public class ChatController {
 
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
-            summary = "채팅 종료 (대화 삭제)",
+            summary = "채팅 Hard-end (대화 완전 삭제)",
             description = """
-                    채팅 세션을 종료하고 대화 기록을 삭제합니다.
+                    채팅 세션을 종료하고 Redis 및 RDB의 대화 기록을 모두 삭제합니다.
+                    longMemorySummary는 마지막 단기 메모리로 갱신됩니다.
 
                     ### 에러 코드
                     | HTTP 상태 | 에러 코드 | 설명 |
                     |---|---|---|
                     | 401 | AUTH_UNAUTHORIZED | 인증 필요 |
+                    | 403 | CHAT_SESSION_FORBIDDEN | 세션 소유자 불일치 |
                     | 404 | CHAT_SESSION_NOT_FOUND | 존재하지 않는 채팅 세션 |
                     """
     )
