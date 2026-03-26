@@ -21,10 +21,10 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(AuthException.class)
-    public ResponseEntity<String> handleAuthException(AuthException e) {
+    public ResponseEntity<ApiResponse<Void>> handleAuthException(AuthException e) {
         return ResponseEntity
                 .status(e.getErrorCode().getStatus())
-                .body(e.getMessage());
+                .body(ApiResponse.error(e.getErrorCode().name(), e.getMessage()));
     }
 
 
