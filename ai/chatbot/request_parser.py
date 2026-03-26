@@ -1,18 +1,17 @@
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from schemas import DateTimeConstraint, LocationFilter, TransportMode
 from location_module import extract_location_from_query, detect_transport_mode
-from time_module import parse_date_time_from_query
+from time_module import parse_date_time_from_query, get_trip_days
 from ranking_module import extract_menu_keywords
 
 from region_config import (
-    normalize_region_name,
-    normalize_city_name,
-    normalize_district_name,
-    resolve_admin_area,
     get_city_of_district,
+    resolve_admin_area,
 )
 
 
@@ -24,16 +23,12 @@ class ResolvedRequestContext:
     loc_filter: Optional[LocationFilter]
     transport_mode: TransportMode
     dt_constraint: DateTimeConstraint
-    menu_keywords: List[str] = field(default_factory=list)
-    query_type: str = "recommend"
-    intent_flags: Dict[str, bool] = field(default_factory=dict)
-    search_queries: List[str] = field(default_factory=list)
+    menu_keywords: List[str]
+    query_type: str
+    intent_flags: Dict[str, Any]
+    search_queries: List[str]
     logs: List[str] = field(default_factory=list)
 
-
-# =========================================================
-# basic utils
-# =========================================================
 
 def normalize_transport_from_keyword(value: Optional[str]) -> Optional[TransportMode]:
     if not value:
@@ -99,11 +94,126 @@ def transport_log_text(mode: TransportMode) -> str:
     return "🚉🚌 이동 수단 인식: 지하철+버스 혼합(대중교통) 기준 동선 최적화"
 
 
-def _clean_text(v: Any) -> Optional[str]:
-    if v is None:
+def has_real_location(loc: Optional[LocationFilter]) -> bool:
+    if loc is None:
+        return False
+    kind = getattr(loc, "kind", None)
+    return kind is not None and kind != "none"
+
+
+def has_meaningful_datetime(dt: Optional[DateTimeConstraint]) -> bool:
+    if dt is None:
+        return False
+    return bool(
+        getattr(dt, "has_date_range", False)
+        or getattr(dt, "start_date", None) is not None
+        or getattr(dt, "end_date", None) is not None
+        or getattr(dt, "start_time", None) is not None
+        or getattr(dt, "end_time", None) is not None
+        or getattr(dt, "use_now_if_missing", False)
+    )
+
+
+def build_empty_datetime_constraint() -> DateTimeConstraint:
+    dt = DateTimeConstraint(
+        has_date_range=False,
+        start_date=None,
+        end_date=None,
+        start_time=None,
+        end_time=None,
+        use_now_if_missing=False,
+    )
+    for key, value in {
+        "is_today_request": False,
+        "is_immediate_request": False,
+        "trip_days": 1,
+    }.items():
+        try:
+            setattr(dt, key, value)
+        except Exception:
+            pass
+    return dt
+
+
+def _parse_ymd(v: Optional[str]) -> Optional[date]:
+    if not v:
         return None
-    t = str(v).strip()
-    return t or None
+    try:
+        return datetime.strptime(str(v).strip(), "%Y-%m-%d").date()
+    except Exception:
+        return None
+
+
+def build_datetime_constraint_from_keyword(keyword_dict: Dict[str, Any]) -> Optional[DateTimeConstraint]:
+    start_raw = keyword_dict.get("startDate")
+    end_raw = keyword_dict.get("endDate")
+
+    if not start_raw and not end_raw:
+        return None
+
+    start_date = _parse_ymd(start_raw)
+    end_date = _parse_ymd(end_raw) or start_date
+
+    if start_date is None and end_date is None:
+        return None
+    if start_date is None:
+        start_date = end_date
+    if end_date is None:
+        end_date = start_date
+
+    today = datetime.now().date()
+    is_today_request = bool(start_date == today and end_date == today)
+
+    dt = DateTimeConstraint(
+        has_date_range=True,
+        start_date=start_date,
+        end_date=end_date,
+        start_time=None,
+        end_time=None,
+        use_now_if_missing=is_today_request,
+    )
+
+    for key, value in {
+        "is_today_request": is_today_request,
+        "is_immediate_request": False,
+        "trip_days": max(1, min(3, (end_date - start_date).days + 1)),
+    }.items():
+        try:
+            setattr(dt, key, value)
+        except Exception:
+            pass
+
+    return dt
+
+
+def format_location_text(loc_filter: Optional[LocationFilter]) -> str:
+    if not has_real_location(loc_filter):
+        return "없음"
+
+    kind = getattr(loc_filter, "kind", None)
+    if kind == "district":
+        city = getattr(loc_filter, "city", None)
+        district = getattr(loc_filter, "district", None)
+        return " ".join([x for x in [city, district] if x]).strip()
+
+    if kind == "city":
+        return str(getattr(loc_filter, "city", "")).strip()
+
+    if kind == "point":
+        label = getattr(loc_filter, "label", None)
+        if label:
+            return str(label)
+        city = getattr(loc_filter, "city", None)
+        district = getattr(loc_filter, "district", None)
+        if city and district:
+            return f"{city} {district}"
+        if city:
+            return str(city)
+        if district:
+            return str(district)
+        return "장소 주변"
+
+    return "없음"
 
 
 def coerce_keyword_dict(keyword: Optional[Any]) -> Dict[str, Any]:
@@ -133,144 +243,48 @@ def coerce_keyword_dict(keyword: Optional[Any]) -> Dict[str, Any]:
             "raw_text": getattr(keyword, "raw_text", None),
         }
 
-    raw_region = _clean_text(src.get("region"))
-    raw_city = _clean_text(src.get("city"))
-    raw_district = _clean_text(src.get("district"))
+    def _clean(v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        s = str(v).strip()
+        return s or None
 
-    # 과거 payload 호환:
-    # district에 "청주", "청주시" 같은 city가 들어오는 경우를 보정
-    if raw_city is None and raw_district:
-        maybe_city = normalize_city_name(raw_district)
-        maybe_district = normalize_district_name(raw_district)
+    keywords = src.get("keywords") or []
+    if not isinstance(keywords, list):
+        keywords = []
 
-        if maybe_city and maybe_city != maybe_district:
-            raw_city = raw_district
-            raw_district = None
+    region = _clean(src.get("region"))
+    city = _clean(src.get("city"))
+    district = _clean(src.get("district"))
 
     norm_region, norm_city, norm_district = resolve_admin_area(
-        region=raw_region,
-        city=raw_city,
-        district=raw_district,
+        region=region,
+        city=city or region,
+        district=district,
     )
-
-    raw_keywords = src.get("keywords") or []
-    if not isinstance(raw_keywords, list):
-        raw_keywords = []
 
     return {
         "region": norm_region,
         "city": norm_city,
         "district": norm_district,
-        "startDate": _clean_text(src.get("startDate")),
-        "endDate": _clean_text(src.get("endDate")),
-        "keywords": [str(x).strip() for x in raw_keywords if str(x).strip()],
-        "transport": _clean_text(src.get("transport")),
-        "raw_text": _clean_text(src.get("raw_text")),
+        "startDate": _clean(src.get("startDate")),
+        "endDate": _clean(src.get("endDate")),
+        "keywords": [str(x).strip() for x in keywords if str(x).strip()],
+        "transport": _clean(src.get("transport")),
+        "raw_text": _clean(src.get("raw_text")),
     }
 
 
-def has_real_location(loc_filter: Optional[LocationFilter]) -> bool:
-    if loc_filter is None:
-        return False
-
-    kind = getattr(loc_filter, "kind", None)
-    if not kind or kind == "none":
-        return False
-
-    if kind == "point":
-        return (
-            getattr(loc_filter, "lat", None) is not None
-            and getattr(loc_filter, "lon", None) is not None
-        )
-    if kind == "district":
-        return bool(getattr(loc_filter, "district", None))
-    if kind == "city":
-        return bool(getattr(loc_filter, "city", None))
-    return False
-
-
-def has_meaningful_datetime(dt: Optional[DateTimeConstraint]) -> bool:
-    if dt is None:
-        return False
-    return bool(
-        getattr(dt, "has_date_range", False)
-        or getattr(dt, "start_date", None) is not None
-        or getattr(dt, "end_date", None) is not None
-        or getattr(dt, "start_time", None) is not None
-        or getattr(dt, "end_time", None) is not None
-    )
-
-
-def build_empty_datetime_constraint() -> DateTimeConstraint:
-    return DateTimeConstraint(
-        has_date_range=False,
-        start_date=None,
-        end_date=None,
-        start_time=None,
-        end_time=None,
-        use_now_if_missing=False,
-    )
-
-
-def build_datetime_constraint_from_keyword(keyword_dict: Dict[str, Any]) -> Optional[DateTimeConstraint]:
-    start_raw = keyword_dict.get("startDate")
-    end_raw = keyword_dict.get("endDate")
-
-    if not start_raw and not end_raw:
-        return None
-
-    def _parse_ymd(v: Optional[str]) -> Optional[date]:
-        if not v:
-            return None
-        try:
-            return datetime.strptime(str(v).strip(), "%Y-%m-%d").date()
-        except Exception:
-            return None
-
-    start_date = _parse_ymd(start_raw)
-    end_date = _parse_ymd(end_raw) or start_date
-
-    if start_date is None and end_date is None:
-        return None
-    if start_date is None:
-        start_date = end_date
-    if end_date is None:
-        end_date = start_date
-
-    return DateTimeConstraint(
-        has_date_range=True,
-        start_date=start_date,
-        end_date=end_date,
-        start_time=None,
-        end_time=None,
-        use_now_if_missing=False,
-    )
-
-
-def format_location_text(loc_filter: Optional[LocationFilter]) -> str:
-    if not has_real_location(loc_filter):
-        return "없음"
-
-    kind = getattr(loc_filter, "kind", None)
-    if kind == "district":
-        city = getattr(loc_filter, "city", None)
-        district = getattr(loc_filter, "district", None)
-        return " ".join([x for x in [city, district] if x]).strip()
-    if kind == "city":
-        return str(getattr(loc_filter, "city", "")).strip()
-    if kind == "point":
-        label = getattr(loc_filter, "label", None)
-        if label:
-            return str(label)
-        return f"point({getattr(loc_filter, 'lat', None)}, {getattr(loc_filter, 'lon', None)})"
-    return "없음"
-
-
-# =========================================================
-# message-only parsers
-# =========================================================
-
 def parse_location_from_message(message: str) -> Tuple[Optional[LocationFilter], List[str]]:
+    """
+    위치는 오직 message만 기준으로 파싱한다.
+    keyword의 region/district/city를 섞어서 재시도하지 않는다.
+
+    규칙:
+    1) message에 위치가 있으면 그 결과만 사용
+    2) message에 위치가 없으면 None 반환
+    3) keyword fallback은 resolve_location()에서만 처리
+    """
     logs: List[str] = []
     text = (message or "").strip()
 
@@ -279,17 +293,16 @@ def parse_location_from_message(message: str) -> Tuple[Optional[LocationFilter],
         return None, logs
 
     try:
-        result = extract_location_from_query(text)
-        loc_filter = result[0] if isinstance(result, tuple) else result
+        loc_filter, loc_logs = extract_location_from_query(text)
+        logs.extend(loc_logs)
 
         if has_real_location(loc_filter):
             kind = getattr(loc_filter, "kind", None)
-            if kind == "district":
-                logs.append(f"📍 message 행정구역 파싱: {format_location_text(loc_filter)}")
-            elif kind == "city":
+            if kind in ("district", "city"):
                 logs.append(f"📍 message 행정구역 파싱: {format_location_text(loc_filter)}")
             elif kind == "point":
                 logs.append(f"📍 message 기준 위치 파싱: {format_location_text(loc_filter)}")
+            logs.append("✅ 위치 소스: message only")
             return loc_filter, logs
 
         logs.append("ℹ️ message에서 위치를 찾지 못함")
@@ -326,11 +339,10 @@ def parse_transport_from_message(message: str) -> Tuple[Optional[TransportMode],
         return None, logs
 
     try:
-        result = detect_transport_mode(text)
-        mode = result[0] if isinstance(result, tuple) else result
+        mode, detect_logs = detect_transport_mode(text)
+        logs.extend(detect_logs)
 
         if mode is not None:
-            logs.append(transport_log_text(mode))
             return mode, logs
 
         logs.append("ℹ️ message에서 이동수단을 찾지 못함")
@@ -359,7 +371,10 @@ def parse_datetime_from_message(message: str) -> Tuple[Optional[DateTimeConstrai
                 f"end_date={getattr(dt, 'end_date', None)}, "
                 f"start_time={getattr(dt, 'start_time', None)}, "
                 f"end_time={getattr(dt, 'end_time', None)}, "
-                f"use_now_if_missing={getattr(dt, 'use_now_if_missing', None)}"
+                f"use_now_if_missing={getattr(dt, 'use_now_if_missing', None)}, "
+                f"is_today_request={getattr(dt, 'is_today_request', None)}, "
+                f"is_immediate_request={getattr(dt, 'is_immediate_request', None)}, "
+                f"trip_days={getattr(dt, 'trip_days', None)}"
             )
             return dt, logs
 
@@ -395,14 +410,14 @@ def parse_menu_keywords_from_message(message: str, menu_keywords_set: set) -> Tu
         return [], logs
 
 
-# =========================================================
-# fallback resolvers
-# =========================================================
-
-def resolve_location(parsed_location: Optional[LocationFilter], keyword_dict: Dict[str, Any]) -> Tuple[Optional[LocationFilter], List[str]]:
+def resolve_location(
+    parsed_location: Optional[LocationFilter],
+    keyword_dict: Dict[str, Any],
+) -> Tuple[Optional[LocationFilter], List[str]]:
     logs: List[str] = []
 
     if has_real_location(parsed_location):
+        logs.append("✅ 위치 결정: message 파싱 결과만 사용")
         return parsed_location, logs
 
     region = keyword_dict.get("region")
@@ -424,7 +439,7 @@ def resolve_location(parsed_location: Optional[LocationFilter], keyword_dict: Di
             lon=None,
             radius_km=None,
         )
-        logs.append(f"📍 keyword 행정구역 보강: {city} {district}")
+        logs.append(f"📍 위치 결정: keyword fallback 사용 ({city} {district})")
         return loc, logs
 
     if city:
@@ -436,7 +451,7 @@ def resolve_location(parsed_location: Optional[LocationFilter], keyword_dict: Di
             lon=None,
             radius_km=None,
         )
-        logs.append(f"📍 keyword 행정구역 보강: {city}")
+        logs.append(f"📍 위치 결정: keyword fallback 사용 ({city})")
         return loc, logs
 
     if district:
@@ -450,17 +465,16 @@ def resolve_location(parsed_location: Optional[LocationFilter], keyword_dict: Di
             radius_km=None,
         )
         if inferred_city:
-            logs.append(f"📍 keyword 행정구역 보강: {inferred_city} {district}")
+            logs.append(f"📍 위치 결정: keyword fallback 사용 ({inferred_city} {district})")
         else:
-            logs.append(f"📍 keyword 행정구역 보강: {district}")
+            logs.append(f"📍 위치 결정: keyword fallback 사용 ({district})")
         return loc, logs
 
     if region:
-        # region만 있을 경우 광역 단위만 표현 가능한 city 슬롯으로 임시 사용하지 않고
-        # message query 재구성에서만 region을 참고하게 두는 편이 안전함.
-        logs.append(f"ℹ️ keyword region만 존재: {region} (세부 city 없음)")
+        logs.append(f"ℹ️ keyword region만 존재: {region} (district 없음)")
         return None, logs
 
+    logs.append("ℹ️ 최종 위치 없음")
     return None, logs
 
 
@@ -468,6 +482,7 @@ def resolve_transport(parsed_transport: Optional[TransportMode], keyword_dict: D
     logs: List[str] = []
 
     if parsed_transport is not None:
+        logs.append("✅ 이동수단 결정: message 파싱 결과 우선 사용")
         return parsed_transport, logs
 
     kw_mode = normalize_transport_from_keyword(keyword_dict.get("transport"))
@@ -486,6 +501,7 @@ def resolve_datetime(parsed_datetime: Optional[DateTimeConstraint], keyword_dict
     logs: List[str] = []
 
     if has_meaningful_datetime(parsed_datetime):
+        logs.append("✅ 날짜시간 결정: message 파싱 결과 우선 사용")
         return parsed_datetime, logs
 
     kw_dt = build_datetime_constraint_from_keyword(keyword_dict)
@@ -498,37 +514,16 @@ def resolve_datetime(parsed_datetime: Optional[DateTimeConstraint], keyword_dict
             f"end_date={getattr(kw_dt, 'end_date', None)}, "
             f"start_time={getattr(kw_dt, 'start_time', None)}, "
             f"end_time={getattr(kw_dt, 'end_time', None)}, "
-            f"use_now_if_missing={getattr(kw_dt, 'use_now_if_missing', None)}"
+            f"use_now_if_missing={getattr(kw_dt, 'use_now_if_missing', None)}, "
+            f"is_today_request={getattr(kw_dt, 'is_today_request', None)}, "
+            f"is_immediate_request={getattr(kw_dt, 'is_immediate_request', None)}, "
+            f"trip_days={getattr(kw_dt, 'trip_days', None)}"
         )
         return kw_dt, logs
 
-    return build_empty_datetime_constraint(), logs
-
-
-# =========================================================
-# query / intent
-# =========================================================
-
-def detect_query_type(message: str) -> str:
-    text = (message or "").strip()
-    if not text:
-        return "recommend"
-
-    if any(word in text for word in ["추천", "추천해", "추천해줘", "맛집", "어디", "찾아줘"]):
-        return "recommend"
-    return "recommend"
-
-
-def build_intent_flags(menu_keywords: List[str], effective_query: str) -> Dict[str, bool]:
-    text = (effective_query or "").strip()
-
-    is_flagship_tour = any(token in text for token in ["대표", "시그니처", "유명한", "필수 코스", "빵지순례"])
-    has_menu_focus = len(menu_keywords) > 0
-
-    return {
-        "is_flagship_tour": is_flagship_tour,
-        "has_menu_focus": has_menu_focus,
-    }
+    empty_dt = build_empty_datetime_constraint()
+    logs.append("ℹ️ 날짜시간 조건 없음")
+    return empty_dt, logs
 
 
 def build_effective_query(
@@ -537,58 +532,51 @@ def build_effective_query(
     transport_mode: TransportMode,
     dt_constraint: DateTimeConstraint,
     menu_keywords: List[str],
-    keyword_dict: Optional[Dict[str, Any]] = None,
+    keyword_dict: Dict[str, Any],
 ) -> str:
-    original = (message or "").strip()
-    keyword_dict = keyword_dict or {}
-
-    has_meaningful_message = bool(original and original not in ["추천", "추천해줘", "추천해 줘", "추천"])
-
     parts: List[str] = []
 
-    location_text = format_location_text(loc_filter)
-    if location_text != "없음":
-        parts.append(location_text)
-    else:
-        fallback_region = keyword_dict.get("region")
-        if fallback_region:
-            parts.append(fallback_region)
+    loc_text = format_location_text(loc_filter)
+    if loc_text != "없음":
+        parts.append(loc_text)
 
     if menu_keywords:
         parts.append(" ".join(menu_keywords))
 
-    if has_meaningful_message:
-        parts.append(original)
-    else:
-        if menu_keywords:
-            parts.append("맛집 추천해줘")
-        else:
-            parts.append("빵집 추천해줘")
+    parts.append((message or "").strip())
 
-    start_date = getattr(dt_constraint, "start_date", None)
-    end_date = getattr(dt_constraint, "end_date", None)
+    if getattr(dt_constraint, "start_date", None) is not None:
+        if getattr(dt_constraint, "end_date", None) is not None:
+            if dt_constraint.start_date == dt_constraint.end_date:
+                parts.append(f"{dt_constraint.start_date.isoformat()}에 갈 예정이야")
+            else:
+                parts.append(
+                    f"{dt_constraint.start_date.isoformat()}부터 {dt_constraint.end_date.isoformat()}까지 갈 예정이야"
+                )
 
-    if start_date is not None:
-        if end_date is not None and start_date != end_date:
-            parts.append(f"{start_date}부터 {end_date}까지 갈 예정이야")
-        else:
-            parts.append(f"{start_date}에 갈 예정이야")
+    parts.append(f"{transport_mode_to_korean(transport_mode)}으로 이동할게")
 
-    transport_text = transport_mode_to_korean(transport_mode)
-    parts.append(f"{transport_text}으로 이동할게")
+    return " ".join([p for p in parts if p]).strip()
 
-    cleaned: List[str] = []
-    seen = set()
-    for p in parts:
-        v = " ".join(str(p).split()).strip()
-        if not v:
-            continue
-        if v in seen:
-            continue
-        seen.add(v)
-        cleaned.append(v)
 
-    return " ".join(cleaned).strip()
+def detect_query_type(message: str) -> str:
+    compact = (message or "").replace(" ", "")
+    knowledge_tokens = [
+        "무슨뜻", "뜻", "설명", "차이", "비교", "유래",
+        "역사", "정의", "종류", "어떻게만들", "제법", "레시피",
+        "왜", "무엇",
+    ]
+    if any(token in compact for token in knowledge_tokens):
+        return "knowledge"
+    return "recommendation"
+
+
+def build_intent_flags(menu_keywords: List[str], effective_query: str) -> Dict[str, Any]:
+    compact = (effective_query or "").replace(" ", "")
+    return {
+        "is_flagship_tour": any(token in compact for token in ["대표", "시그니처", "유명한", "필수", "투어"]),
+        "has_menu_focus": len(menu_keywords) > 0,
+    }
 
 
 def build_search_queries(
@@ -665,6 +653,11 @@ def resolve_request_context(
     query_type = detect_query_type(original_message)
     intent_flags = build_intent_flags(final_menu_keywords, effective_query)
     search_queries = build_search_queries(effective_query, loc_filter, final_menu_keywords)
+
+    logs.append(f"🧩 effective_query: {effective_query}")
+    logs.append(f"🧩 keyword_dict: {keyword_dict}")
+    logs.append(f"🧩 trip_days: {get_trip_days(dt_constraint)}")
+    logs.append(f"🧩 search_queries: {search_queries}")
 
     return ResolvedRequestContext(
         original_message=original_message,

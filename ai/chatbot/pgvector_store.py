@@ -63,11 +63,6 @@ class PGVectorStore:
     # =========================================================
 
     def ensure_extension(self) -> None:
-        """
-        vector extension 존재 여부만 확인하고,
-        없을 때만 생성 시도합니다.
-        운영 환경에서는 대개 이미 설치되어 있어야 합니다.
-        """
         conn = self.get_conn()
 
         try:
@@ -148,6 +143,53 @@ class PGVectorStore:
             self._rollback_safely()
             logger.exception("failed to fetch existing ids")
             raise
+
+    def fetch_latest_batch_id(self) -> Optional[str]:
+        conn = self.get_conn()
+        query = sql.SQL(
+            """
+            SELECT batch_id
+            FROM public.{table}
+            WHERE batch_id IS NOT NULL
+              AND batch_id <> ''
+            ORDER BY updated_at DESC NULLS LAST, created_at DESC NULLS LAST
+            LIMIT 1
+            """
+        ).format(table=sql.Identifier(self.config.table))
+
+        try:
+            with conn.cursor() as cur:
+                cur.execute(query)
+                row = cur.fetchone()
+            conn.commit()
+            if not row:
+                return None
+            return row[0]
+        except Exception:
+            self._rollback_safely()
+            logger.exception("failed to fetch latest batch id")
+            return None
+
+    def has_any_rows(self) -> bool:
+        conn = self.get_conn()
+        query = sql.SQL(
+            """
+            SELECT 1
+            FROM public.{table}
+            LIMIT 1
+            """
+        ).format(table=sql.Identifier(self.config.table))
+
+        try:
+            with conn.cursor() as cur:
+                cur.execute(query)
+                row = cur.fetchone()
+            conn.commit()
+            return row is not None
+        except Exception:
+            self._rollback_safely()
+            logger.exception("failed to check pgvector row existence")
+            return False
 
     # =========================================================
     # Writes
