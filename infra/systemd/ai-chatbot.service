@@ -1,6 +1,7 @@
 [Unit]
 Description=EvenOven AI Chatbot FastAPI Server
-After=network.target
+After=network.target redis-server.service
+Wants=redis-server.service
 
 [Service]
 Type=simple
@@ -9,7 +10,7 @@ Group=ubuntu
 WorkingDirectory=/home/ubuntu/apps/S14P21B209/ai/chatbot
 EnvironmentFile=/home/ubuntu/apps/S14P21B209/ai/chatbot/.env
 CPUAffinity=1 2 3
-ExecStart=/home/ubuntu/apps/S14P21B209/ai/chatbot/.venv/bin/python -m uvicorn index:app --host 127.0.0.1 --port 8000 --workers 3
+ExecStart=/home/ubuntu/apps/S14P21B209/ai/chatbot/.venv/bin/python -m uvicorn index:app --host 127.0.0.1 --port 8000
 Restart=always
 RestartSec=5
 StandardOutput=journal
