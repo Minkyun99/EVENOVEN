@@ -38,6 +38,7 @@ export interface ReviewPage {
 }
 
 export interface CreateReviewRequest {
+  bakeryName: string;
   rating: number;
   content: string;
   visitDate: string;
@@ -47,6 +48,7 @@ export interface CreateReviewRequest {
 }
 
 export interface UpdateReviewRequest {
+  bakeryName: string;
   rating?: number;
   content?: string;
   visitDate?: string | null;
