@@ -19,7 +19,7 @@ export default function Header({
     setIsMounted(true);
   }, []);
 
-  const normalizedReactAppUrl = reactAppUrl.replace(/\/$/, "");
+  const normalizedReactAppUrl = (reactAppUrl ?? "").replace(/\/$/, "");
   const buildReactUrl = (path: string) => `${normalizedReactAppUrl}${path}`;
 
   const handleBack = () => {

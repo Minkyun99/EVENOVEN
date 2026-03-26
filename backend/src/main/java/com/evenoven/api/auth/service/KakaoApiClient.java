@@ -2,10 +2,13 @@ package com.evenoven.api.auth.service;
 
 import com.evenoven.api.auth.dto.response.KakaoTokenResponse;
 import com.evenoven.api.auth.dto.response.KakaoUserInfoResponse;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import io.swagger.v3.oas.models.links.Link;
+import com.evenoven.api.auth.exception.AuthException;
+import com.evenoven.api.auth.exception.AuthErrorCode;
+import com.evenoven.api.global.error.ErrorCode;
+import com.evenoven.api.global.exception.CustomException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
@@ -52,6 +55,12 @@ public class KakaoApiClient {
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(formData)
                 .retrieve()
+                .onStatus(HttpStatusCode::is4xxClientError, (req, res) -> {
+                    throw new AuthException(AuthErrorCode.AUTH_INVALID_ACCESS_TOKEN);
+                })
+                .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> {
+                    throw new CustomException(ErrorCode.EXTERNAL_API_ERROR);
+                })
                 .body(KakaoTokenResponse.class);
     }
 
@@ -60,6 +69,12 @@ public class KakaoApiClient {
                 .uri(userInfoUri)
                 .header("Authorization", "Bearer " + accessToken)
                 .retrieve()
+                .onStatus(HttpStatusCode::is4xxClientError, (req, res) -> {
+                    throw new AuthException(AuthErrorCode.AUTH_INVALID_ACCESS_TOKEN);
+                })
+                .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> {
+                    throw new CustomException(ErrorCode.EXTERNAL_API_ERROR);
+                })
                 .body(KakaoUserInfoResponse.class);
     }
 

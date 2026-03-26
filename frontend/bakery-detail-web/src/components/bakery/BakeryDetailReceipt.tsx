@@ -13,14 +13,14 @@ const DAY_LABELS: Array<{
   key: keyof NonNullable<BakeryDetail["businessHours"]>;
   label: string;
 }> = [
-  { key: "monday", label: "월" },
-  { key: "tuesday", label: "화" },
-  { key: "wednesday", label: "수" },
-  { key: "thursday", label: "목" },
-  { key: "friday", label: "금" },
-  { key: "saturday", label: "토" },
-  { key: "sunday", label: "일" },
-];
+    { key: "monday", label: "월" },
+    { key: "tuesday", label: "화" },
+    { key: "wednesday", label: "수" },
+    { key: "thursday", label: "목" },
+    { key: "friday", label: "금" },
+    { key: "saturday", label: "토" },
+    { key: "sunday", label: "일" },
+  ];
 
 function stringifyKeywordValue(value: unknown): string {
   if (typeof value === "string") return value;
@@ -117,9 +117,9 @@ export default function BakeryDetailReceipt({
   reviews,
 }: BakeryDetailReceiptProps) {
   const reactAppUrl =
-    process.env.NEXT_PUBLIC_REACT_APP_URL || "http://localhost:5173";
+    process.env.NEXT_PUBLIC_REACT_APP_URL || process.env.NEXT_PUBLIC_APP_URL;
   const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+    process.env.NEXT_PUBLIC_SITE_URL;
 
   const detailRedirectUrl = `${siteUrl}/bakeries/${bakery.slug}/${bakery.id}`;
 
@@ -137,8 +137,8 @@ export default function BakeryDetailReceipt({
   const keywordText =
     keywordEntries.length > 0
       ? keywordEntries
-          .map(({ label, value }) => `${label} · ${value}`)
-          .join(", ")
+        .map(({ label, value }) => `${label} · ${value}`)
+        .join(", ")
       : "대표 메뉴 정보 없음";
 
   const waitingText =
@@ -159,14 +159,14 @@ export default function BakeryDetailReceipt({
             style={{ filter: "drop-shadow(0 20px 25px rgba(0, 0, 0, 0.2))" }}
           >
             <div className="flex-1 overflow-y-auto px-6 py-10 sm:px-10 scrollbar-hide">
-                <div className="text-center mb-8">
-                  <p className="text-[10px] font-bold tracking-[0.4em] text-primary/50 mb-3 uppercase">
-                    *** Bakery Receipt ***
-                  </p>
-                  <h1 className="text-3xl font-black text-primary mb-6 tracking-tight">
-                    {bakery.name}
-                  </h1>
-                </div>
+              <div className="text-center mb-8">
+                <p className="text-[10px] font-bold tracking-[0.4em] text-primary/50 mb-3 uppercase">
+                  *** Bakery Receipt ***
+                </p>
+                <h1 className="text-3xl font-black text-primary mb-6 tracking-tight">
+                  {bakery.name}
+                </h1>
+              </div>
 
               <div className="space-y-6">
                 <div className="mb-10">

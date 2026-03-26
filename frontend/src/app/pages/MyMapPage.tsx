@@ -576,14 +576,11 @@ export default function MyMapPage() {
                                     initial={{ y: -20, opacity: 0 }}
                                     animate={{ y: 0, opacity: 1 }}
                                     onClick={() => {
-                                        if (isOtherUser) {
-                                            // 다른 유저의 프로필로 이동 (userId 파라미터 전달)
-                                            navigate(`/profile?userId=${viewedUser?.userId}`);
-                                        } else {
+                                        if (!isOtherUser) {
                                             navigate("/profile");
                                         }
                                     }}
-                                    className="bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative overflow-hidden cursor-pointer hover:bg-primary/5 transition-colors group"
+                                    className={`bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative overflow-hidden transition-colors group ${!isOtherUser ? "cursor-pointer hover:bg-primary/5" : "cursor-default"}`}
                                 >
                                     <div className="flex items-center gap-5">
                                         <div className="w-20 h-20 bg-white border-2 border-primary/20 rounded-full flex items-center justify-center p-2 overflow-hidden shrink-0">

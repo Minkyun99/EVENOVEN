@@ -75,8 +75,8 @@ function normalizeReview(raw: any): Review {
     images: Array.isArray(raw.images)
       ? raw.images
       : Array.isArray(raw.imageUrls)
-      ? raw.imageUrls
-      : [],
+        ? raw.imageUrls
+        : [],
   };
 }
 
@@ -94,6 +94,7 @@ export async function createReview(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
+        bakeryName: payload.bakeryName,
         rating: payload.rating,
         content: payload.content,
         visitDate: payload.visitDate,
@@ -151,41 +152,6 @@ export async function getMyReviews(
   };
 }
 
-export async function getUserReviews(
-  userId: number | string,
-  page = 0,
-  size = 5
-): Promise<ReviewPage> {
-  const response = await apiFetchWithAuth(
-    `/api/v1/users/${userId}/reviews?page=${page}&size=${size}`,
-    {
-      method: "GET",
-    }
-  );
-
-  const parsed = await parseApiResponse<any>(response);
-  const api = parsed as ApiResponse<any>;
-
-  if (!response.ok) {
-    throw new Error(
-      getApiErrorMessage(response.status, api?.code, api?.message ?? "리뷰 목록 조회 실패")
-    );
-  }
-
-  const data = api && typeof api === "object" && "data" in api ? api.data : parsed;
-
-  return {
-    content: Array.isArray(data?.content)
-      ? data.content.map(normalizeReview)
-      : [],
-    page: Number(data?.page ?? page),
-    size: Number(data?.size ?? size),
-    totalElements: Number(data?.totalElements ?? 0),
-    totalPages: Number(data?.totalPages ?? 0),
-    hasNext: Boolean(data?.hasNext ?? false),
-  };
-}
-
 export async function getReview(
   reviewId: number | string
 ): Promise<Review> {
@@ -216,6 +182,7 @@ export async function updateReview(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
+      bakeryName: payload.bakeryName,
       rating: payload.rating,
       content: payload.content,
       visitDate: payload.visitDate,

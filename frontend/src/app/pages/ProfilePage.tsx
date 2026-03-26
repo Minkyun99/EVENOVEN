@@ -13,9 +13,6 @@ import Pagination from "../components/Pagination";
 import { RECOMMEND_ICONS } from "../../utils/recommendAssets";
 import { getRandomBreadIcon } from "../../utils/breadAssets";
 import { getDisplayNickname } from "../../utils/profileCard";
-import { useLocation } from "react-router";
-import { fetchUserProfile } from "../api/User";
-import { getUserReviews } from "../api/Review";
 
 type MyReviewItem = Review;
 
@@ -24,13 +21,6 @@ export default function ProfilePage() {
 
   const user = useUserStore((state) => state.user);
   const clearUser = useUserStore((state) => state.clearUser);
-
-  const location = useLocation();
-  const queryParams = new URLSearchParams(location.search);
-  const queryUserId = queryParams.get("userId");
-
-  const [targetUser, setTargetUser] = useState<any>(null); // 현재 보고 있는 유저 정보
-  const isOtherUser = queryUserId && user && queryUserId !== String(user.userId);
 
   const [isPageLoading, setIsPageLoading] = useState(true);
   const [myReviews, setMyReviews] = useState<MyReviewItem[]>([]);
@@ -59,24 +49,17 @@ export default function ProfilePage() {
     });
   }, [navigate]);
 
-  const loadReviews = useCallback(
+  const loadMyReviews = useCallback(
     async (targetPage: number) => {
       try {
-        let reviewPage;
-        if (isOtherUser && queryUserId) {
-          reviewPage = await getUserReviews(queryUserId, targetPage, size);
-        } else {
-          reviewPage = await getMyReviews(targetPage, size);
-        }
-        
+        const reviewPage = await getMyReviews(targetPage, size);
         setMyReviews(reviewPage.content);
         setTotalPages(reviewPage.totalPages);
         setReviewCount(reviewPage.totalElements ?? reviewPage.content.length);
       } catch (error) {
-        console.error("리뷰 목록 조회 실패:", error);
+        console.error("내 리뷰 목록 조회 실패:", error);
 
         if (
-          !isOtherUser &&
           error instanceof Error &&
           error.message.includes("로그인이 필요합니다")
         ) {
@@ -89,7 +72,7 @@ export default function ProfilePage() {
         setTotalPages(0);
       }
     },
-    [clearUser, moveToLogin, size, isOtherUser, queryUserId]
+    [clearUser, moveToLogin, size]
   );
 
   useEffect(() => {
@@ -99,42 +82,35 @@ export default function ProfilePage() {
 
         const loggedIn = tokenStorage.isLoggedIn();
 
-        if (!loggedIn && !isOtherUser) {
+        if (!loggedIn) {
           moveToLogin();
           return;
         }
 
-        if (isOtherUser && queryUserId) {
-          try {
-            const profile = await fetchUserProfile(queryUserId);
-            setTargetUser(profile);
-          } catch (err) {
-            console.error("유저 프로필 조회 실패:", err);
-          }
-        } else {
-          setTargetUser(user);
-        }
-
-        await loadReviews(page);
+        await loadMyReviews(page);
       } finally {
         setIsPageLoading(false);
       }
     };
 
     void initPage();
-  }, [page, loadReviews, moveToLogin, isOtherUser, queryUserId, user]);
+  }, [page, loadMyReviews, moveToLogin]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (!menuRef.current) return;
-      if (!menuRef.current.contains(event.target as Node)) {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setIsMenuOpen(false);
       }
     };
 
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+    if (isMenuOpen) {
+      document.addEventListener("mousedown", handleClickOutside);
+    }
+
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [isMenuOpen]);
 
   const handleEditReview = (review: MyReviewItem) => {
     setSelectedReview(review);
@@ -144,8 +120,8 @@ export default function ProfilePage() {
   const handleEditSubmit = async (payload: {
     rating: number;
     content: string;
-    visitDate: string;
-    waitingTime: WaitingTime;
+    visitDate: string | null;
+    waitingTime: string;
     existingImageUrls: string[];
     newImages: File[];
   }) => {
@@ -286,15 +262,15 @@ export default function ProfilePage() {
     return RECOMMEND_ICONS[seed % RECOMMEND_ICONS.length];
   };
 
-  const displayNickname = getDisplayNickname(targetUser?.nickname);
-  const avatarIcon = getRandomBreadIcon(targetUser?.userId ?? 1);
+  const displayNickname = getDisplayNickname(user?.nickname);
+  const avatarIcon = getRandomBreadIcon(user?.userId ?? 1);
 
   if (isPageLoading) {
     return (
-      <div className="min-h-screen bg-transparent text-primary">
-        <Header title={isOtherUser ? "유저 프로필" : "내 프로필"} />
+      <div className="min-h-screen bg-transparent">
+        <Header title="내 프로필" />
         <div className="max-w-4xl mx-auto px-4 py-20 flex items-center justify-center">
-          <p>정보를 불러오는 중...</p>
+          <p className="text-primary">내 리뷰 정보를 불러오는 중...</p>
         </div>
       </div>
     );
@@ -302,7 +278,7 @@ export default function ProfilePage() {
 
   return (
     <div className="min-h-screen bg-transparent flex flex-col">
-      <Header title={isOtherUser ? "유저 프로필" : "내 프로필"} />
+      <Header title="내 프로필" />
 
       <div className="flex-1 overflow-y-auto px-6 py-6">
         <div className="max-w-4xl mx-auto w-full space-y-6">
@@ -311,31 +287,28 @@ export default function ProfilePage() {
             animate={{ y: 0, opacity: 1 }}
             className="bg-white backdrop-blur-sm rounded-lg p-5 border-2 border-primary/50 mb-8 relative group"
           >
-          <div className="flex items-center gap-5">
-            <div className="w-20 h-20 bg-white border-2 border-primary/20 rounded-full flex items-center justify-center p-2 overflow-hidden shrink-0">
-              <img
-                src={avatarIcon}
-                alt="avatar"
-                className="w-full h-full object-contain"
-              />
-            </div>
-
-            <div className="flex-1">
-              <h3 className="text-2xl font-bold text-primary">
-                {displayNickname}
-              </h3>
-            </div>
-
-            <div className="flex items-center gap-4">
-              <div
-                className="text-right flex flex-col items-center"
-              >
-                <div className="text-xs font-bold text-primary mb-1">
-                    {isOtherUser ? "작성 리뷰" : "내 리뷰"}
-                </div>
-                <div className="text-xl font-black text-primary">{ReviewCount}</div>
+            <div className="flex items-center gap-5">
+              <div className="w-20 h-20 bg-white border-2 border-primary/20 rounded-full flex items-center justify-center p-2 overflow-hidden shrink-0">
+                <img
+                  src={avatarIcon}
+                  alt="avatar"
+                  className="w-full h-full object-contain"
+                />
               </div>
-              {!isOtherUser && (
+
+              <div className="flex-1">
+                <h3 className="text-2xl font-bold text-primary">
+                  {displayNickname}
+                </h3>
+              </div>
+
+              <div className="flex items-center gap-4">
+                <div
+                  className="text-right flex flex-col items-center"
+                >
+                  <div className="text-xs font-bold text-primary mb-1">내 리뷰</div>
+                  <div className="text-xl font-black text-primary">{ReviewCount}</div>
+                </div>
                 <div className="relative" ref={menuRef}>
                   <button
                     type="button"
@@ -368,129 +341,125 @@ export default function ProfilePage() {
                     </div>
                   )}
                 </div>
-              )}
+              </div>
             </div>
-          </div>
-        </motion.div>
-
-        <div className="flex items-center justify-between mb-4 mt-10">
-          <h3 className="font-bold text-primary">
-            {isOtherUser ? `${displayNickname}님의 리뷰` : "내가 작성한 리뷰"}
-          </h3>
-          <span className="text-xs text-primary">{ReviewCount} ITEMS</span>
-        </div>
-
-        {myReviews.length === 0 ? (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className="text-center py-12"
-          >
-            <p className="p-4 text-center text-primary/40 text-md">작성한 리뷰가 없습니다</p>
           </motion.div>
-        ) : (
-          <>
-            <div className="space-y-6">
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={page}
-                  initial={{ opacity: 0, x: 10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -10 }}
-                  className="space-y-6"
-                >
-                  {myReviews.map((review, index) => (
-                    <motion.div
-                      key={review.reviewId}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: index * 0.05 }}
-                      className="relative group"
-                    >
-                      <div className="flex items-stretch min-h-[120px] drop-shadow-sm group-hover:drop-shadow-lg transition-all">
-                        <div
-                          className="w-3 shrink-0"
-                          style={{
-                            backgroundColor: "white",
-                            WebkitMaskImage:
-                              "radial-gradient(circle at 0 10px, transparent 4px, black 5px)",
-                            WebkitMaskSize: "12px 20px",
-                            WebkitMaskRepeat: "repeat-y",
-                          }}
-                        />
-                        <div className="flex-1 bg-white px-6 py-4 flex flex-col justify-between">
-                          <div className="flex justify-between items-start">
-                            <div className="flex gap-4">
-                              <div className="text-4xl self-center group-hover:scale-110 transition-transform">
-                                {getReviewIcon(review)
-                                  ? <img src={getReviewIcon(review)} alt="bakery-icon" className="w-12 h-12 object-contain" />
-                                  : "🧁"
-                                }
-                              </div>
 
-                              <div>
-                                <div className="flex items-center gap-2 mb-1">
-                                  <h4 className="font-bold text-lg text-primary tracking-tight">
-                                    {review.bakeryName ||
-                                      `빵집 ID: ${review.bakeryId ?? "-"}`}
-                                  </h4>
-                                  <span className="text-[10px] px-1.5 py-0.5 border border-primary/30 text-primary/40 font-mono">
-                                    NO.
-                                    {String(index + 1 + page * size).padStart(
-                                      4,
-                                      "0"
-                                    )}
-                                  </span>
+          <div className="flex items-center justify-between mb-4 mt-10">
+            <h3 className="font-bold text-primary">내가 작성한 리뷰</h3>
+            <span className="text-xs text-primary">{ReviewCount} ITEMS</span>
+          </div>
+
+          {myReviews.length === 0 ? (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              className="text-center py-12"
+            >
+              <p className="p-4 text-center text-primary/40 text-md">작성한 리뷰가 없습니다</p>
+            </motion.div>
+          ) : (
+            <>
+              <div className="space-y-6">
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={page}
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    className="space-y-6"
+                  >
+                    {myReviews.map((review, index) => (
+                      <motion.div
+                        key={review.reviewId}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: index * 0.05 }}
+                        className="relative group"
+                      >
+                        <div className="flex items-stretch min-h-[120px] drop-shadow-sm group-hover:drop-shadow-lg transition-all">
+                          <div
+                            className="w-3 shrink-0"
+                            style={{
+                              backgroundColor: "white",
+                              WebkitMaskImage:
+                                "radial-gradient(circle at 0 10px, transparent 4px, black 5px)",
+                              WebkitMaskSize: "12px 20px",
+                              WebkitMaskRepeat: "repeat-y",
+                            }}
+                          />
+                          <div className="flex-1 bg-white px-6 py-4 flex flex-col justify-between">
+                            <div className="flex justify-between items-start">
+                              <div className="flex gap-4">
+                                <div className="text-4xl self-center group-hover:scale-110 transition-transform">
+                                  {getReviewIcon(review)
+                                    ? <img src={getReviewIcon(review)} alt="bakery-icon" className="w-12 h-12 object-contain" />
+                                    : "🧁"
+                                  }
                                 </div>
 
-                                <p className="text-xs text-primary/60">
-                                  {review.createdAt
-                                    ? new Date(
-                                      review.createdAt
-                                    ).toLocaleDateString("ko-KR")
-                                    : "작성일 정보 없음"}
-                                </p>
+                                <div>
+                                  <div className="flex items-center gap-2 mb-1">
+                                    <h4 className="font-bold text-lg text-primary tracking-tight">
+                                      {review.bakeryName ||
+                                        `${review.bakeryName ?? "-"}`}
+                                    </h4>
+                                    <span className="text-[10px] px-1.5 py-0.5 border border-primary/30 text-primary/40 font-mono">
+                                      NO.
+                                      {String(index + 1 + page * size).padStart(
+                                        4,
+                                        "0"
+                                      )}
+                                    </span>
+                                  </div>
 
-                                {review.visitDate && (
-                                  <p className="text-xs text-primary/50 mt-1">
-                                    방문일 · {review.visitDate}
+                                  <p className="text-xs text-primary/60">
+                                    {review.createdAt
+                                      ? new Date(
+                                        review.createdAt
+                                      ).toLocaleDateString("ko-KR")
+                                      : "작성일 정보 없음"}
                                   </p>
-                                )}
+
+                                  {review.visitDate && (
+                                    <p className="text-xs text-primary/50 mt-1">
+                                      방문일 · {review.visitDate}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="text-right">
+                                <div className="text-primary text-lg">
+                                  ★ {Number(review.rating).toFixed(1)}
+                                </div>
                               </div>
                             </div>
 
-                            <div className="text-right">
-                              <div className="text-primary text-lg">
-                                ★ {Number(review.rating).toFixed(1)}
+                            <div className="mt-4">
+                              <p className="text-sm text-primary/80 leading-relaxed whitespace-pre-wrap">
+                                {review.comment}
+                              </p>
+                            </div>
+
+                            {!!review.images?.length && (
+                              <div className="flex gap-2 overflow-x-auto mt-4">
+                                {review.images.map((imageUrl, imageIndex) => (
+                                  <img
+                                    key={`${review.reviewId}-${imageIndex}`}
+                                    src={imageUrl}
+                                    alt={`review-${review.reviewId}-${imageIndex}`}
+                                    className="w-20 h-20 rounded-md object-cover border border-primary/10 shrink-0"
+                                  />
+                                ))}
                               </div>
-                            </div>
-                          </div>
+                            )}
 
-                          <div className="mt-4">
-                            <p className="text-sm text-primary/80 leading-relaxed whitespace-pre-wrap">
-                              {review.comment}
-                            </p>
-                          </div>
+                            <div className="mt-4 pt-3 border-t-2 border-dashed border-primary/20 flex items-center justify-between">
+                              <span className="text-xs text-primary uppercase tracking-wider">
+                                [MY REVIEW]
+                              </span>
 
-                          {!!review.images?.length && (
-                            <div className="flex gap-2 overflow-x-auto mt-4">
-                              {review.images.map((imageUrl, imageIndex) => (
-                                <img
-                                  key={`${review.reviewId}-${imageIndex}`}
-                                  src={imageUrl}
-                                  alt={`review-${review.reviewId}-${imageIndex}`}
-                                  className="w-20 h-20 rounded-md object-cover border border-primary/10 shrink-0"
-                                />
-                              ))}
-                            </div>
-                          )}
-
-                          <div className="mt-4 pt-3 border-t-2 border-dashed border-primary/20 flex items-center justify-between">
-                            <span className="text-xs text-primary uppercase tracking-wider">
-                              [{isOtherUser ? "USER REVIEW" : "MY REVIEW"}]
-                            </span>
-
-                            {!isOtherUser && (
                               <div className="flex gap-2">
                                 <button
                                   onClick={() => handleEditReview(review)}
@@ -511,65 +480,64 @@ export default function ProfilePage() {
                                     : "삭제"}
                                 </button>
                               </div>
-                            )}
+                            </div>
                           </div>
+                          <div
+                            className="w-3 shrink-0"
+                            style={{
+                              backgroundColor: "white",
+                              WebkitMaskImage:
+                                "radial-gradient(circle at 12px 10px, transparent 4px, black 5px)",
+                              WebkitMaskSize: "12px 20px",
+                              WebkitMaskRepeat: "repeat-y",
+                            }}
+                          />
                         </div>
-                        <div
-                          className="w-3 shrink-0"
-                          style={{
-                            backgroundColor: "white",
-                            WebkitMaskImage:
-                              "radial-gradient(circle at 12px 10px, transparent 4px, black 5px)",
-                            WebkitMaskSize: "12px 20px",
-                            WebkitMaskRepeat: "repeat-y",
-                          }}
-                        />
-                      </div>
-                    </motion.div>
-                  ))}
-                </motion.div>
-              </AnimatePresence>
-            </div>
-
-            {showLegacyPagination && totalPages > 1 && (
-              <div className="flex items-center justify-center gap-3 mt-8">
-                <button
-                  type="button"
-                  onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
-                  disabled={page === 0}
-                  className="px-4 py-2 text-sm font-bold border border-primary/20 text-primary rounded-md disabled:opacity-40"
-                >
-                  이전
-                </button>
-
-                <span className="text-sm text-primary">
-                  {page + 1} / {Math.max(totalPages, 1)}
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPage((prev) => Math.min(prev + 1, totalPages - 1))
-                  }
-                  disabled={page >= totalPages - 1}
-                  className="px-4 py-2 text-sm font-bold border border-primary/20 text-primary rounded-md disabled:opacity-40"
-                >
-                  다음
-                </button>
+                      </motion.div>
+                    ))}
+                  </motion.div>
+                </AnimatePresence>
               </div>
-            )}
 
-            {totalPages > 1 && (
-              <Pagination
-                currentPage={page + 1}
-                totalPages={totalPages}
-                onPageChange={(target) => setPage(target - 1)}
-                groupSize={totalPages}
-              />
-            )}
+              {showLegacyPagination && totalPages > 1 && (
+                <div className="flex items-center justify-center gap-3 mt-8">
+                  <button
+                    type="button"
+                    onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
+                    disabled={page === 0}
+                    className="px-4 py-2 text-sm font-bold border border-primary/20 text-primary rounded-md disabled:opacity-40"
+                  >
+                    이전
+                  </button>
 
-          </>
-        )}
+                  <span className="text-sm text-primary">
+                    {page + 1} / {Math.max(totalPages, 1)}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPage((prev) => Math.min(prev + 1, totalPages - 1))
+                    }
+                    disabled={page >= totalPages - 1}
+                    className="px-4 py-2 text-sm font-bold border border-primary/20 text-primary rounded-md disabled:opacity-40"
+                  >
+                    다음
+                  </button>
+                </div>
+              )}
+
+              {totalPages > 1 && (
+                <Pagination
+                  currentPage={page + 1}
+                  totalPages={totalPages}
+                  onPageChange={(target) => setPage(target - 1)}
+                  groupSize={totalPages}
+                />
+              )}
+
+            </>
+          )}
         </div>
       </div>
 

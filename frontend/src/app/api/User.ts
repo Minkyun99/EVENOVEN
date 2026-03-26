@@ -1,5 +1,6 @@
 import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
 import type { UserInfo } from "../types/Auth";
+import type { Bakery } from "../types/Bakery";
 
 interface UserResponse {
   success: boolean;
@@ -19,4 +20,26 @@ export const fetchUserProfile = async (userId: number | string): Promise<UserInf
 
   const json = (await response.json()) as UserResponse;
   return json.data;
+};
+
+export interface UserRecommendationResponse {
+  bakeries: Bakery[];
+}
+
+export const fetchUserRecommendation = async (
+  userId: number | string
+): Promise<UserRecommendationResponse> => {
+  const response = await apiFetchWithAuth(
+    `/api/v1/users/${userId}/recommendation`,
+    {
+      method: "GET",
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(`추천 목록 조회 실패: ${response.status}`);
+  }
+
+  const result = await response.json();
+  return result.data;
 };

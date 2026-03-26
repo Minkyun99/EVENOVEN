@@ -9,16 +9,15 @@ import rollcake from "../assets/breads/rollcake.png";
 
 import { RECOMMEND_ICONS } from "../../utils/recommendAssets";
 
-import { mockBakeries } from "../../constants/bakeries";
 import { useMainPageStore } from "../../store/MainPage";
 import { useSectionScroll } from "../../hooks/useSectionScroll";
 import { useBakeryNavigation } from "../../hooks/Navigations";
+import { useUserStore } from "../../store/User";
+import { fetchUserRecommendation } from "../api/User";
 import {
   getBakeryAddress,
-  getBakeryBestWaitMessage,
   getBakeryEmoji,
   getBakeryKeywordText,
-  shuffleAndPickBakeries,
 } from "../../utils/bakeries";
 import KakaoMap from "../components/KakaoMap";
 
@@ -43,6 +42,9 @@ export default function MainPage() {
 
   const { navigateToBakery } = useBakeryNavigation();
 
+  const user = useUserStore((state) => state.user);
+  const showSection2 = !!user && randomBakeries.length > 0;
+
   // Create random, stable indices for the 3 recommend images
   const randomImageIndices = useMemo(() => {
     if (RECOMMEND_ICONS.length === 0) return [0, 0, 0];
@@ -50,9 +52,23 @@ export default function MainPage() {
   }, [randomBakeries]);
 
   useEffect(() => {
-    const picked = shuffleAndPickBakeries(mockBakeries, 3);
-    setRandomBakeries(picked);
-  }, [setRandomBakeries]);
+    const loadRecommendation = async () => {
+      if (user?.userId) {
+        try {
+          const data = await fetchUserRecommendation(user.userId);
+          const bakeries = data?.bakeries || [];
+          setRandomBakeries(bakeries);
+        } catch (error) {
+          console.error("추천 정보를 불러오지 못했습니다:", error);
+          setRandomBakeries([]);
+        }
+      } else {
+        setRandomBakeries([]);
+      }
+    };
+
+    void loadRecommendation();
+  }, [user?.userId, setRandomBakeries]);
 
   useSectionScroll({
     containerRef,
@@ -82,7 +98,7 @@ export default function MainPage() {
       <Header />
 
       <div className="fixed right-4 top-1/8 -translate-y-1/2 z-50 flex flex-col gap-3">
-        {[0, 1].map((index) => (
+        {(showSection2 ? [0, 1] : [0]).map((index) => (
           <button
             key={index}
             onClick={() => scrollToSection(index)}
@@ -199,88 +215,83 @@ export default function MainPage() {
         </section>
 
         {/* SECTION 2 */}
-        <section className="h-screen snap-start flex flex-col justify-center py-20">
-          <motion.div
-            initial={{ y: 80, opacity: 0 }}
-            whileInView={{ y: 0, opacity: 1 }}
-            viewport={{ amount: 0.3 }}
-            transition={{ type: "spring", stiffness: 50, damping: 20 }}
-            className="space-y-16 text-primary"
-          >
-            <div className="text-center mb-10">
-              <div className="inline-block relative">
-                <h1 className="text-4xl font-black text-primary mb-2 uppercase tracking-tighter">
-                  From OVUNI
-                </h1>
-                <div className="h-0.5 b-1 bg-primary/20 w-full rounded-full"></div>
-                <p className="text-primary/70 mt-2 tracking-widest text-sm uppercase">
-                  오브니가 키워드를 기반으로 추천해드릴게요!
-                </p>
+        {showSection2 && (
+          <section className="h-screen snap-start flex flex-col justify-center py-20">
+            <motion.div
+              initial={{ y: 80, opacity: 0 }}
+              whileInView={{ y: 0, opacity: 1 }}
+              viewport={{ amount: 0.3 }}
+              transition={{ type: "spring", stiffness: 50, damping: 20 }}
+              className="space-y-16 text-primary"
+            >
+              <div className="text-center mb-10">
+                <div className="inline-block relative">
+                  <h1 className="text-4xl font-black text-primary mb-2 uppercase tracking-tighter">
+                    From OVUNI
+                  </h1>
+                  <div className="h-0.5 b-1 bg-primary/20 w-full rounded-full"></div>
+                  <p className="text-primary/70 mt-2 tracking-widest text-sm uppercase">
+                    오브니가 키워드를 기반으로 추천해드릴게요!
+                  </p>
+                </div>
               </div>
-            </div>
 
-            <div className="space-y-12">
-              {randomBakeries.map((bakery, index) => {
-                const keywordText = getBakeryKeywordText(bakery);
-                const waitMessage = getBakeryBestWaitMessage(bakery);
+              <div className="space-y-12">
+                {randomBakeries.map((bakery, index) => {
+                  const keywordText = getBakeryKeywordText(bakery);
 
-                return (
-                  <motion.div
-                    key={`${bakery.name}-${index}`}
-                    initial={{ x: index % 2 === 0 ? -30 : 30, opacity: 0 }}
-                    whileInView={{ x: 0, opacity: 1 }}
-                    transition={{ duration: 0.6, delay: 0.1 * index }}
-                    onClick={() => navigateToBakery(bakery.slug, bakery.id)}
-                    className={`flex ${index % 2 !== 0 ? "flex-row-reverse text-right" : ""
-                      } items-center gap-8 group cursor-pointer px-2`}
-                  >
-                    <div className="w-24 h-24 shrink-0 relative group-hover:scale-110 transition-transform">
-                      <div
-                        className="w-full h-full bg-primary/5 rounded-full shadow-sm overflow-hidden flex items-center justify-center p-2"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigateToBakery(bakery.slug, bakery.id);
-                        }}
-                      >
-                        {/* <KakaoMap
-                          bakeries={[bakery]}
-                          onMarkerClick={(bakery) => navigateToBakery(bakery.slug, bakery.id)}
-                        /> */}
-                        <img
-                          src={RECOMMEND_ICONS[randomImageIndices[index]] || RECOMMEND_ICONS[0]}
-                          alt="bakery-icon"
-                          className="w-full h-full object-contain"
-                        />
-
-
-                      </div>
-                    </div>
-
-                    <div className="flex-1 border-b-2 border-dotted border-primary/30 pb-4">
-                      <div
-                        className={`flex ${index % 2 !== 0 ? "flex-row-reverse" : ""
-                          } justify-between items-end mb-1`}
-                      >
-                        <h3 className="text-xl font-bold">{bakery.name}</h3>
-                        <span className="text-lg font-black text-primary/40">
-                          {String(index + 1).padStart(2, "0")}
-                        </span>
+                  return (
+                    <motion.div
+                      key={`${bakery.name}-${index}`}
+                      initial={{ x: index % 2 === 0 ? -30 : 30, opacity: 0 }}
+                      whileInView={{ x: 0, opacity: 1 }}
+                      transition={{ duration: 0.6, delay: 0.1 * index }}
+                      onClick={() => navigateToBakery(bakery.slug, bakery.id)}
+                      className={`flex ${index % 2 !== 0 ? "flex-row-reverse text-right" : ""
+                        } items-center gap-8 group cursor-pointer px-2`}
+                    >
+                      <div className="w-24 h-24 shrink-0 relative group-hover:scale-110 transition-transform">
+                        <div
+                          className="w-full h-full bg-primary/5 rounded-full shadow-sm overflow-hidden flex items-center justify-center p-2"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigateToBakery(bakery.slug, bakery.id);
+                          }}
+                        >
+                          <img
+                            src={RECOMMEND_ICONS[randomImageIndices[index]] || RECOMMEND_ICONS[0]}
+                            alt="bakery-icon"
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
                       </div>
 
-                      <p className="text-primary/70 text-sm italic">
-                        {keywordText} · ★ {bakery.rating}
-                      </p>
+                      <div className="flex-1 border-b-2 border-dotted border-primary/30 pb-4">
+                        <div
+                          className={`flex ${index % 2 !== 0 ? "flex-row-reverse" : ""
+                            } justify-between items-end mb-1`}
+                        >
+                          <h3 className="text-xl font-bold">{bakery.name}</h3>
+                          <span className="text-lg font-black text-primary/40">
+                            {String(index + 1).padStart(2, "0")}
+                          </span>
+                        </div>
 
-                      <p className="text-primary/50 text-xs mt-1">
-                        {getBakeryAddress(bakery)}
-                      </p>
-                    </div>
-                  </motion.div>
-                );
-              })}
-            </div>
-          </motion.div>
-        </section>
+                        <p className="text-primary/70 text-sm italic">
+                          {keywordText} · ★ {bakery.rating}
+                        </p>
+
+                        <p className="text-primary/50 text-xs mt-1">
+                          {getBakeryAddress(bakery)}
+                        </p>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </div>
+            </motion.div>
+          </section>
+        )}
       </main>
 
       <AnimatePresence>

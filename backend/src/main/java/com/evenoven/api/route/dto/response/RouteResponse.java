@@ -1,10 +1,11 @@
 package com.evenoven.api.route.dto.response;
 
+import com.evenoven.api.bakery.dto.response.BakerySummaryResponse;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.UUID;
 
 @Schema(description = "루트 상세 응답")
 public record RouteResponse(
@@ -18,12 +19,15 @@ public record RouteResponse(
         @Schema(description = "공개 여부", example = "true")
         Boolean isPublic,
 
-        @Schema(description = "루트에 포함된 빵집 ID(UUID) 목록",
-                example = "[\"11111111-1111-1111-1111-111111111111\", \"22222222-2222-2222-2222-222222222222\", \"33333333-3333-3333-3333-333333333333\"]")
-        List<UUID> bakeryIds,
+        @ArraySchema(schema = @Schema(implementation = BakerySummaryResponse.class),
+                arraySchema = @Schema(description = "루트에 포함된 빵집 목록(순서 포함)"))
+        List<BakerySummaryResponse> bakeries,
 
         @Schema(description = "작성자 유저 ID", example = "12")
         Long ownerUserId,
+
+        @Schema(description = "작성자 닉네임", example = "빵순이")
+        String ownerNickname,
 
         @Schema(description = "생성 시간", example = "2026-03-23T10:00:00")
         LocalDateTime createdAt,

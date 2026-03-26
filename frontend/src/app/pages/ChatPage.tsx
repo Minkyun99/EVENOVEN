@@ -31,6 +31,7 @@ import type {
 import type { UserInfo } from "../types/Auth";
 
 import { parseBakeryRouteResponse } from "../../utils/ParseBakeryRouteResponse";
+import { fetchBakeriesByKeyword } from "../api/SearchPage";
 
 import type { Bakery } from "../types/Bakery";
 
@@ -231,6 +232,20 @@ function findMatchedBakeryByCard(
   return findMatchedBakery(card.name, recommendations);
 }
 
+const endChatSession = async (sessionId: string): Promise<Response> => {
+  return fetch(`/api/v1/chat/sessions/${sessionId}`, {
+    method: "DELETE",
+    headers: buildAuthHeaders(),
+  });
+};
+
+const softEndChatSession = async (sessionId: string): Promise<Response> => {
+  return fetch(`/api/v1/chat/sessions/${sessionId}/soft-end`, {
+    method: "POST",
+    headers: buildAuthHeaders(),
+  });
+};
+
 export default function ChatPage() {
   const navigate = useNavigate();
   const { navigateToBakery } = useBakeryNavigation();
@@ -249,12 +264,55 @@ export default function ChatPage() {
   const isLoading = useChatStore((state) => state.isLoading);
   const setIsLoading = useChatStore((state) => state.setIsLoading);
 
+  const [resolvedCoordsMap, setResolvedCoordsMap] = useState<Record<string, { latitude: number; longitude: number }>>({});
+
   const searchKeywords = useChatStore((state) => state.searchKeywords);
   const setSearchKeywords = useChatStore((state) => state.setSearchKeywords);
 
   const user = useUserStore((state) => state.user);
   const setUser = useUserStore((state) => state.setUser);
   const isAuthLoading = useUserStore((state) => state.isAuthLoading);
+
+  const handleEndChat = async () => {
+    if (!sessionId) {
+      navigate("/");
+      return;
+    }
+    if (window.confirm("진행 중인 채팅 내용을 삭제하시겠습니까?")) {
+      try {
+        await endChatSession(sessionId);
+        localStorage.removeItem(CHAT_SESSION_ID_STORAGE);
+        setSessionId(null);
+        navigate("/");
+      } catch (e) {
+        console.error("채팅 종료 실패", e);
+        alert("채팅 삭제에 실패했습니다.");
+      }
+    }
+  };
+
+  const handleBack = async () => {
+    if (sessionId) {
+      try {
+        await softEndChatSession(sessionId);
+      } catch (e) {
+        console.error("소프트 종료 실패", e);
+      }
+    }
+    navigate(-1);
+  };
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (sessionId) {
+        softEndChatSession(sessionId).catch(e => console.error("소프트 종료 실패", e));
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [sessionId]);
   const setIsAuthLoading = useUserStore((state) => state.setIsAuthLoading);
 
   const isModalOpen = useUIStore((state) => state.isModalOpen);
@@ -284,6 +342,7 @@ export default function ChatPage() {
   const [isGuestMode, setIsGuestMode] = useState(false);
   const [isGuestLocked, setIsGuestLocked] = useState(false);
   const [guestSessionKey, setGuestSessionKey] = useState<string | null>(null);
+  const [isMenuExpanded, setIsMenuExpanded] = useState(false);
   const [expandedRouteKeys, setExpandedRouteKeys] = useState<
     Record<number, boolean>
   >({});
@@ -332,8 +391,7 @@ export default function ChatPage() {
       });
 
       const shareText = [
-        `요청하신 방문 기간/시간(${
-          parsedRoute.visitDate ?? "선택한 날짜"
+        `요청하신 방문 기간/시간(${parsedRoute.visitDate ?? "선택한 날짜"
         } 하루)을 고려해서 (대중교통 이동 기준 동선 포함) 아래와 같이 코스를 구성했습니다.`,
         parsedRoute.assumedStartTime
           ? `${parsedRoute.assumedStartTime} 출발 기준`
@@ -463,6 +521,7 @@ export default function ChatPage() {
           if (!cancelled) {
             setSessionId(newSessionId);
             setIsGuestLocked(false);
+            setGuestSessionKey(null);
           }
           return;
         }
@@ -483,7 +542,6 @@ export default function ChatPage() {
           }
           return;
         }
-
         const newGuestSessionId = await createChatSession(guestKey);
         localStorage.setItem(CHAT_SESSION_ID_STORAGE, newGuestSessionId);
 
@@ -501,6 +559,50 @@ export default function ChatPage() {
       cancelled = true;
     };
   }, [user, isAuthLoading, setSessionId]);
+
+  // 0. 좌표 결손 보정 로직 (useEffect)
+  useEffect(() => {
+    const fetchMissingCoords = async () => {
+      // 모든 bot 메시지에 대해 좌표 보정 시도 (추천 객체가 있어도 보완적으로 수행)
+      const botMessages = messages.filter(m => m.role === "bot");
+
+      for (const msg of botMessages) {
+        try {
+          const parsed = parseBakeryRouteResponse(msg.text);
+          if (!parsed || parsed.bakeries.length === 0) continue;
+
+          for (const card of parsed.bakeries) {
+            const normalizedName = normalizeBakeryName(card.name);
+            const key = `${msg.id}-${normalizedName}`;
+            if (resolvedCoordsMap[key]) continue;
+
+            // 대괄호 제거 후 검색 시도
+            const searchKeyword = card.name.replace(/[\[\]]/g, '').trim();
+            const searchResp = await fetchBakeriesByKeyword(searchKeyword);
+            if (searchResp.success && searchResp.data.content.length > 0) {
+              const b = searchResp.data.content.find((item: any) =>
+                normalizeBakeryName(item.name).includes(normalizeBakeryName(card.name)) ||
+                normalizeBakeryName(card.name).includes(normalizeBakeryName(item.name))
+              ) || searchResp.data.content[0];
+
+              if (b.latitude && b.longitude) {
+                setResolvedCoordsMap(prev => ({
+                  ...prev,
+                  [key]: { latitude: b.latitude!, longitude: b.longitude! }
+                }));
+              }
+            }
+          }
+        } catch (err) {
+          console.error("좌표 자동 보정 실패:", err);
+        }
+      }
+    };
+
+    if (messages.length > 0) {
+      fetchMissingCoords();
+    }
+  }, [messages, resolvedCoordsMap]);
 
   useEffect(() => {
     const loadChatHistory = async () => {
@@ -683,8 +785,7 @@ export default function ChatPage() {
 
     setSavingMessageId(messageId);
     setRouteName(
-      `${searchKeywords.region || "서울"} ${
-        searchKeywords.district || ""
+      `${searchKeywords.region || "서울"} ${searchKeywords.district || ""
       } 빵집 투어`
     );
     setIsModalOpen(true);
@@ -692,18 +793,47 @@ export default function ChatPage() {
 
   const confirmSaveRoute = async () => {
     const targetMessage = messages.find((m) => m.id === savingMessageId);
-    if (!targetMessage || !targetMessage.recommendations) return;
+    if (!targetMessage) {
+      alert("대상 메시지를 찾을 수 없습니다.");
+      return;
+    }
+
+    const parsedRoute = parseBakeryRouteResponse(targetMessage.text);
+    if (!parsedRoute || parsedRoute.bakeries.length === 0) {
+      alert("저장할 빵집 루트 정보를 찾을 수 없습니다.");
+      setSavingMessageId(null);
+      setIsModalOpen(false);
+      return;
+    }
+
+    const payloadBakeries = parsedRoute.bakeries.map((card) => {
+      const normalizedName = normalizeBakeryName(card.name);
+
+      let matched = targetMessage.recommendations?.find((r: any) => normalizeBakeryName(r.name) === normalizedName);
+      if (!matched) {
+        matched = targetMessage.recommendations?.find((r: any) => {
+          const rName = normalizeBakeryName(r.name);
+          return rName.includes(normalizedName) || normalizedName.includes(rName);
+        });
+      }
+
+      const resolved = resolvedCoordsMap[`${targetMessage.id}-${normalizedName}`];
+
+      return {
+        id: matched?.id || matched?.bakeryId || null,
+        name: card.name,
+        address: card.address || matched?.address || "",
+        latitude: matched?.latitude || matched?.lat || matched?.y || resolved?.latitude || 0,
+        longitude: matched?.longitude || matched?.lng || matched?.x || resolved?.longitude || 0,
+      };
+    });
 
     const payload = {
       title:
         routeName ||
-        `${searchKeywords?.region || "서울"} ${
-          searchKeywords?.district || ""
-        } 빵집 투어`,
-      description: `챗봇이 추천해준 ${
-        searchKeywords?.keywords?.join(", ") || "맛있는"
-      } 빵집 루트입니다.`,
-      bakeries: targetMessage.recommendations,
+        `${searchKeywords?.region || "서울"} ${searchKeywords?.district || ""} 빵집 투어`,
+      description: `챗봇이 추천해준 ${searchKeywords?.keywords?.join(", ") || "맛있는"} 빵집 루트입니다.`,
+      bakeries: payloadBakeries,
     };
 
     try {
@@ -901,7 +1031,7 @@ export default function ChatPage() {
 
   return (
     <div className="h-screen bg-transparent flex flex-col overflow-hidden">
-      <Header title="루트 추천" />
+      <Header title="루트 추천" onBack={handleBack} />
 
       <div className="flex-1 overflow-y-auto max-w-4xl w-full mx-auto px-4 py-6 no-scrollbar">
         <div className="space-y-4">
@@ -910,14 +1040,12 @@ export default function ChatPage() {
               key={message.id}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              className={`flex ${
-                message.role === "bot" ? "justify-start" : "justify-end"
-              }`}
+              className={`flex ${message.role === "bot" ? "justify-start" : "justify-end"
+                }`}
             >
               <div
-                className={`flex items-end gap-2 w-full ${
-                  message.role === "bot" ? "" : "flex-row-reverse"
-                }`}
+                className={`flex items-end gap-2 w-full ${message.role === "bot" ? "" : "flex-row-reverse"
+                  }`}
               >
                 {message.role === "bot" && (
                   <div className="w-8 h-8 bg-white rounded-xl flex items-center justify-center overflow-hidden shrink-0 border border-primary/50 self-start mt-2">
@@ -945,50 +1073,64 @@ export default function ChatPage() {
                     parsedRoute &&
                     parsedRoute.bakeries.length > 0
                   ) {
-                    // KakaoMap은 latitude/longitude가 유효한 숫자여야 마커를 렌더링함
-                    const mapBakeries: Bakery[] = (message.recommendations || [])
-                      .filter((b) => {
-                        const lat = Number(b.latitude);
-                        const lng = Number(b.longitude);
-                        return Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0;
-                      })
-                      .map((b) => ({
-                        id: String(b.id || b.bakeryId || ""),
-                        bakeryId: String(b.bakeryId || b.id || ""),
-                        name: b.name || "",
-                        slug: b.slug || "",
-                        address: b.address || b.roadAddress || b.jibunAddress || "",
-                        roadAddress: b.roadAddress || "",
-                        jibunAddress: b.jibunAddress || "",
-                        district: b.district || "",
-                        latitude: Number(b.latitude),
-                        longitude: Number(b.longitude),
-                      }));
-                    const isExpanded = Boolean(expandedRouteKeys[message.id]);
+                    const isExpanded = expandedRouteKeys[message.id];
+                    const visibleBakeryItems = parsedRoute.bakeries.map((card, idx) => {
+                      // 1. Try name-based match
+                      let matched = message.recommendations?.find((r: any) => normalizeBakeryName(r.name) === normalizeBakeryName(card.name));
 
-                    const visibleBakeryItems = (
-                      isExpanded
-                        ? parsedRoute.bakeries
-                        : parsedRoute.bakeries.slice(0, 3)
-                    ).map((card) => {
-                      const originalIndex = parsedRoute.bakeries.findIndex(
-                        (item) =>
-                          item.rank === card.rank && item.name === card.name
-                      );
+                      // 2. Try fuzzy name match (contains)
+                      if (!matched) {
+                        matched = message.recommendations?.find((r: any) => {
+                          const rn = normalizeBakeryName(r.name);
+                          const cn = normalizeBakeryName(card.name);
+                          return rn.includes(cn) || cn.includes(rn);
+                        });
+                      }
 
-                      return {
-                        card,
-                        matched: findMatchedBakeryByCard(
-                          card,
-                          originalIndex,
-                          message.recommendations
-                        ),
-                      };
+                      // 3. Last resort: Index-based match if lengths are compatible
+                      if (!matched && message.recommendations && message.recommendations.length > idx) {
+                        matched = message.recommendations[idx];
+                      }
+
+                      // 4. Resolve from fallbacks if still missing
+                      const resolved = resolvedCoordsMap[`${message.id}-${normalizeBakeryName(card.name)}`];
+                      if (!matched && resolved) {
+                        matched = { ...card, ...resolved } as any;
+                      }
+
+                      return { card, matched };
                     });
+
+                    const mapBakeries = visibleBakeryItems
+                      .filter((item) => {
+                        const resolved = resolvedCoordsMap[`${message.id}-${normalizeBakeryName(item.card.name)}`];
+                        const hasCoords = (item.matched && (item.matched.latitude || item.matched.lat || item.matched.y)) || resolved;
+                        return hasCoords;
+                      })
+                      .map((item) => {
+                        const resolved = resolvedCoordsMap[`${message.id}-${normalizeBakeryName(item.card.name)}`];
+                        const lat = item.matched?.latitude || item.matched?.lat || item.matched?.y || resolved?.latitude;
+                        const lon = item.matched?.longitude || item.matched?.lng || item.matched?.x || resolved?.longitude;
+
+                        console.log(`Bakery Map Item [${item.card.name}]:`, { lat, lon, id: item.matched?.id });
+
+                        return {
+                          id: item.matched?.id || item.matched?.bakeryId || `temp-${item.card.name}`,
+                          name: item.card.name,
+                          address: item.card.address,
+                          latitude: lat,
+                          longitude: lon,
+                        };
+                      }) as any;
+
+                    if (mapBakeries.length > 0) {
+                      console.log(`Total Bakeries for Map in msg ${message.id}:`, mapBakeries.length);
+                    }
 
                     return (
                       <div className="w-full max-w-[85%] space-y-4">
-                        <div className="px-4 py-3 border-2 bg-white border-primary/20 text-primary rounded-lg shadow-xs">
+                        {/* Summary Bubble */}
+                        <div className="px-4 py-3 border-2 bg-white border-primary/20 text-primary rounded-lg shadow-xs transition-all">
                           <p className="text-sm leading-6 whitespace-pre-wrap">
                             요청하신 방문 기간/시간(
                             {parsedRoute.visitDate ?? "선택한 날짜"} 하루)을
@@ -1005,254 +1147,151 @@ export default function ChatPage() {
                           </p>
                         </div>
 
-                        {message.recommendations &&
-                          message.recommendations.length > 0 && (
-                            <div className="relative w-full max-w-[380px] drop-shadow-sm mt-2">
-                              <div
-                                className="w-full h-2"
-                                style={{
-                                  backgroundImage:
-                                    "radial-gradient(circle at 10px 0, transparent 4px, white 5px)",
-                                  backgroundSize: "20px 10px",
-                                  backgroundRepeat: "repeat-x",
-                                }}
-                              />
-
-                              <div className="bg-white px-5 py-2 relative z-10 w-full">
-                                <div className="flex justify-between items-center mb-3 mt-1">
-                                  <div className="border border-gray-800 rounded-full py-0.5 px-2 mr-5 inline-block bg-primary text-[#fdfaf7]">
-                                    <h3 className="font-bold text-[10px] tracking-wider font-mono uppercase">
-                                      OVUNI&apos;S PICK
-                                    </h3>
-                                  </div>
-                                  <p className="text-primary text-[10px] font-mono tracking-widest">
-                                    {parsedRoute.visitDate
-                                      ? parsedRoute.visitDate.replaceAll(
-                                          "-",
-                                          ". "
-                                        ) + "."
-                                      : new Date().toLocaleDateString()}
-                                  </p>
-                                </div>
-
-                                <div className="bg-black/3 h-52 mb-4 border-2 border-dashed border-primary/40 group relative overflow-hidden transition-colors hover:bg-black/5">
-                                <KakaoMap
-                                  bakeries={mapBakeries}
-                                  className="w-full h-full"
-                                />
-                                  <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity z-20 pointer-events-none">
-                                    <span className="text-white text-[10px] px-3 py-1 border border-white rounded-full">
-                                      지도로 크게 보기
-                                    </span>
-                                  </div>
-                                </div>
-
-                                <div className="flex gap-2 mb-4 mt-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleShareRoute(parsedRoute)}
-                                    className="flex-1 py-2.5 rounded-none font-bold transition-all border-2 border-primary text-[10px] font-mono tracking-widest flex items-center justify-center gap-2 bg-transparent text-primary hover:bg-black/5 uppercase"
-                                  >
-                                    지도 공유하기
-                                  </button>
-
-                                  <motion.button
-                                    whileHover={
-                                      !message.isSaved ? { scale: 1.02 } : {}
-                                    }
-                                    whileTap={
-                                      !message.isSaved ? { scale: 0.98 } : {}
-                                    }
-                                    onClick={
-                                      !message.isSaved
-                                        ? () => handleSaveRoute(message.id)
-                                        : undefined
-                                    }
-                                    disabled={message.isSaved}
-                                    className={`flex-1 py-2.5 rounded-none font-bold transition-all border-2 border-primary text-[10px] font-mono tracking-widest flex items-center justify-center gap-2 ${
-                                      message.isSaved
-                                        ? "bg-black/5 text-primary cursor-default border-dashed"
-                                        : "bg-transparent text-primary hover:bg-black/5 uppercase"
-                                    }`}
-                                  >
-                                    {message.isSaved
-                                      ? "ROUTE KEPT"
-                                      : "KEEP THIS ROUTE"}
-                                  </motion.button>
-                                </div>
-                              </div>
-
-                              <div
-                                className="w-full h-2"
-                                style={{
-                                  backgroundImage:
-                                    "radial-gradient(circle at 10px 8px, transparent 4px, white 5px)",
-                                  backgroundSize: "20px 10px",
-                                  backgroundRepeat: "repeat-x",
-                                }}
-                              />
-                            </div>
-                          )}
-
-                        <details
-                          open={isExpanded}
-                          className="w-full rounded-2xl border border-primary/15 bg-white"
-                        >
-                          <summary
-                            onClick={(e) => {
-                              e.preventDefault();
+                        {/* Wavy Ticket Container */}
+                        <div className="flex flex-col items-center w-full overflow-visible">
+                          <motion.div
+                            layout
+                            onClick={() => {
                               setExpandedRouteKeys((prev) => ({
                                 ...prev,
                                 [message.id]: !prev[message.id],
                               }));
                             }}
-                            className="cursor-pointer list-none px-4 py-3 flex items-center justify-between"
+                            className="w-full max-w-[380px] bg-white relative cursor-pointer mx-auto shadow-[0_10px_40px_rgba(0,0,0,0.1)] transition-all overflow-visible"
+                            style={{
+                              WebkitMaskImage:
+                                "radial-gradient(circle at 10px 0, transparent 4px, black 5px), radial-gradient(circle at 10px 100%, transparent 4px, black 5px), linear-gradient(black, black)",
+                              WebkitMaskSize: "20px 12px, 20px 12px, 100% calc(100% - 24px)",
+                              WebkitMaskPosition: "0 top, 0 bottom, 0 12px",
+                              WebkitMaskRepeat: "repeat-x, repeat-x, no-repeat",
+                            }}
                           >
-                            <span className="text-sm font-bold text-primary">
-                              추천 빵집 리스트
-                            </span>
-                            <span className="text-xs font-semibold text-primary/70">
-                              {isExpanded
-                                ? "접기"
-                                : `${parsedRoute.bakeries.length}곳 중 3곳 보기`}
-                            </span>
-                          </summary>
+                            <div className={`px-6 transition-all ${isExpanded ? "py-10" : "py-6"}`}>
+                              {/* Header: Badge & Date */}
+                              <div className="flex justify-between items-center mb-6">
+                                <div className="bg-primary text-white px-3 py-1 rounded-full text-[10px] font-bold tracking-wider uppercase">
+                                  OVUNI&apos;S PICK
+                                </div>
+                                <div className="text-[11px] font-mono text-primary/60">
+                                  {parsedRoute.visitDate
+                                    ? parsedRoute.visitDate.replaceAll("-", ". ") + "."
+                                    : new Date().toLocaleDateString("ko-KR", { year: "numeric", month: "numeric", day: "numeric" })}
+                                </div>
+                              </div>
 
-                          <div className="px-4 pb-4 space-y-3">
-                            {visibleBakeryItems.map(({ card, matched }) => {
-                              const bakeryId =
-                                matched?.id ||
-                                matched?.bakeryId ||
-                                (matched as any)?.bakery_id;
-                              const slug =
-                                matched?.slug ||
-                                (matched as any)?.slug_en ||
-                                (matched as any)?.slug_ko;
-                              const canOpenDetail = Boolean(bakeryId && slug);
-                              // 디버그: 개발 중 id/slug 확인
-                              if (!canOpenDetail && matched) {
-                                console.warn("[ChatPage] canOpenDetail=false", {
-                                  name: card.name,
-                                  matchedId: matched?.id,
-                                  matchedBakeryId: matched?.bakeryId,
-                                  matchedSlug: matched?.slug,
-                                  matched,
-                                });
-                              }
-
-                              return (
-                                <button
-                                  key={`${card.rank}-${card.name}`}
-                                  type="button"
-                                  disabled={!canOpenDetail}
-                                  onClick={() => {
-                                    if (!bakeryId || !slug) return;
-                                    navigateToBakery(slug, bakeryId);
-                                  }}
-                                  className={`w-full rounded-2xl border px-4 py-4 text-left transition-all ${
-                                    canOpenDetail
-                                      ? "border-primary/15 bg-white hover:bg-primary/5"
-                                      : "border-gray-200 bg-gray-50 cursor-not-allowed"
-                                  }`}
-                                >
-                                  <div className="flex justify-between items-start gap-3">
-                                    <div className="min-w-0">
-                                      <p className="text-[11px] text-primary/40">
-                                        추천 {card.rank}
-                                      </p>
-                                      <h4 className="text-base font-bold text-primary break-words">
-                                        {card.name}
-                                      </h4>
-                                      <p className="text-sm text-primary/60 break-words">
-                                        {card.address ||
-                                          card.district ||
-                                          "위치 정보 없음"}
-                                      </p>
+                              <AnimatePresence mode="wait">
+                                {isExpanded ? (
+                                  <motion.div
+                                    key="expanded"
+                                    initial={{ opacity: 0, height: 0 }}
+                                    animate={{ opacity: 1, height: "auto" }}
+                                    exit={{ opacity: 0, height: 0 }}
+                                    className="overflow-hidden"
+                                  >
+                                    {/* Map Area */}
+                                    <div className="bg-black/5 h-50 mb-6 border-1 border-dashed border-primary/20 relative overflow-hidden rounded-sm">
+                                      <KakaoMap
+                                        bakeries={mapBakeries}
+                                        className="w-full h-full"
+                                        hideControls={true}
+                                        showRoute={true}
+                                      />
+                                      <div className="absolute inset-0 bg-black/5 pointer-events-none" />
                                     </div>
 
-                                    {typeof card.rating === "number" && (
-                                      <div className="shrink-0 rounded-full border border-primary/15 px-3 py-1 text-sm font-semibold text-primary bg-white">
-                                        ★ {card.rating}
+                                    {/* Bakery List */}
+                                    <div className="space-y-5 mb-8">
+                                      {visibleBakeryItems.map(({ card, matched }, idx) => {
+                                        const bakeryId = matched?.id || matched?.bakeryId || (matched as any)?.bakery_id;
+                                        const slug = matched?.slug || (matched as any)?.slug_en || (matched as any)?.slug_ko;
+
+                                        return (
+                                          <div
+                                            key={`${idx}-${card.name}`}
+                                            className="group cursor-pointer flex justify-between items-baseline"
+                                            onClick={async (e) => {
+                                              e.stopPropagation();
+                                              if (bakeryId && slug) {
+                                                navigateToBakery(slug, bakeryId);
+                                              } else {
+                                                try {
+                                                  const searchData = await fetchBakeriesByKeyword(card.name, 0, 1);
+                                                  if (searchData.success && searchData.data?.content?.[0]) {
+                                                    const found = searchData.data.content[0];
+                                                    navigateToBakery(found.slug || card.name, found.id);
+                                                  }
+                                                } catch (err) { console.error(err); }
+                                              }
+                                            }}
+                                          >
+                                            <div className="flex flex-col">
+                                              <span className="text-sm font-bold text-primary group-hover:underline">
+                                                {card.name}
+                                              </span>
+                                              <span className="text-[10px] text-primary/60 mt-0.5">
+                                                {matched?.address || card.address || "주소 정보 없음"}
+                                              </span>
+                                              <span className="text-[10px] text-primary/40 mt-1">
+                                                {`도착 ${card.arrivalTime || "--:--"} · ${card.waitMinutes || 0}분 대기 · ${card.nextDepartureTime || "--:--"} 출발`}
+                                              </span>
+                                            </div>
+                                            <div className="flex items-center gap-1">
+                                              <span className="text-[10px] text-primary/60">★</span>
+                                              <span className="text-[11px] font-mono font-bold text-primary">
+                                                {card.rating ? card.rating.toFixed(1) : "0.0"}
+                                              </span>
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+
+                                    {/* Footer: Divider & Buttons */}
+                                    <div className="pt-6 border-t-2 border-dashed border-primary/10">
+                                      <div className="flex gap-2">
+                                        <motion.button
+                                          whileTap={{ scale: 0.98 }}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (!message.isSaved) handleSaveRoute(message.id);
+                                          }}
+                                          className={`flex-1 py-3 text-[10px] font-bold border-2 transition-all uppercase tracking-[0.2em] ${message.isSaved
+                                            ? "bg-primary/10 text-primary/40 border-dashed border-primary/10 cursor-default"
+                                            : "bg-white text-primary border-primary hover:bg-primary/5"
+                                            }`}
+                                        >
+                                          {message.isSaved ? "ROUTE KEPT" : "KEEP THIS ROUTE"}
+                                        </motion.button>
                                       </div>
-                                    )}
-                                  </div>
-
-                                  <div className="mt-3 flex flex-wrap gap-2 text-xs text-primary/75">
-                                    {card.arrivalTime && (
-                                      <span className="rounded-full bg-primary/5 px-2.5 py-1">
-                                        도착 {card.arrivalTime}
-                                      </span>
-                                    )}
-
-                                    {card.nextDepartureTime && (
-                                      <span className="rounded-full bg-primary/5 px-2.5 py-1">
-                                        출발 {card.nextDepartureTime}
-                                      </span>
-                                    )}
-
-                                    {typeof card.waitMinutes === "number" && (
-                                      <span className="rounded-full bg-primary/5 px-2.5 py-1">
-                                        대기 {card.waitMinutes}분
-                                      </span>
-                                    )}
-
-                                    {card.stationName &&
-                                      typeof card.stationWalkMinutes ===
-                                        "number" && (
-                                        <span className="rounded-full bg-primary/5 px-2.5 py-1">
-                                          {card.stationName} 도보{" "}
-                                          {card.stationWalkMinutes}분
-                                        </span>
-                                      )}
-                                  </div>
-
-                                  <div className="mt-3 flex items-center justify-end">
-                                    <span
-                                      className={`text-xs font-semibold ${
-                                        canOpenDetail
-                                          ? "text-primary/70"
-                                          : "text-gray-400"
-                                      }`}
-                                    >
-                                      {canOpenDetail
-                                        ? "누르면 상세 페이지로 이동"
-                                        : "상세 정보 없음"}
+                                    </div>
+                                  </motion.div>
+                                ) : (
+                                  <motion.div
+                                    key="collapsed"
+                                    initial={{ opacity: 0 }}
+                                    animate={{ opacity: 1 }}
+                                    exit={{ opacity: 0 }}
+                                    className="text-center py-2"
+                                  >
+                                    <span className="text-[11px] font-bold text-primary/50">
+                                      {`Tap to view full plan (${parsedRoute.bakeries.length} bakeries)`}
                                     </span>
-                                  </div>
-                                </button>
-                              );
-                            })}
-
-                            {parsedRoute.bakeries.length > 3 && !isExpanded && (
-                              <div className="flex justify-center pt-1">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedRouteKeys((prev) => ({
-                                      ...prev,
-                                      [message.id]: true,
-                                    }))
-                                  }
-                                  className="rounded-full border border-primary/20 bg-white px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/5 transition"
-                                >
-                                  더보기 ({parsedRoute.bakeries.length - 3}개 더
-                                  보기)
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </details>
+                                  </motion.div>
+                                )}
+                              </AnimatePresence>
+                            </div>
+                          </motion.div>
+                        </div>
                       </div>
                     );
                   }
 
                   return (
                     <div
-                      className={`px-4 py-1.5 border-2 inline-block ${
-                        message.role === "bot"
-                          ? "bg-white border-primary/20 text-primary rounded-lg shadow-xs"
-                          : "bg-white border-primary text-primary rounded-lg shadow-xs"
-                      }`}
+                      className={`px-4 py-1.5 border-2 inline-block ${message.role === "bot"
+                        ? "bg-white border-primary/20 text-primary rounded-lg shadow-xs"
+                        : "bg-white border-primary text-primary rounded-lg shadow-xs"
+                        }`}
                     >
                       <p className="text-primary whitespace-pre-wrap break-words text-sm">
                         {message.text}
@@ -1313,258 +1352,235 @@ export default function ChatPage() {
         </div>
       </div>
 
-      <div className="max-w-4xl w-full mx-auto px-3 pb-4">
-        <div className="grid grid-cols-2 gap-0.5 rounded-md overflow-hidden border-2 border-primary/70">
-          {menuItems.map((item) => (
-            <motion.button
-              key={item.id}
-              whileTap={{ scale: 0.98 }}
-              onClick={() =>
-                setActiveMenu(activeMenu === item.id ? null : item.id)
-              }
-              className={`flex flex-col items-center justify-center p-4 transition-colors ${
-                activeMenu === item.id ? "bg-primary/90" : "bg-primary/70"
-              } text-white`}
-            >
-              <span className="text-2xl mb-1">{item.icon}</span>
-              <span className="text-xs font-normal">{item.label}</span>
-            </motion.button>
-          ))}
-        </div>
-      </div>
+      <div className="bg-white/95 backdrop-blur-md border-t border-primary/10 sticky bottom-0 z-30">
+        <div className="max-w-4xl mx-auto px-4 py-3 relative">
 
-      <AnimatePresence>
-        {activeMenu && (
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 12 }}
-            className="max-w-4xl w-full mx-auto px-3 pb-3"
-          >
-            <div className="bg-white border-2 border-primary/30 rounded-xl p-4 shadow-sm space-y-4">
-              {activeMenu === "region" && (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-4 gap-2">
-                    {Object.keys(districts).map((city) => (
-                      <button
-                        key={city}
-                        onClick={() =>
-                          setSearchKeywords((prev) => ({
-                            ...(prev ?? { keywords: [] }),
-                            region: city,
-                            district: undefined,
-                          }))
-                        }
-                        className={`px-2 py-2 rounded-md text-sm transition-all border ${
-                          searchKeywords?.region === city
-                            ? "bg-primary/80 text-white border-primary/80"
-                            : "bg-transparent text-primary/70 border-primary/70"
-                        }`}
+          {/* Menu Trigger & Modal */}
+          <div className="absolute bottom-[calc(100%+8px)] right-4 z-50 flex flex-col gap-2">
+            <button
+              onClick={handleEndChat}
+              className="w-10 h-10 rounded-full bg-primary/40 text-white flex items-center justify-center shadow-lg backdrop-blur-sm transition-all hover:bg-primary/60"
+              title="채팅 종료"
+            >
+              <span className="text-xl">×</span>
+            </button>
+            <button
+              onClick={() => setIsMenuExpanded(!isMenuExpanded)}
+              className="w-10 h-10 rounded-full bg-primary/40 text-white flex items-center justify-center shadow-lg backdrop-blur-sm transition-all hover:bg-primary/60"
+            >
+              {isMenuExpanded ? "✕" : "⋮"}
+            </button>
+
+            <AnimatePresence>
+              {isMenuExpanded && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                  className="absolute bottom-12 right-0 w-80 bg-white border-2 border-primary/20 rounded-xl shadow-xl overflow-hidden flex flex-col"
+                >
+                  <div className="grid grid-cols-2 gap-0.5 bg-primary/10">
+                    {menuItems.map((item) => (
+                      <motion.button
+                        key={item.id}
+                        whileTap={{ scale: 0.98 }}
+                        onClick={() => {
+                          setActiveMenu(activeMenu === item.id ? null : item.id);
+                        }}
+                        className={`flex flex-col items-center justify-center p-4 text-primary transition-colors ${activeMenu === item.id ? "bg-primary/40" : "bg-white"
+                          } ${activeMenu === item.id ? "text-white" : "text-primar/60"}`}
                       >
-                        {city}
-                      </button>
+                        <span className="text-xl mb-1">{item.icon}</span>
+                        <span className="text-[10px] font-bold">{item.label}</span>
+                      </motion.button>
                     ))}
                   </div>
 
-                  {searchKeywords?.region && (
-                    <div className="relative">
-                      <AnimatePresence>
-                        {isDistrictDropdownOpen && (
-                          <motion.div
-                            initial={{ opacity: 0, y: 8 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: 8 }}
-                            className="absolute z-50 w-full bottom-full mb-2 bg-white border-2 border-primary/50 rounded-md shadow-lg max-h-60 overflow-y-auto no-scrollbar"
-                          >
-                            <div className="p-1">
-                              {(
-                                districts[
-                                  searchKeywords.region as keyof typeof districts
-                                ] || []
-                              ).map((d) => (
+                  <AnimatePresence mode="wait">
+                    {activeMenu && (
+                      <motion.div
+                        key={activeMenu}
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: "auto" }}
+                        exit={{ opacity: 0, height: 0 }}
+                        className="border-t-2 border-primary/10 bg-white p-4 overflow-y-auto max-h-[400px] no-scrollbar"
+                      >
+                        {activeMenu === "region" && (
+                          <div className="space-y-3">
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {Object.keys(districts).map((city) => (
                                 <button
-                                  key={d}
-                                  onClick={() => {
+                                  key={city}
+                                  onClick={() =>
                                     setSearchKeywords((prev) => ({
                                       ...(prev ?? { keywords: [] }),
-                                      district: d,
-                                    }));
-                                    setIsDistrictDropdownOpen(false);
-                                  }}
-                                  className={`w-full text-left px-4 py-2.5 text-sm rounded-md transition-colors ${
-                                    searchKeywords?.district === d
-                                      ? "bg-primary/80 text-white"
-                                      : "text-primary/70 hover:bg-gray-50"
-                                  }`}
+                                      region: city,
+                                      district: undefined,
+                                    }))
+                                  }
+                                  className={`px-1 py-1.5 rounded-md text-[10px] transition-all border font-bold ${searchKeywords?.region === city
+                                    ? "bg-primary/40 text-white border-primary/40"
+                                    : "bg-transparent text-primary/70 border-primary/20"
+                                    }`}
                                 >
-                                  {d}
+                                  {city}
                                 </button>
                               ))}
                             </div>
-                          </motion.div>
+
+                            {searchKeywords?.region && (
+                              <div className="relative">
+                                <button
+                                  onClick={() =>
+                                    setIsDistrictDropdownOpen(!isDistrictDropdownOpen)
+                                  }
+                                  className="w-full px-3 py-2 border border-primary/20 rounded-md flex items-center justify-between text-primary/80 transition-all hover:border-primary/40"
+                                >
+                                  <span className="text-xs font-bold">
+                                    {searchKeywords?.district || "상세 지역 선택"}
+                                  </span>
+                                  <motion.span
+                                    animate={{ rotate: isDistrictDropdownOpen ? 180 : 0 }}
+                                    className="text-[10px]"
+                                  >
+                                    ▼
+                                  </motion.span>
+                                </button>
+
+                                <AnimatePresence>
+                                  {isDistrictDropdownOpen && (
+                                    <motion.div
+                                      initial={{ opacity: 0, y: 4 }}
+                                      animate={{ opacity: 1, y: 0 }}
+                                      exit={{ opacity: 0, y: 4 }}
+                                      className="mt-1 bg-white border border-primary/20 rounded-md shadow-lg max-h-40 overflow-y-auto no-scrollbar shadow-primary/10"
+                                    >
+                                      <div className="p-1">
+                                        {(
+                                          districts[
+                                          searchKeywords.region as keyof typeof districts
+                                          ] || []
+                                        ).map((d) => (
+                                          <button
+                                            key={d}
+                                            onClick={() => {
+                                              setSearchKeywords((prev) => ({
+                                                ...(prev ?? { keywords: [] }),
+                                                district: d,
+                                              }));
+                                              setIsDistrictDropdownOpen(false);
+                                            }}
+                                            className={`w-full text-left px-3 py-2 text-xs rounded transition-colors ${searchKeywords?.district === d
+                                              ? "bg-primary/10 text-primary/80 font-bold"
+                                              : "text-primary/80 hover:bg-gray-50"
+                                              }`}
+                                          >
+                                            {d}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </motion.div>
+                                  )}
+                                </AnimatePresence>
+                              </div>
+                            )}
+                          </div>
                         )}
-                      </AnimatePresence>
 
-                      <button
-                        onClick={() =>
-                          setIsDistrictDropdownOpen(!isDistrictDropdownOpen)
-                        }
-                        className="w-full px-4 py-2.5 bg-white border-2 border-primary/50 rounded-md flex items-center justify-between text-primary transition-all hover:border-primary"
-                      >
-                        <span className="text-sm font-medium">
-                          {searchKeywords?.district || "상세 지역을 선택하세요"}
-                        </span>
-                        <motion.span
-                          animate={{ rotate: isDistrictDropdownOpen ? 180 : 0 }}
-                          className="text-xs"
-                        >
-                          ▼
-                        </motion.span>
-                      </button>
-                    </div>
-                  )}
-                </div>
+                        {activeMenu === "date" && (
+                          <div className="space-y-3">
+                            <div className="space-y-1">
+                              <label className="text-[9px] font-bold text-primary/80 uppercase">Start Date</label>
+                              <input
+                                type="date"
+                                value={searchKeywords?.startDate || ""}
+                                min={new Date().toISOString().split("T")[0]}
+                                onChange={(e) => {
+                                  const newStart = e.target.value;
+                                  setSearchKeywords((prev) => {
+                                    const base: ChatKeywords = prev ?? { keywords: [] };
+                                    return { ...base, startDate: newStart, endDate: newStart };
+                                  });
+                                }}
+                                className="w-full px-2 py-1.5 text-xs text-primary border border-primary/20 rounded-md outline-none focus:border-primary/40"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[9px] font-bold text-primary/80 uppercase">End Date</label>
+                              <input
+                                type="date"
+                                value={searchKeywords?.endDate || ""}
+                                min={searchKeywords?.startDate || ""}
+                                max={searchKeywords?.startDate ? (() => {
+                                  const d = new Date(searchKeywords.startDate);
+                                  d.setDate(d.getDate() + 2);
+                                  return d.toISOString().split("T")[0];
+                                })() : ""}
+                                onChange={(e) => setSearchKeywords((prev) => ({ ...(prev ?? { keywords: [] }), endDate: e.target.value }))}
+                                className="w-full px-2 py-1.5 text-xs text-primary border border-primary/20 rounded-md outline-none focus:border-primary/40"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {activeMenu === "keywords" && (
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {[
+                              "에그타르트", "휘낭시에", "소금빵",
+                              "크로와상", "식빵", "카스테라",
+                            ].map((k) => (
+                              <button
+                                key={k}
+                                onClick={() => handleKeywordToggle(k)}
+                                className={`px-1 py-2 rounded-md text-[10px] transition-all border font-bold ${searchKeywords?.keywords?.includes(k)
+                                  ? "bg-primary/40 text-white border-primary/40"
+                                  : "bg-transparent text-primary/80 border-primary/40"
+                                  }`}
+                              >
+                                {k}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {activeMenu === "transport" && (
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {["도보", "자동차", "대중교통"].map((t) => (
+                              <button
+                                key={t}
+                                onClick={() =>
+                                  setSearchKeywords((prev) => ({
+                                    ...(prev ?? { keywords: [] }),
+                                    transport: t,
+                                  }))
+                                }
+                                className={`px-1 py-3 rounded-md text-xs transition-all border font-bold ${searchKeywords?.transport === t
+                                  ? "bg-primary/40 text-white border-primary/40"
+                                  : "bg-transparent text-primary/80 border-primary/40"
+                                  }`}
+                              >
+                                {t}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="mt-4">
+                          <button
+                            onClick={() => setActiveMenu(null)}
+                            className="w-full py-2.5 bg-primary/40 text-white text-[10px] font-bold uppercase tracking-widest rounded-md hover:bg-primary/30 transition-colors"
+                          >
+                            Confirm Selection
+                          </button>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </motion.div>
               )}
+            </AnimatePresence>
+          </div>
 
-              {activeMenu === "date" && (
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="text-[10px] font-bold text-primary/60 block mb-1">
-                      시작일
-                    </label>
-                    <input
-                      type="date"
-                      value={searchKeywords?.startDate || ""}
-                      min={new Date().toISOString().split("T")[0]}
-                      onChange={(e) => {
-                        const newStart = e.target.value;
-
-                        setSearchKeywords((prev) => {
-                          const base: ChatKeywords = prev ?? { keywords: [] };
-                          const currentEnd = base.endDate || "";
-                          let newEnd = currentEnd;
-
-                          if (currentEnd) {
-                            const startDate = new Date(newStart);
-                            const endDate = new Date(currentEnd);
-                            const diffTime =
-                              endDate.getTime() - startDate.getTime();
-                            const diffDays = Math.ceil(
-                              diffTime / (1000 * 60 * 60 * 24)
-                            );
-
-                            if (diffDays < 0 || diffDays > 2) {
-                              newEnd = newStart;
-                            }
-                          } else {
-                            newEnd = newStart;
-                          }
-
-                          return {
-                            ...base,
-                            startDate: newStart,
-                            endDate: newEnd,
-                          };
-                        });
-                      }}
-                      className="w-full px-3 py-2 text-xs border border-primary/20 rounded-md outline-none focus:border-primary/40"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] font-bold text-primary/60 block mb-1">
-                      종료일 (최대 2박)
-                    </label>
-                    <input
-                      type="date"
-                      value={searchKeywords?.endDate || ""}
-                      min={searchKeywords?.startDate || ""}
-                      max={
-                        searchKeywords?.startDate
-                          ? (() => {
-                              const d = new Date(searchKeywords.startDate);
-                              d.setDate(d.getDate() + 2);
-                              return d.toISOString().split("T")[0];
-                            })()
-                          : ""
-                      }
-                      onChange={(e) =>
-                        setSearchKeywords((prev) => ({
-                          ...(prev ?? { keywords: [] }),
-                          endDate: e.target.value,
-                        }))
-                      }
-                      className="w-full px-3 py-2 text-xs border border-primary/20 rounded-md outline-none focus:border-primary/40"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {activeMenu === "keywords" && (
-                <div className="grid grid-cols-4 gap-2">
-                  {[
-                    "에그타르트",
-                    "바삭한",
-                    "휘낭시에",
-                    "소금빵",
-                    "크로와상",
-                    "식빵",
-                    "단팥빵",
-                    "카스테라",
-                  ].map((k) => (
-                    <button
-                      key={k}
-                      onClick={() => handleKeywordToggle(k)}
-                      className={`px-1 py-2 rounded-md text-sm transition-all border ${
-                        searchKeywords?.keywords?.includes(k)
-                          ? "bg-primary/80 text-white border-primary/80"
-                          : "bg-transparent text-primary/70 border-primary/70"
-                      }`}
-                    >
-                      {k}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {activeMenu === "transport" && (
-                <div className="grid grid-cols-3 gap-2">
-                  {["도보", "자동차", "대중교통"].map((t) => (
-                    <button
-                      key={t}
-                      onClick={() =>
-                        setSearchKeywords((prev) => ({
-                          ...(prev ?? { keywords: [] }),
-                          transport: t,
-                        }))
-                      }
-                      className={`px-1 py-2 rounded-md text-sm transition-all border ${
-                        searchKeywords?.transport === t
-                          ? "bg-primary/80 text-white border-primary/80"
-                          : "bg-transparent text-primary/70 border-primary/70"
-                      }`}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="pt-2">
-                <button
-                  onClick={() => setActiveMenu(null)}
-                  className="w-full py-2 bg-primary/80 text-white text-md rounded-md hover:bg-primary/80 transition-colors"
-                >
-                  선택 완료
-                </button>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <div className="bg-white/95 backdrop-blur-md border-t border-primary/10 sticky bottom-0 z-30">
-        <div className="max-w-4xl mx-auto px-4 py-3">
           <div className="flex items-center gap-3">
             <input
               type="text"
@@ -1572,9 +1588,6 @@ export default function ChatPage() {
               onChange={(e) => {
                 if (guardGuestAction()) return;
                 setInputValue(e.target.value);
-              }}
-              onClick={() => {
-                if (guardGuestAction()) return;
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -1656,7 +1669,7 @@ export default function ChatPage() {
                   </button>
                   <button
                     onClick={confirmSaveRoute}
-                    className="flex-[2] py-3 px-3 bg-primary text-white rounded-xl font-bold hover:bg-primary/90 transition-all active:scale-95"
+                    className="flex-[2] py-3 px-3 bg-primary/70 text-white rounded-xl font-bold hover:bg-primary/50 transition-all active:scale-95"
                   >
                     루트 저장
                   </button>
