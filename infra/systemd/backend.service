@@ -9,6 +9,7 @@ User=ubuntu
 Group=ubuntu
 WorkingDirectory=/home/ubuntu/apps/S14P21B209/backend
 EnvironmentFile=/home/ubuntu/apps/S14P21B209/backend/.env
+CPUAffinity=0
 ExecStart=/usr/bin/java -jar /home/ubuntu/apps/S14P21B209/backend/target/backend-current.jar --server.port=8080
 SuccessExitStatus=143
 Restart=always
