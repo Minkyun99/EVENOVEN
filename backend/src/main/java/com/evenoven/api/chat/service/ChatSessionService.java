@@ -219,6 +219,19 @@ public class ChatSessionService {
         chatMemoryService.deleteMessages(sessionId);
         chatMemoryService.deleteShortMemory(sessionId);
 
+        // 4. 회원 세션 종료 시 AI 키워드 업데이트 (실패 시 1회 재시도 후 pass)
+        Long sessionUserId = session.getUser() != null ? session.getUser().getId() : null;
+        if (sessionUserId != null) {
+            boolean success = aiChatbotClient.updateKeyword(sessionUserId);
+            if (!success) {
+                log.warn("[ChatSessionService] softEnd updateKeyword 1차 실패, 재시도 userId={}", sessionUserId);
+                boolean retry = aiChatbotClient.updateKeyword(sessionUserId);
+                if (!retry) {
+                    log.warn("[ChatSessionService] softEnd updateKeyword 2차 실패, pass userId={}", sessionUserId);
+                }
+            }
+        }
+
         // 세션 상태는 ACTIVE 유지
         log.info("[ChatSessionService] softEnd sessionId={}", sessionId);
     }
