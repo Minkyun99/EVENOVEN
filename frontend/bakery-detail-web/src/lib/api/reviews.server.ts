@@ -112,7 +112,7 @@ export async function getBakeryReviews(bakeryId: string): Promise<ReviewSummary[
   const apiBaseUrl = getApiBaseUrl();
   const res = await fetch(
     `${apiBaseUrl}/api/v1/bakeries/${encodeURIComponent(bakeryId)}/reviews`,
-    { next: { revalidate: 60 } }
+    { cache: "no-store" }
   );
 
   if (!res.ok) {
@@ -121,6 +121,14 @@ export async function getBakeryReviews(bakeryId: string): Promise<ReviewSummary[
   }
 
   const json: ReviewListApiResponse = await res.json();
+
+  // 디버그: 원본 응답에 userNickname이 있는지 확인
+  const rawContent = (json.data as any)?.content;
+  if (Array.isArray(rawContent) && rawContent.length > 0) {
+    console.log("[reviews.server] 첫 번째 리뷰 원본 필드:", Object.keys(rawContent[0]));
+    console.log("[reviews.server] userNickname 값:", rawContent[0].userNickname);
+  }
+
   return extractReviewList(json);
 }
 
