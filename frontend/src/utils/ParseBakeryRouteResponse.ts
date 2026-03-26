@@ -162,7 +162,9 @@ export function parseBakeryRouteResponse(
       card.waitMinutes = Number(waitMatch[1]);
     }
 
-    const arrivalMatch = body.match(/예상 도착 시각:\s*([0-9]{1,2}:[0-9]{2})/);
+    const arrivalMatch =
+      body.match(/(?:예상 )?도착 시각\s*:?\s*([0-9]{1,2}:[0-9]{2})/) ||
+      body.match(/⏰\s*도착:\s*([0-9]{1,2}:[0-9]{2})/);
     if (arrivalMatch) {
       card.arrivalTime = arrivalMatch[1];
     }
@@ -177,9 +179,9 @@ export function parseBakeryRouteResponse(
       card.stayMinutes = Number(stayMatch[1]);
     }
 
-    const nextDepartureMatch = body.match(
-      /다음 이동 시작 시각:\s*([0-9]{1,2}:[0-9]{2})/
-    );
+    const nextDepartureMatch =
+      body.match(/(?:다음 )?이동 시작 시각\s*:?\s*([0-9]{1,2}:[0-9]{2})/) ||
+      body.match(/🏃\s*출발:\s*([0-9]{1,2}:[0-9]{2})/);
     if (nextDepartureMatch) {
       card.nextDepartureTime = nextDepartureMatch[1];
     }

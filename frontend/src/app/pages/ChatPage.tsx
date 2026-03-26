@@ -22,6 +22,13 @@ import KakaoMap from "../components/KakaoMap";
 import { fetchMe } from "../api/Auth";
 import { saveRoute } from "../api/Route";
 import { buildAuthHeaders } from "../api/Common";
+import {
+  softEndChatSession,
+  endChatSession as apiEndChatSession,
+  createSession as createChatSession,
+  claimGuestSession,
+} from "../api/Session";
+import { fetchChatHistory as fetchHistory, sendChatMessage as postChatMessage } from "../api/Chat";
 
 import type {
   Message,
@@ -35,7 +42,7 @@ import { fetchBakeriesByKeyword } from "../api/SearchPage";
 
 import type { Bakery } from "../types/Bakery";
 
-const CHAT_SESSION_ID_STORAGE = "chat_session_id";
+const SESSION_ID_STORAGE = "session_id";
 const GUEST_SESSION_KEY_STORAGE = "guest_session_key";
 const GUEST_CHAT_LOCKED_STORAGE = "guest_chat_locked";
 
@@ -104,94 +111,7 @@ const ensureGuestSessionKey = () => {
   return created;
 };
 
-const createChatSession = async (guestSessionKey?: string): Promise<string> => {
-  const response = await fetch("/api/v1/chat/sessions", {
-    method: "POST",
-    headers: buildAuthHeaders(),
-    body: JSON.stringify(guestSessionKey ? { guestSessionKey } : {}),
-  });
-
-  if (!response.ok) {
-    throw new Error("세션 생성 실패");
-  }
-
-  const data: SessionCreateResponse = await response.json();
-  const sessionId = data?.data?.sessionId ?? data?.session_id ?? data?.id;
-
-  if (!sessionId) {
-    throw new Error("sessionId가 응답에 없습니다.");
-  }
-
-  return sessionId;
-};
-
-const claimGuestSession = async (
-  guestSessionKey: string
-): Promise<{ sessionId: string; merged: boolean }> => {
-  const response = await fetch("/api/v1/chat/sessions/claim", {
-    method: "POST",
-    headers: buildAuthHeaders(),
-    body: JSON.stringify({ guestSessionKey }),
-  });
-
-  if (response.status === 409) {
-    throw new Error("ALREADY_CLAIMED");
-  }
-
-  if (!response.ok) {
-    throw new Error("게스트 세션 귀속 실패");
-  }
-
-  const data: ClaimSessionResponse = await response.json();
-  const sessionId = data?.data?.sessionId;
-
-  if (!sessionId) {
-    throw new Error("claim 응답에 sessionId가 없습니다.");
-  }
-
-  return {
-    sessionId,
-    merged: Boolean(data?.data?.merged),
-  };
-};
-
-const fetchHistory = async (sessionId: string): Promise<ChatHistoryItem[]> => {
-  const response = await fetch(`/api/v1/chat/sessions/${sessionId}/history`, {
-    method: "GET",
-    headers: buildAuthHeaders(),
-  });
-
-  if (!response.ok) {
-    throw new Error("채팅 기록 불러오기 실패");
-  }
-
-  const data: ChatHistoryResponse = await response.json();
-  return Array.isArray(data?.data?.content) ? data.data.content : [];
-};
-
-const postChatMessage = async (
-  sessionId: string,
-  payload: {
-    message: string;
-    keyword: ChatKeywords;
-  }
-): Promise<Response> => {
-  return fetch(`/api/v1/chat/sessions/${sessionId}/messages`, {
-    method: "POST",
-    headers: buildAuthHeaders(),
-    body: JSON.stringify(payload),
-  });
-};
-
-const parseSendMessageResponse = async (
-  response: Response
-): Promise<SendMessageResponse> => {
-  if (!response.ok) {
-    throw new Error(`메시지 전송 실패: ${response.status}`);
-  }
-
-  return response.json();
-};
+// Local API functions moved to centralized api directory
 
 function normalizeBakeryName(name: string) {
   return name.replace(/\s+/g, "").trim();
@@ -232,19 +152,8 @@ function findMatchedBakeryByCard(
   return findMatchedBakery(card.name, recommendations);
 }
 
-const endChatSession = async (sessionId: string): Promise<Response> => {
-  return fetch(`/api/v1/chat/sessions/${sessionId}`, {
-    method: "DELETE",
-    headers: buildAuthHeaders(),
-  });
-};
+// Soft-end and End session logic moved to src/app/api/Session.ts
 
-const softEndChatSession = async (sessionId: string): Promise<Response> => {
-  return fetch(`/api/v1/chat/sessions/${sessionId}/soft-end`, {
-    method: "POST",
-    headers: buildAuthHeaders(),
-  });
-};
 
 export default function ChatPage() {
   const navigate = useNavigate();
@@ -264,8 +173,6 @@ export default function ChatPage() {
   const isLoading = useChatStore((state) => state.isLoading);
   const setIsLoading = useChatStore((state) => state.setIsLoading);
 
-  const [resolvedCoordsMap, setResolvedCoordsMap] = useState<Record<string, { latitude: number; longitude: number }>>({});
-
   const searchKeywords = useChatStore((state) => state.searchKeywords);
   const setSearchKeywords = useChatStore((state) => state.setSearchKeywords);
 
@@ -280,8 +187,8 @@ export default function ChatPage() {
     }
     if (window.confirm("진행 중인 채팅 내용을 삭제하시겠습니까?")) {
       try {
-        await endChatSession(sessionId);
-        localStorage.removeItem(CHAT_SESSION_ID_STORAGE);
+        await apiEndChatSession(sessionId);
+        localStorage.removeItem(SESSION_ID_STORAGE);
         setSessionId(null);
         navigate("/");
       } catch (e) {
@@ -425,10 +332,18 @@ export default function ChatPage() {
     const checkAuth = async () => {
       try {
         setIsAuthLoading(true);
+        const token = localStorage.getItem("accessToken");
+        if (!token) {
+          setUser(null);
+          return;
+        }
         const data: UserInfo | null = await fetchMe();
         setUser(data);
       } catch (error) {
-        console.error("사용자 정보 조회 실패:", error);
+        // Only log truly unexpected errors, 401 is handled by fetchMe returning null
+        if (error instanceof Error && !error.message.includes("401")) {
+          console.error("사용자 정보 조회 실패:", error);
+        }
         setUser(null);
       } finally {
         setIsAuthLoading(false);
@@ -461,7 +376,7 @@ export default function ChatPage() {
 
     const initializeSession = async () => {
       try {
-        const storedSessionId = localStorage.getItem(CHAT_SESSION_ID_STORAGE);
+        const storedSessionId = localStorage.getItem(SESSION_ID_STORAGE);
         const storedGuestKey = localStorage.getItem(GUEST_SESSION_KEY_STORAGE);
         const storedGuestLocked =
           localStorage.getItem(GUEST_CHAT_LOCKED_STORAGE) === "true";
@@ -475,19 +390,21 @@ export default function ChatPage() {
             setIsGuestMode(false);
           }
 
-          if (storedSessionId) {
+          // Case 1: Already have a logged-in session, and NO guest session to claim
+          if (storedSessionId && !storedGuestKey) {
             if (!cancelled) {
               setSessionId(storedSessionId);
-              setIsGuestLocked(false);
             }
             return;
           }
 
+          // Case 2: Returning from login with a guest session to claim
           if (storedGuestKey) {
             try {
               const claimed = await claimGuestSession(storedGuestKey);
 
-              localStorage.setItem(CHAT_SESSION_ID_STORAGE, claimed.sessionId);
+              // "로그인 하면 생성된다고" -> Persistent storage for members
+              localStorage.setItem(SESSION_ID_STORAGE, claimed.sessionId);
               localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
               localStorage.removeItem(GUEST_SESSION_KEY_STORAGE);
 
@@ -503,8 +420,9 @@ export default function ChatPage() {
               localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
               localStorage.removeItem(GUEST_SESSION_KEY_STORAGE);
 
+              // Create fresh member session
               const newSessionId = await createChatSession();
-              localStorage.setItem(CHAT_SESSION_ID_STORAGE, newSessionId);
+              localStorage.setItem(SESSION_ID_STORAGE, newSessionId);
 
               if (!cancelled) {
                 setSessionId(newSessionId);
@@ -515,8 +433,9 @@ export default function ChatPage() {
             }
           }
 
+          // Case 3: Logged in but no persistent session stored yet
           const newSessionId = await createChatSession();
-          localStorage.setItem(CHAT_SESSION_ID_STORAGE, newSessionId);
+          localStorage.setItem(SESSION_ID_STORAGE, newSessionId);
 
           if (!cancelled) {
             setSessionId(newSessionId);
@@ -526,6 +445,7 @@ export default function ChatPage() {
           return;
         }
 
+        // Guest Flow
         if (!cancelled) {
           setIsGuestMode(true);
         }
@@ -536,17 +456,11 @@ export default function ChatPage() {
           setGuestSessionKey(guestKey);
         }
 
-        if (storedSessionId) {
-          if (!cancelled) {
-            setSessionId(storedSessionId);
-          }
-          return;
-        }
-        const newGuestSessionId = await createChatSession(guestKey);
-        localStorage.setItem(CHAT_SESSION_ID_STORAGE, newGuestSessionId);
-
+        // Fetch the sessionId from the backend but DO NOT save it to localStorage for guests
+        const activeGuestSessionId = await createChatSession({ guestSessionKey: guestKey });
+        
         if (!cancelled) {
-          setSessionId(newGuestSessionId);
+          setSessionId(activeGuestSessionId);
         }
       } catch (error) {
         console.error("세션 초기화 실패:", error);
@@ -560,49 +474,6 @@ export default function ChatPage() {
     };
   }, [user, isAuthLoading, setSessionId]);
 
-  // 0. 좌표 결손 보정 로직 (useEffect)
-  useEffect(() => {
-    const fetchMissingCoords = async () => {
-      // 모든 bot 메시지에 대해 좌표 보정 시도 (추천 객체가 있어도 보완적으로 수행)
-      const botMessages = messages.filter(m => m.role === "bot");
-
-      for (const msg of botMessages) {
-        try {
-          const parsed = parseBakeryRouteResponse(msg.text);
-          if (!parsed || parsed.bakeries.length === 0) continue;
-
-          for (const card of parsed.bakeries) {
-            const normalizedName = normalizeBakeryName(card.name);
-            const key = `${msg.id}-${normalizedName}`;
-            if (resolvedCoordsMap[key]) continue;
-
-            // 대괄호 제거 후 검색 시도
-            const searchKeyword = card.name.replace(/[\[\]]/g, '').trim();
-            const searchResp = await fetchBakeriesByKeyword(searchKeyword);
-            if (searchResp.success && searchResp.data.content.length > 0) {
-              const b = searchResp.data.content.find((item: any) =>
-                normalizeBakeryName(item.name).includes(normalizeBakeryName(card.name)) ||
-                normalizeBakeryName(card.name).includes(normalizeBakeryName(item.name))
-              ) || searchResp.data.content[0];
-
-              if (b.latitude && b.longitude) {
-                setResolvedCoordsMap(prev => ({
-                  ...prev,
-                  [key]: { latitude: b.latitude!, longitude: b.longitude! }
-                }));
-              }
-            }
-          }
-        } catch (err) {
-          console.error("좌표 자동 보정 실패:", err);
-        }
-      }
-    };
-
-    if (messages.length > 0) {
-      fetchMissingCoords();
-    }
-  }, [messages, resolvedCoordsMap]);
 
   useEffect(() => {
     const loadChatHistory = async () => {
@@ -685,7 +556,8 @@ export default function ChatPage() {
 
     const messageText = textOverride || inputValue;
     let currentSessionId =
-      localStorage.getItem(CHAT_SESSION_ID_STORAGE) || sessionId;
+      localStorage.getItem(SESSION_ID_STORAGE) || 
+      sessionId;
 
     if (!messageText.trim()) return;
 
@@ -723,14 +595,14 @@ export default function ChatPage() {
 
       if (response.status === 401 && user) {
         const refreshedSessionId = await createChatSession();
-        localStorage.setItem(CHAT_SESSION_ID_STORAGE, refreshedSessionId);
+        localStorage.setItem(SESSION_ID_STORAGE, refreshedSessionId);
         setSessionId(refreshedSessionId);
         currentSessionId = refreshedSessionId;
 
         response = await postChatMessage(currentSessionId, payload);
       }
 
-      const data = await parseSendMessageResponse(response);
+      const data = await response.json();
 
       const botMessage: Message = {
         id: Date.now() + 1,
@@ -817,14 +689,12 @@ export default function ChatPage() {
         });
       }
 
-      const resolved = resolvedCoordsMap[`${targetMessage.id}-${normalizedName}`];
-
       return {
         id: matched?.id || matched?.bakeryId || null,
         name: card.name,
         address: card.address || matched?.address || "",
-        latitude: matched?.latitude || matched?.lat || matched?.y || resolved?.latitude || 0,
-        longitude: matched?.longitude || matched?.lng || matched?.x || resolved?.longitude || 0,
+        latitude: matched?.latitude || matched?.lat || matched?.y || 0,
+        longitude: matched?.longitude || matched?.lng || matched?.x || 0,
       };
     });
 
@@ -1061,7 +931,9 @@ export default function ChatPage() {
                   const parsedRoute = (() => {
                     if (message.role !== "bot") return null;
                     try {
-                      return parseBakeryRouteResponse(message.text);
+                      const res = parseBakeryRouteResponse(message.text);
+
+                      return res;
                     } catch (error) {
                       console.error("parseBakeryRouteResponse 실패:", error);
                       return null;
@@ -1092,27 +964,20 @@ export default function ChatPage() {
                         matched = message.recommendations[idx];
                       }
 
-                      // 4. Resolve from fallbacks if still missing
-                      const resolved = resolvedCoordsMap[`${message.id}-${normalizeBakeryName(card.name)}`];
-                      if (!matched && resolved) {
-                        matched = { ...card, ...resolved } as any;
-                      }
-
                       return { card, matched };
                     });
 
                     const mapBakeries = visibleBakeryItems
                       .filter((item) => {
-                        const resolved = resolvedCoordsMap[`${message.id}-${normalizeBakeryName(item.card.name)}`];
-                        const hasCoords = (item.matched && (item.matched.latitude || item.matched.lat || item.matched.y)) || resolved;
-                        return hasCoords;
+                        const hasAiCoords = typeof item.card.lat === "number" && typeof item.card.lon === "number";
+                        const hasMatchedCoords = item.matched && (item.matched.latitude || item.matched.lat || item.matched.y);
+                        return hasAiCoords || hasMatchedCoords;
                       })
                       .map((item) => {
-                        const resolved = resolvedCoordsMap[`${message.id}-${normalizeBakeryName(item.card.name)}`];
-                        const lat = item.matched?.latitude || item.matched?.lat || item.matched?.y || resolved?.latitude;
-                        const lon = item.matched?.longitude || item.matched?.lng || item.matched?.x || resolved?.longitude;
+                        const lat = item.card.lat ?? (item.matched?.latitude || item.matched?.lat || item.matched?.y);
+                        const lon = item.card.lon ?? (item.matched?.longitude || item.matched?.lng || item.matched?.x);
 
-                        console.log(`Bakery Map Item [${item.card.name}]:`, { lat, lon, id: item.matched?.id });
+
 
                         return {
                           id: item.matched?.id || item.matched?.bakeryId || `temp-${item.card.name}`,
@@ -1123,9 +988,7 @@ export default function ChatPage() {
                         };
                       }) as any;
 
-                    if (mapBakeries.length > 0) {
-                      console.log(`Total Bakeries for Map in msg ${message.id}:`, mapBakeries.length);
-                    }
+
 
                     return (
                       <div className="w-full max-w-[85%] space-y-4">
@@ -1190,12 +1053,14 @@ export default function ChatPage() {
                                   >
                                     {/* Map Area */}
                                     <div className="bg-black/5 h-50 mb-6 border-1 border-dashed border-primary/20 relative overflow-hidden rounded-sm">
+
                                       <KakaoMap
                                         bakeries={mapBakeries}
                                         className="w-full h-full"
                                         hideControls={true}
                                         showRoute={true}
                                       />
+
                                       <div className="absolute inset-0 bg-black/5 pointer-events-none" />
                                     </div>
 
