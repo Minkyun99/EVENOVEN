@@ -7,6 +7,27 @@ import type {
 
 import { apiFetchWithAuth } from "../../shared/auth/apiFetchWithAuth";
 
+// 백엔드 응답 필드명을 프론트엔드 모델로 정규화
+const normalizeRoute = (raw: any): RouteItem => {
+  return {
+    id: raw.routeId ?? raw.id,
+    title: raw.title ?? "",
+    description: raw.description ?? "",
+    date: raw.createdAt
+      ? typeof raw.createdAt === "string"
+        ? raw.createdAt.split("T")[0]
+        : raw.createdAt
+      : raw.date ?? "",
+    isPublic: raw.isPublic ?? false,
+    bakeries: Array.isArray(raw.bakeries) ? raw.bakeries : [],
+    ownerNickname: raw.ownerNickname ?? undefined,
+    ownerUserId: raw.ownerUserId ?? undefined,
+  };
+};
+
+const normalizeRouteList = (items: any[]): RouteItem[] =>
+  items.map(normalizeRoute);
+
 export const saveRoute = async (
   payload: SaveRouteRequest
 ): Promise<SaveRouteResponse> => {
@@ -40,12 +61,17 @@ export const fetchRoutes = async (): Promise<RouteItem[]> => {
   // 백엔드 응답 형식에 맞게 조정
   // 1) 배열 직접 반환
   if (Array.isArray(data)) {
-    return data;
+    return normalizeRouteList(data);
   }
 
   // 2) { data: [...] } 형태 반환
   if (Array.isArray(data?.data)) {
-    return data.data;
+    return normalizeRouteList(data.data);
+  }
+
+  // 3) { data: { content: [...] } } 페이지 형태 반환
+  if (Array.isArray(data?.data?.content)) {
+    return normalizeRouteList(data.data.content);
   }
 
   return [];
@@ -63,11 +89,12 @@ export const getMyRoutes = async (): Promise<RouteItem[]> => {
 
   const data = JSON.parse(text);
 
-  if (Array.isArray(data)) return data;
+  if (Array.isArray(data)) return normalizeRouteList(data);
   if (data?.data) {
-    if (Array.isArray(data.data)) return data.data;
+    if (Array.isArray(data.data)) return normalizeRouteList(data.data);
+    if (Array.isArray(data.data.content)) return normalizeRouteList(data.data.content);
     const nested = Object.values(data.data as Record<string, unknown>).find(Array.isArray);
-    if (nested) return nested as RouteItem[];
+    if (nested) return normalizeRouteList(nested as any[]);
   }
 
   return [];
@@ -82,11 +109,12 @@ export const getUserRoutes = async (userId: string | number): Promise<RouteItem[
   const text = await response.text();
   if (!text.trim()) return [];
   const data = JSON.parse(text);
-  if (Array.isArray(data)) return data;
+  if (Array.isArray(data)) return normalizeRouteList(data);
   if (data?.data) {
-    if (Array.isArray(data.data)) return data.data;
+    if (Array.isArray(data.data)) return normalizeRouteList(data.data);
+    if (Array.isArray(data.data.content)) return normalizeRouteList(data.data.content);
     const nested = Object.values(data.data as Record<string, unknown>).find(Array.isArray);
-    if (nested) return nested as RouteItem[];
+    if (nested) return normalizeRouteList(nested as any[]);
   }
   return [];
 };
@@ -98,7 +126,7 @@ export const getRouteDetail = async (routeId: string | number): Promise<RouteIte
   });
   if (!response.ok) throw new Error("루트 상세 조회 실패");
   const data = await response.json();
-  return data?.data ?? data;
+  return normalizeRoute(data?.data ?? data);
 };
 
 export const updateRoute = async (routeId: string | number, payload: Partial<RouteItem>): Promise<any> => {
@@ -118,3 +146,4 @@ export const deleteRouteAPI = async (routeId: string | number): Promise<void> =>
   });
   if (!response.ok) throw new Error("루트 삭제 실패");
 };
+

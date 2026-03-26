@@ -1,6 +1,9 @@
 export interface ParsedBakeryRouteCard {
   rank: number;
   name: string;
+  bakeryId?: string; // 추가
+  lat?: number;      // 추가
+  lon?: number;      // 추가
   rating?: number;
   reviewCountText?: string;
   popularityScore?: number;
@@ -112,6 +115,21 @@ export function parseBakeryRouteResponse(
       name,
     };
 
+    // --- 신규 필드 파싱 추가 ---
+    // 1. bakery_id 추출
+    const idMatch = body.match(/🆔\s*bakery_id:\s*([a-fA-F0-9-]+)/);
+    if (idMatch) {
+      card.bakeryId = idMatch[1];
+    }
+
+    // 2. 좌표(lat, lon) 추출
+    const coordsMatch = body.match(/📍\s*좌표:\s*lat=([0-9.]+),\s*lon=([0-9.]+)/);
+    if (coordsMatch) {
+      card.lat = Number(coordsMatch[1]);
+      card.lon = Number(coordsMatch[2]);
+    }
+    // -----------------------
+
     const ratingMatch = body.match(/⭐\s*통합 평점:\s*([0-9.]+)\s*\/\s*5\.00/);
     if (ratingMatch) {
       card.rating = Number(ratingMatch[1]);
@@ -166,9 +184,12 @@ export function parseBakeryRouteResponse(
       card.nextDepartureTime = nextDepartureMatch[1];
     }
 
-    const districtMatch = card.address?.match(/청주시\s+([가-힣]+구|[가-힣]+읍)/);
-    if (districtMatch) {
-      card.district = districtMatch[1];
+    // 주소 기반 자치구 추출 (기존 로직 유지하되 안전하게 처리)
+    if (card.address) {
+      const districtMatch = card.address.match(/([가-힣]+구|[가-힣]+읍)/);
+      if (districtMatch) {
+        card.district = districtMatch[1];
+      }
     }
 
     return card;

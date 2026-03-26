@@ -19,6 +19,8 @@ export interface RouteItem {
   date: string;
   isPublic: boolean;
   bakeries: RouteBakery[];
+  ownerNickname?: string;
+  ownerUserId?: number;
 }
 
 export interface SaveRouteRequest {

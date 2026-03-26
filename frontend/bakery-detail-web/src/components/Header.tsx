@@ -5,7 +5,7 @@ import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 
 interface HeaderProps {
-  reactAppUrl: string;
+  reactAppUrl: string | undefined;
   reactSearchPath?: string;
 }
 
