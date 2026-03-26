@@ -6,13 +6,14 @@ import axios from "axios";
 
 import { tokenStorage } from "../../shared/auth/tokenStorage";
 import { fetchMe } from "../api/Auth";
+import { claimGuestSession } from "../api/Session";
 import { useUserStore } from "../../store/User";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:8080";
 
 const GUEST_SESSION_KEY_STORAGE = "guest_session_key";
-const CHAT_SESSION_ID_STORAGE = "chat_session_id";
+const SESSION_ID_STORAGE = "session_id";
 const GUEST_CHAT_LOCKED_STORAGE = "guest_chat_locked";
 
 interface KakaoLoginResponse {
@@ -24,45 +25,6 @@ interface KakaoLoginResponse {
     refreshToken: string;
   };
 }
-
-interface ClaimSessionResponse {
-  success?: boolean;
-  code?: string;
-  message?: string;
-  data?: {
-    sessionId?: string;
-    merged?: boolean;
-  };
-}
-
-const claimGuestSession = async (
-  guestSessionKey: string
-): Promise<{ sessionId: string; merged: boolean }> => {
-  const response = await fetch("/api/v1/chat/sessions/claim", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${tokenStorage.getAccessToken()}`,
-    },
-    body: JSON.stringify({ guestSessionKey }),
-  });
-
-  if (!response.ok) {
-    throw new Error("게스트 세션 귀속 실패");
-  }
-
-  const data: ClaimSessionResponse = await response.json();
-  const sessionId = data?.data?.sessionId;
-
-  if (!sessionId) {
-    throw new Error("claim 응답에 sessionId가 없습니다.");
-  }
-
-  return {
-    sessionId,
-    merged: Boolean(data?.data?.merged),
-  };
-};
 
 export default function KakaoCallback() {
   const navigate = useNavigate();
@@ -110,13 +72,17 @@ export default function KakaoCallback() {
         try {
           const claimed = await claimGuestSession(guestSessionKey);
 
-          // 핵심: claim 이후 chat_session_id를 새 sessionId로 갱신
-          localStorage.setItem(CHAT_SESSION_ID_STORAGE, claimed.sessionId);
+          // claim된 sessionId를 ChatPage가 사용하는 키로 저장
+          localStorage.setItem(SESSION_ID_STORAGE, claimed.sessionId);
 
-          // 게스트 1회 제한 상태 해제
+          // 게스트 관련 키 모두 정리 (ChatPage의 이중 claim 방지)
+          localStorage.removeItem(GUEST_SESSION_KEY_STORAGE);
           localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
         } catch (error) {
           console.error("게스트 세션 귀속 실패:", error);
+          // claim 실패해도 게스트 키는 정리 (ChatPage가 재시도하지 않도록)
+          localStorage.removeItem(GUEST_SESSION_KEY_STORAGE);
+          localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
         }
       }
 
