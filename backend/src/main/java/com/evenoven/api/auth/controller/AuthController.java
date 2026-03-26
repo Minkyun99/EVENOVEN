@@ -2,6 +2,7 @@ package com.evenoven.api.auth.controller;
 
 import com.evenoven.api.auth.entity.OAuthProvider;
 import com.evenoven.api.auth.dto.request.OAuthLoginRequest;
+import com.evenoven.api.auth.dto.request.TestLoginRequest;
 import com.evenoven.api.auth.dto.request.TokenRefreshRequest;
 import com.evenoven.api.auth.dto.response.TokenPairResponse;
 import com.evenoven.api.auth.service.AuthService;
@@ -90,6 +91,15 @@ public class AuthController {
         return ResponseEntity.ok(
                 ApiResponse.success("Access Token 재발급에 성공했습니다.", response)
         );
+    }
+
+    @Operation(summary = "테스트 로그인", description = "데모용 테스트 계정 로그인 (시크릿 키 필요)")
+    @PostMapping("/test-login")
+    public ResponseEntity<ApiResponse<TokenPairResponse>> testLogin(
+            @RequestBody TestLoginRequest request
+    ) {
+        TokenPairResponse response = authService.testLogin(request);
+        return ResponseEntity.ok(ApiResponse.success("테스트 로그인에 성공했습니다.", response));
     }
 
     @SecurityRequirement(name = "bearerAuth")
