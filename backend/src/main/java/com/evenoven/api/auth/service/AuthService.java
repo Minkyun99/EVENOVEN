@@ -1,10 +1,15 @@
 package com.evenoven.api.auth.service;
 
 import com.evenoven.api.auth.dto.request.OAuthLoginRequest;
+import com.evenoven.api.auth.dto.request.TestLoginRequest;
 import com.evenoven.api.auth.dto.request.TokenRefreshRequest;
 import com.evenoven.api.auth.dto.response.TokenPairResponse;
 import com.evenoven.api.auth.entity.OAuthProvider;
+import com.evenoven.api.global.error.ErrorCode;
+import com.evenoven.api.global.exception.CustomException;
+import com.evenoven.api.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,6 +21,10 @@ public class AuthService {
     private final KakaoAuthService kakaoAuthService;
     private final TokenService tokenService;
     private final RefreshTokenService refreshTokenService;
+    private final UserRepository userRepository;
+
+    @Value("${test.login.secret}")
+    private String testLoginSecret;
 
     @Transactional
     public TokenPairResponse login(OAuthProvider provider, OAuthLoginRequest request) {
@@ -50,6 +59,22 @@ public class AuthService {
     public void logout(Long userId) {
         // Redis에서 refresh token 삭제
         refreshTokenService.delete(userId);
+    }
+
+    @Transactional
+    public TokenPairResponse testLogin(TestLoginRequest request) {
+        if (!testLoginSecret.equals(request.secret())) {
+            throw new CustomException(ErrorCode.AUTH_UNAUTHORIZED);
+        }
+
+        userRepository.findById(request.userId())
+                .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
+
+        String accessToken = tokenService.createAccessToken(request.userId());
+        String refreshToken = tokenService.createRefreshToken(request.userId());
+        refreshTokenService.save(request.userId(), refreshToken);
+
+        return TokenPairResponse.of(accessToken, refreshToken);
     }
 
 }
