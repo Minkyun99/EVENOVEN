@@ -31,7 +31,7 @@ export default function ReviewWritePage() {
   const [rating, setRating] = useState(5);
   const [content, setContent] = useState("");
   const [visitDate, setVisitDate] = useState(today);
-  const [waitingTime, setWaitingTime] = useState<WaitingTime>("NO_WAIT");
+  const [waitingTime, setWaitingTime] = useState<WaitingTime>("NONE");
   const [images, setImages] = useState<File[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isProcessingImages, setIsProcessingImages] = useState(false);

@@ -64,3 +64,25 @@ export const claimGuestSession = async (
     merged: Boolean(data.data.merged),
   };
 };
+
+export const endChatSession = async (sessionId: string): Promise<void> => {
+  const response = await fetch(`/api/v1/chat/sessions/${sessionId}`, {
+    method: "DELETE",
+    headers: buildAuthHeaders(),
+  });
+
+  if (!response.ok) {
+    throw new Error("채팅 종료 실패");
+  }
+};
+
+export const softEndChatSession = async (sessionId: string): Promise<void> => {
+  const response = await fetch(`/api/v1/chat/sessions/${sessionId}/soft-end`, {
+    method: "POST",
+    headers: buildAuthHeaders(),
+  });
+
+  if (!response.ok) {
+    throw new Error("소프트 종료 실패");
+  }
+};
