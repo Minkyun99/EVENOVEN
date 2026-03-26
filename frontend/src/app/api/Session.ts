@@ -9,13 +9,12 @@ interface CreateSessionParams {
 }
 
 export const createSession = async (
-  params?: CreateSessionParams | string
+  params?: CreateSessionParams
 ): Promise<string> => {
-  const finalParams = typeof params === "string" ? { guestSessionKey: params } : params;
   const response = await apiFetchWithAuth("/api/v1/chat/sessions", {
     method: "POST",
     body: JSON.stringify(
-      finalParams?.guestSessionKey ? { guestSessionKey: finalParams.guestSessionKey } : {}
+      params?.guestSessionKey ? { guestSessionKey: params.guestSessionKey } : {}
     ),
   });
 
