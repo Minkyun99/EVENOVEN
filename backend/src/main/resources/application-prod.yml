@@ -46,6 +46,13 @@ test:
   login:
     secret: ${TEST_LOGIN_SECRET}
 
+frontend:
+  url: ${FRONTEND_URL}
+
+demo:
+  user:
+    id: ${DEMO_USER_ID}
+
 ai:
   chatbot:
     url: ${AI_CHATBOT_URL}
