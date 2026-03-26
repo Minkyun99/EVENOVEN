@@ -20,6 +20,7 @@ FRONTEND_WEB_ROOT="/var/www/evenoven-frontend"
 BACKEND_SERVICE="backend.service"
 FRONTEND_SERVICE="frontend.service"
 AI_CHATBOT_SERVICE="ai-chatbot.service"
+CHATBOT_WORKER_SERVICE="chatbot-worker.service"
 BACKEND_CURRENT_JAR="${BACKEND_DIR}/target/backend-current.jar"
 SYSTEMD_DIR="/etc/systemd/system"
 NGINX_AVAILABLE_DIR="/etc/nginx/sites-available"
@@ -205,6 +206,7 @@ sync_runtime_configs() {
   sudo install -m 0644 "${APP_ROOT}/infra/systemd/${FRONTEND_SERVICE}" "${SYSTEMD_DIR}/${FRONTEND_SERVICE}"
   if [[ "$HAS_AI_CHATBOT" == true ]]; then
     sudo install -m 0644 "${APP_ROOT}/infra/systemd/${AI_CHATBOT_SERVICE}" "${SYSTEMD_DIR}/${AI_CHATBOT_SERVICE}"
+    sudo install -m 0644 "${APP_ROOT}/infra/systemd/${CHATBOT_WORKER_SERVICE}" "${SYSTEMD_DIR}/${CHATBOT_WORKER_SERVICE}"
   fi
 
   log "Sync nginx site config"
@@ -391,6 +393,8 @@ sudo /usr/bin/systemctl daemon-reload
 if [[ "$HAS_AI_CHATBOT" == true ]]; then
   log "Enable ai chatbot service"
   sudo /usr/bin/systemctl enable "$AI_CHATBOT_SERVICE"
+  log "Enable chatbot worker service"
+  sudo /usr/bin/systemctl enable "$CHATBOT_WORKER_SERVICE"
 fi
 
 if [[ "$HAS_BACKEND" == true ]]; then
@@ -406,6 +410,8 @@ fi
 if [[ "$HAS_AI_CHATBOT" == true ]]; then
   log "Restart AI chatbot service"
   sudo /usr/bin/systemctl restart "$AI_CHATBOT_SERVICE"
+  log "Restart chatbot worker service"
+  sudo /usr/bin/systemctl restart "$CHATBOT_WORKER_SERVICE"
 fi
 
 log "Reload nginx"
@@ -424,6 +430,8 @@ fi
 if [[ "$HAS_AI_CHATBOT" == true ]]; then
   log "Verify AI chatbot service"
   sudo /usr/bin/systemctl is-active --quiet "$AI_CHATBOT_SERVICE"
+  log "Verify chatbot worker service"
+  sudo /usr/bin/systemctl is-active --quiet "$CHATBOT_WORKER_SERVICE"
 fi
 
 log "Deployment completed"
