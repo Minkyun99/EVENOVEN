@@ -385,28 +385,29 @@ export default function ChatPage() {
           setIsGuestLocked(storedGuestLocked);
         }
 
+        // ── 로그인 상태 ──────────────────────────────────────────────
         if (user) {
-          if (!cancelled) {
-            setIsGuestMode(false);
-          }
+          if (!cancelled) setIsGuestMode(false);
 
-          // Case 1: Already have a logged-in session, and NO guest session to claim
+          // Case 1: KakaoCallback이 claim을 마쳤고 session_id도 저장해둔 상태
+          // guest_session_key가 없으므로 바로 사용
           if (storedSessionId && !storedGuestKey) {
             if (!cancelled) {
               setSessionId(storedSessionId);
+              setIsGuestLocked(false);
             }
             return;
           }
 
-          // Case 2: Returning from login with a guest session to claim
+          // Case 2: guest_session_key가 아직 남아있는 경우
+          // (KakaoCallback claim 실패, 또는 ChatPage 직접 접근 후 로그인한 경우)
           if (storedGuestKey) {
             try {
               const claimed = await claimGuestSession(storedGuestKey);
 
-              // "로그인 하면 생성된다고" -> Persistent storage for members
               localStorage.setItem(SESSION_ID_STORAGE, claimed.sessionId);
-              localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
               localStorage.removeItem(GUEST_SESSION_KEY_STORAGE);
+              localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
 
               if (!cancelled) {
                 setSessionId(claimed.sessionId);
@@ -414,16 +415,25 @@ export default function ChatPage() {
                 setGuestSessionKey(null);
               }
               return;
-            } catch (error) {
+            } catch (error: any) {
               console.error("게스트 세션 귀속 실패:", error);
 
-              localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
               localStorage.removeItem(GUEST_SESSION_KEY_STORAGE);
+              localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
 
-              // Create fresh member session
+              // 409: KakaoCallback이 이미 claim 완료 → 저장된 session_id 사용
+              if (storedSessionId) {
+                if (!cancelled) {
+                  setSessionId(storedSessionId);
+                  setIsGuestLocked(false);
+                  setGuestSessionKey(null);
+                }
+                return;
+              }
+
+              // 그 외 에러: 새 세션 생성
               const newSessionId = await createChatSession();
               localStorage.setItem(SESSION_ID_STORAGE, newSessionId);
-
               if (!cancelled) {
                 setSessionId(newSessionId);
                 setIsGuestLocked(false);
@@ -433,10 +443,9 @@ export default function ChatPage() {
             }
           }
 
-          // Case 3: Logged in but no persistent session stored yet
+          // Case 3: 로그인 상태인데 session_id가 없는 경우 → 새 세션 생성
           const newSessionId = await createChatSession();
           localStorage.setItem(SESSION_ID_STORAGE, newSessionId);
-
           if (!cancelled) {
             setSessionId(newSessionId);
             setIsGuestLocked(false);
@@ -445,20 +454,17 @@ export default function ChatPage() {
           return;
         }
 
-        // Guest Flow
-        if (!cancelled) {
-          setIsGuestMode(true);
-        }
+        // ── 게스트 상태 ──────────────────────────────────────────────
+        if (!cancelled) setIsGuestMode(true);
 
-        const guestKey = storedGuestKey || ensureGuestSessionKey();
+        // guest_session_key를 먼저 확정 (없으면 생성 후 localStorage에 저장)
+        const guestKey = ensureGuestSessionKey();
+        if (!cancelled) setGuestSessionKey(guestKey);
 
-        if (!cancelled) {
-          setGuestSessionKey(guestKey);
-        }
-
-        // Fetch the sessionId from the backend but DO NOT save it to localStorage for guests
+        // 백엔드에 동일한 guestSessionKey로 세션 조회/생성 요청
+        // (이미 있으면 기존 세션 반환, 없으면 신규 생성)
         const activeGuestSessionId = await createChatSession({ guestSessionKey: guestKey });
-        
+
         if (!cancelled) {
           setSessionId(activeGuestSessionId);
         }
@@ -523,7 +529,8 @@ export default function ChatPage() {
     };
 
     loadChatHistory();
-  }, [sessionId, setIsLoading, setMessages, messages.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -556,7 +563,7 @@ export default function ChatPage() {
 
     const messageText = textOverride || inputValue;
     let currentSessionId =
-      localStorage.getItem(SESSION_ID_STORAGE) || 
+      localStorage.getItem(SESSION_ID_STORAGE) ||
       sessionId;
 
     if (!messageText.trim()) return;
