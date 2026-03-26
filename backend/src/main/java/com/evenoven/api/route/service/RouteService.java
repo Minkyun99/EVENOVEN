@@ -1,5 +1,6 @@
 package com.evenoven.api.route.service;
 
+import com.evenoven.api.bakery.dto.response.BakerySummaryResponse;
 import com.evenoven.api.bakery.entity.Bakery;
 import com.evenoven.api.bakery.repository.BakeryRepository;
 import com.evenoven.api.global.error.ErrorCode;
@@ -45,19 +46,22 @@ public class RouteService {
         List<RouteBakery> routeBakeries = buildRouteBakeries(route, request.bakeryIds());
         routeBakeryRepository.saveAll(routeBakeries);
 
-        return toResponse(route, request.bakeryIds());
+        List<BakerySummaryResponse> bakeries = routeBakeries.stream()
+                .map(rb -> BakerySummaryResponse.from(rb.getBakery()))
+                .toList();
+        return toResponse(route, bakeries);
     }
 
     public RouteResponse getRouteDetail(Long routeId) {
         Route route = routeRepository.findById(routeId)
                 .orElseThrow(() -> new CustomException(ErrorCode.ROUTE_NOT_FOUND));
 
-        List<UUID> bakeryIds = routeBakeryRepository.findByRoute_IdOrderBySequenceAsc(routeId)
+        List<BakerySummaryResponse> bakeries = routeBakeryRepository.findByRoute_IdOrderBySequenceAsc(routeId)
                 .stream()
-                .map(rb -> rb.getBakery().getId())
+                .map(rb -> BakerySummaryResponse.from(rb.getBakery()))
                 .toList();
 
-        return toResponse(route, bakeryIds);
+        return toResponse(route, bakeries);
     }
 
     @Transactional
@@ -75,7 +79,10 @@ public class RouteService {
         List<RouteBakery> routeBakeries = buildRouteBakeries(route, request.bakeryIds());
         routeBakeryRepository.saveAll(routeBakeries);
 
-        return toResponse(route, request.bakeryIds());
+        List<BakerySummaryResponse> bakeries = routeBakeries.stream()
+                .map(rb -> BakerySummaryResponse.from(rb.getBakery()))
+                .toList();
+        return toResponse(route, bakeries);
     }
 
     @Transactional
@@ -105,13 +112,14 @@ public class RouteService {
         return result;
     }
 
-    private RouteResponse toResponse(Route route, List<UUID> bakeryIds) {
+    private RouteResponse toResponse(Route route, List<BakerySummaryResponse> bakeries) {
         return new RouteResponse(
                 route.getId(),
                 route.getTitle(),
                 route.getIsPublic(),
-                bakeryIds,
+                bakeries,
                 route.getOwnerUser().getId(),
+                route.getOwnerUser().getNickname(),
                 route.getCreatedAt(),
                 route.getUpdatedAt()
         );

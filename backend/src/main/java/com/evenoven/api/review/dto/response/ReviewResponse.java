@@ -32,10 +32,17 @@ public record ReviewResponse(
         String bakeryName,
 
         @Schema(
-                description = "작성자 유저 ID",
-                example = "12"
+                description = "작성자 유저 ID (탈퇴한 경우 null)",
+                example = "12",
+                nullable = true
         )
         Long userId,
+
+        @Schema(
+                description = "작성자 닉네임 (탈퇴한 경우 '알 수 없음')",
+                example = "빵순이"
+        )
+        String userNickname,
 
         @Schema(
                 description = "평점(0~5)",

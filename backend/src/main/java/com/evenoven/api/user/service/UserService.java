@@ -152,16 +152,17 @@ public class UserService {
         if (!route.getOwnerUser().getId().equals(userId)) {
             throw new CustomException(ErrorCode.ROUTE_FORBIDDEN);
         }
-        List<UUID> bakeryIds = routeBakeryRepository.findByRoute_IdOrderBySequenceAsc(routeId)
+        List<BakerySummaryResponse> bakeries = routeBakeryRepository.findByRoute_IdOrderBySequenceAsc(routeId)
                 .stream()
-                .map(rb -> rb.getBakery().getId())
+                .map(rb -> BakerySummaryResponse.from(rb.getBakery()))
                 .toList();
         return new RouteResponse(
                 route.getId(),
                 route.getTitle(),
                 route.getIsPublic(),
-                bakeryIds,
+                bakeries,
                 route.getOwnerUser().getId(),
+                route.getOwnerUser().getNickname(),
                 route.getCreatedAt(),
                 route.getUpdatedAt()
         );
@@ -187,6 +188,7 @@ public class UserService {
                         route.getIsPublic(),
                         routeBakeryRepository.findByRoute_IdOrderBySequenceAsc(route.getId()).size(),
                         route.getOwnerUser().getId(),
+                        route.getOwnerUser().getNickname(),
                         route.getCreatedAt()
                 ))
                 .toList();
