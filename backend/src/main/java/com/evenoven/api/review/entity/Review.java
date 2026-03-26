@@ -31,8 +31,12 @@ public class Review {
     private Bakery bakery;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "user_id", nullable = false)
+    @JoinColumn(name = "user_id", nullable = true)
     private User user;
+
+    @Builder.Default
+    @Column(name = "is_active", nullable = false)
+    private Boolean isActive = true;
 
     @Column(nullable = false)
     private Integer rating;
@@ -71,6 +75,11 @@ public class Review {
                 .visitDate(visitDate)
                 .waitingTime(waitingTime)
                 .build();
+    }
+
+    public void deactivate() {
+        this.isActive = false;
+        this.user = null;
     }
 
     public void update(

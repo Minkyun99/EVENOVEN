@@ -40,6 +40,7 @@ kakao:
   redirect-uri: ${KAKAO_REDIRECT_URI}
   token-uri: ${KAKAO_TOKEN_URI}
   user-info-uri: ${KAKAO_USER_INFO_URI}
+  admin-key: ${KAKAO_ADMIN_KEY}
 
 springdoc:
   swagger-ui:
@@ -48,6 +49,10 @@ springdoc:
 ai:
   chatbot:
     url: ${AI_CHATBOT_URL:http://localhost:8000}
+
+logging:
+  level:
+    org.springframework.security: DEBUG
 
 
 

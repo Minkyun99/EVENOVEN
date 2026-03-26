@@ -129,7 +129,7 @@ public class ReviewService {
         bakeryRepository.findById(bakeryId)
                 .orElseThrow(() -> new CustomException(ErrorCode.BAKERY_NOT_FOUND));
 
-        Page<Review> reviewPage = reviewRepository.findByBakeryIdOrderByCreatedAtDesc(
+        Page<Review> reviewPage = reviewRepository.findByBakeryIdAndIsActiveTrueOrderByCreatedAtDesc(
                 bakeryId,
                 PageRequest.of(page, size)
         );

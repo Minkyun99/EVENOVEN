@@ -1,8 +1,13 @@
 package com.evenoven.api.user.service;
 
+import com.evenoven.api.auth.service.KakaoApiClient;
 import com.evenoven.api.bakery.dto.response.BakerySummaryResponse;
 import com.evenoven.api.bakery.entity.Bakery;
 import com.evenoven.api.bakery.repository.BakeryRepository;
+import com.evenoven.api.chat.repository.ChatMessageRepository;
+import com.evenoven.api.chat.repository.ChatSessionRepository;
+import com.evenoven.api.chat.entity.ChatSession;
+import com.evenoven.api.chat.service.ChatMemoryService;
 import com.evenoven.api.global.error.ErrorCode;
 import com.evenoven.api.global.exception.CustomException;
 import com.evenoven.api.review.dto.response.ReviewPageResponse;
@@ -49,6 +54,10 @@ public class UserService {
     private final RouteBakeryRepository routeBakeryRepository;
     private final BakeryRepository bakeryRepository;
     private final ObjectMapper objectMapper;
+    private final ChatSessionRepository chatSessionRepository;
+    private final ChatMessageRepository chatMessageRepository;
+    private final ChatMemoryService chatMemoryService;
+    private final KakaoApiClient kakaoApiClient;
 
     public UserResponse getMyProfile(Long userId) {
         User user = userRepository.findById(userId)
@@ -69,7 +78,35 @@ public class UserService {
     public void deleteMyAccount(Long userId) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
-        user.changeStatus(UserStatus.DELETED);
+
+        // 1. 리뷰 비활성화 (is_active = false, user_id = null) - 키워드 추출용 데이터 유지
+        reviewRepository.deactivateAllByUserId(userId);
+
+        // 2. 채팅 세션 및 메시지 삭제 (Redis + RDB)
+        List<ChatSession> chatSessions = chatSessionRepository.findAllByUser_Id(userId);
+        for (ChatSession session : chatSessions) {
+            chatMemoryService.deleteMessages(session.getId());
+            chatMemoryService.deleteShortMemory(session.getId());
+            chatMessageRepository.deleteAllByChatSession_Id(session.getId());
+        }
+        chatSessionRepository.deleteAll(chatSessions);
+
+        // 3. 루트 삭제 (RouteBakery 먼저 삭제 후 Route 삭제)
+        List<Route> routes = routeRepository.findAllByOwnerUser_Id(userId);
+        for (Route route : routes) {
+            routeBakeryRepository.deleteAllByRoute_Id(route.getId());
+        }
+        routeRepository.deleteAll(routes);
+
+        // 4. 카카오 연동 해제 (실패해도 탈퇴는 진행)
+        try {
+            kakaoApiClient.unlinkUser(user.getOauthProviderId());
+        } catch (Exception e) {
+            log.warn("[UserService] kakao unlink failed for userId={}: {}", userId, e.getMessage());
+        }
+
+        // 5. 유저 DB 삭제
+        userRepository.delete(user);
     }
 
     public String generateRandomNickname() {
