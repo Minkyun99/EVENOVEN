@@ -2,11 +2,11 @@
 
 import { useNavigate } from "react-router";
 import {
-  motion,
-  AnimatePresence,
-  useAnimation,
-  useMotionValue,
-  useTransform,
+    motion,
+    AnimatePresence,
+    useAnimation,
+    useMotionValue,
+    useTransform,
 } from "motion/react";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useUserStore } from "../../store/User";
@@ -245,15 +245,19 @@ export default function MyMapPage() {
     // ─── 편집 변경사항 저장 (Persistence) ───────────────────────────────────────
     useEffect(() => {
         if (selectedRoute && !isOtherUser && orderedBakeries.length > 0) {
-            const updatedRoutes = allRoutes.map(route => 
-                String(route.id) === String(selectedRoute.id) 
-                ? { ...route, bakeries: orderedBakeries } 
-                : route
+            const updatedRoutes = allRoutes.map(route =>
+                String(route.id) === String(selectedRoute.id)
+                    ? { ...route, bakeries: orderedBakeries }
+                    : route
             );
             setAllRoutes(updatedRoutes as any);
-            
+
             const bakeryIds = orderedBakeries.map(b => b.id);
-            updateRoute(selectedRoute.id, { bakeryIds }).catch(err => {
+            updateRoute(selectedRoute.id, {
+                title: selectedRoute.title,
+                isPublic: selectedRoute.isPublic,
+                bakeryIds
+            }).catch(err => {
                 console.error("루트 빵집 수정 실패:", err);
             });
         }
@@ -277,10 +281,11 @@ export default function MyMapPage() {
         setSearchUserQuery(query);
         setSearchSubmitted(false);
         if (!query.trim()) { setFoundUsers([]); return; }
-        
+
         try {
             const response = await fetchUserByNickname(query);
-            setFoundUsers(response.data.content);
+            const filteredResults = response.data.content.filter((u: any) => u.userId !== user?.userId);
+            setFoundUsers(filteredResults);
         } catch (err) {
             console.error("사용자 검색 실패:", err);
             setFoundUsers([]);
@@ -291,7 +296,8 @@ export default function MyMapPage() {
         if (!searchUserQuery.trim()) return;
         try {
             const response = await fetchUserByNickname(searchUserQuery);
-            setFoundUsers(response.data.content);
+            const filteredResults = response.data.content.filter((u: any) => u.userId !== user?.userId);
+            setFoundUsers(filteredResults);
             setSearchSubmitted(true);
         } catch (err) {
             console.error("사용자 검색 실패:", err);
@@ -382,7 +388,7 @@ export default function MyMapPage() {
         if (isOtherUser) return;
         const target = allRoutes.find(r => r.id === routeId);
         if (!target) return;
-        
+
         try {
             await updateRoute(routeId, { isPublic: !target.isPublic });
             const updated = allRoutes.map(r => r.id === routeId ? { ...r, isPublic: !r.isPublic } : r);
@@ -425,7 +431,7 @@ export default function MyMapPage() {
                 return;
             }
             if (!response.ok) throw new Error("로그아웃 실패");
-            
+
             clearUser();
             sessionStorage.removeItem("loginRedirect");
             setIsMenuOpen(false);
@@ -449,7 +455,7 @@ export default function MyMapPage() {
                 return;
             }
             if (!response.ok) throw new Error("회원 탈퇴 실패");
-            
+
             clearUser();
             sessionStorage.removeItem("loginRedirect");
             setIsMenuOpen(false);
@@ -595,8 +601,8 @@ export default function MyMapPage() {
                                         </div>
                                         {!isOtherUser && (
                                             <div className="flex items-center gap-4">
-                                                <div 
-                                                    className="text-right flex flex-col items-center hover:opacity-80 transition-opacity" 
+                                                <div
+                                                    className="text-right flex flex-col items-center hover:opacity-80 transition-opacity"
                                                     onClick={(e) => { e.stopPropagation(); navigate("/profile"); }}
                                                 >
                                                     <div className="text-xs font-bold text-primary mb-1">내 루트</div>
