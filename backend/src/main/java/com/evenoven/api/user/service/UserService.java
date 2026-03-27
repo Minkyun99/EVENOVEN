@@ -182,15 +182,23 @@ public class UserService {
                 userId, PageRequest.of(page, size));
 
         List<RouteSummaryResponse> content = routePage.getContent().stream()
-                .map(route -> new RouteSummaryResponse(
-                        route.getId(),
-                        route.getTitle(),
-                        route.getIsPublic(),
-                        routeBakeryRepository.findByRoute_IdOrderBySequenceAsc(route.getId()).size(),
-                        route.getOwnerUser().getId(),
-                        route.getOwnerUser().getNickname(),
-                        route.getCreatedAt()
-                ))
+                .map(route -> {
+                    List<com.evenoven.api.route.entity.RouteBakery> routeBakeries =
+                            routeBakeryRepository.findByRoute_IdOrderBySequenceAsc(route.getId());
+                    List<com.evenoven.api.bakery.dto.response.BakerySummaryResponse> bakeries = routeBakeries.stream()
+                            .map(rb -> com.evenoven.api.bakery.dto.response.BakerySummaryResponse.from(rb.getBakery()))
+                            .toList();
+                    return new RouteSummaryResponse(
+                            route.getId(),
+                            route.getTitle(),
+                            route.getIsPublic(),
+                            bakeries.size(),
+                            bakeries,
+                            route.getOwnerUser().getId(),
+                            route.getOwnerUser().getNickname(),
+                            route.getCreatedAt()
+                    );
+                })
                 .toList();
 
         return new RouteSummaryPageResponse(

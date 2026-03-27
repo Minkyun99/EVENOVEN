@@ -347,6 +347,7 @@ function LoginRequiredModal({
         </p>
 
         <div className="flex flex-col gap-3">
+          {/* 로그인 버튼: A버전의 진한 테두리와 그림자, 클릭 애니메이션 적용 */}
           <button
             onClick={() => navigate("/login")}
             className="w-full py-4 border-2 border-primary text-primary rounded-md font-bold shadow-xs hover:bg-primary/10 shadow-primary/20 transition-transform active:scale-95"
@@ -354,6 +355,7 @@ function LoginRequiredModal({
             로그인하러 가기
           </button>
 
+          {/* 나중에 하기 버튼: A버전의 연한 테두리와 텍스트 색상, 클릭 애니메이션 적용 */}
           <button
             onClick={onClose}
             className="w-full py-4 border-2 border-primary/50 text-primary/50 rounded-md font-bold shadow-xs hover:bg-primary/10 shadow-primary/10 transition-transform active:scale-95"

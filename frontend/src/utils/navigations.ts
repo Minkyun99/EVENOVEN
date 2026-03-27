@@ -1,4 +1,4 @@
-import type { Bakery } from "../app/types/Bakery";
+import typrepla { Bakery } from "../app/types/Bakery";
 import { buildBakeryDetailUrl } from "./bakeries";
 
 export const goToBakeryDetail = (
@@ -18,5 +18,5 @@ export const goToBakeryDetail = (
   }
 
   const url = buildBakeryDetailUrl(baseUrl, bakery);
-  window.location.href = url;
+  window.location.replace(url);
 };

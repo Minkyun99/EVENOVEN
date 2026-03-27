@@ -1,9 +1,10 @@
 export interface ParsedBakeryRouteCard {
   rank: number;
   name: string;
-  bakeryId?: string; // 추가
-  lat?: number;      // 추가
-  lon?: number;      // 추가
+  id?: string
+  bakeryId?: string;
+  lat?: number;
+  lon?: number;
   rating?: number;
   reviewCountText?: string;
   popularityScore?: number;
@@ -57,6 +58,7 @@ export function parseBakeryRouteResponse(
     routeReason: [],
   };
 
+  // 1. 상단 요약 정보 파싱
   const introEndIndex = text.indexOf("[방문 순서 추천]");
   if (introEndIndex > -1) {
     result.intro = text.slice(0, introEndIndex).trim();
@@ -67,9 +69,7 @@ export function parseBakeryRouteResponse(
     result.visitDate = visitDateMatch[1];
   }
 
-  const assumedStartMatch =
-    text.match(/출발 시각\s*:?\s*([0-9]{1,2}:[0-9]{2})/) ||
-    text.match(/기준\s*\/\s*출발 시각\s*([0-9]{1,2}:[0-9]{2})/);
+  const assumedStartMatch = text.match(/출발\s*시각\s*([0-9]{1,2}:[0-9]{2})/);
   if (assumedStartMatch) {
     result.assumedStartTime = assumedStartMatch[1];
   }
@@ -79,18 +79,17 @@ export function parseBakeryRouteResponse(
     result.totalCount = Number(totalCountMatch[1]);
   }
 
-  const totalMoveMatch = text.match(/매장 간 이동 시간 합계\(대략\):\s*약\s*(\d+)분/);
+  const totalMoveMatch = text.match(/매장\s*간\s*이동\s*시간\s*합계.*약\s*(\d+)분/);
   if (totalMoveMatch) {
     result.totalMoveMinutes = Number(totalMoveMatch[1]);
   }
 
-  const totalWaitMatch = text.match(
-    /줄 서는 시간\(오픈 대기 포함, 대략\):\s*약\s*(\d+)분/
-  );
+  const totalWaitMatch = text.match(/줄\s*서는\s*시간.*약\s*(\d+)분/);
   if (totalWaitMatch) {
     result.totalWaitMinutes = Number(totalWaitMatch[1]);
   }
 
+  // 2. 이동 해설 파싱
   const routeReasonBlock = text.match(/\[이동 해설\]([\s\S]*?)$/);
   if (routeReasonBlock) {
     result.routeReason = routeReasonBlock[1]
@@ -100,98 +99,71 @@ export function parseBakeryRouteResponse(
       .map((line) => line.replace(/^-+\s*/, ""));
   }
 
-  const sectionRegex =
-    /🥖\s*추천\s*(\d+):\s*([^\n]+)[\s\S]*?(?=🥖\s*추천\s*\d+:|\[이동 해설\]|$)/g;
-
+  // 3. 개별 빵집 섹션 분할
+  // '추천 1:' 또는 '🥖 추천 1:' 형태를 기준으로 자릅니다.
+  const sectionRegex = /(?:🥖\s*)?추천\s*(\d+):\s*([^\n]+)[\s\S]*?(?=(?:🥖\s*)?추천\s*\d+:|\[이동 해설\]|$)/g;
   const sections = [...text.matchAll(sectionRegex)];
 
   result.bakeries = sections.map((match) => {
     const rank = Number(match[1]);
-    const name = match[2].trim();
+    // 이름 뒤에 붙는 '—' 설명 제거 (예: "베이커리하우스 — 출발지에서...")
+    const name = match[2].split("—")[0].trim();
     const body = match[0];
 
-    const card: ParsedBakeryRouteCard = {
-      rank,
-      name,
-    };
+    const card: ParsedBakeryRouteCard = { rank, name };
 
-    // --- 신규 필드 파싱 추가 ---
-    // 1. bakery_id 추출
-    const idMatch = body.match(/🆔\s*bakery_id:\s*([a-fA-F0-9-]+)/);
-    if (idMatch) {
-      card.bakeryId = idMatch[1];
-    }
+    // ID 파싱 (🆔 아이콘 대응)
+    const idMatch = body.match(/\s*bakery_id:\s*([a-fA-F0-9-]+)/i);
+    if (idMatch) card.bakeryId = idMatch[1];
 
-    // 2. 좌표(lat, lon) 추출
-    const coordsMatch = body.match(/📍\s*좌표:\s*lat=([0-9.]+),\s*lon=([0-9.]+)/);
+    // 좌표 파싱 (📍)
+    const coordsMatch = body.match(/📍\s*좌표:\s*lat=([0-9.]+),\s*lon=([0-9.]+)/) ||
+      body.match(/📍\s*좌표:\s*lat=([0-9.]+)\s*,\s*lon=([0-9.]+)/);
     if (coordsMatch) {
       card.lat = Number(coordsMatch[1]);
       card.lon = Number(coordsMatch[2]);
     }
-    // -----------------------
 
-    const ratingMatch = body.match(/⭐\s*통합 평점:\s*([0-9.]+)\s*\/\s*5\.00/);
-    if (ratingMatch) {
-      card.rating = Number(ratingMatch[1]);
-    }
+    // 평점 파싱 (⭐) - 콜론 유무 및 공백 유연하게 처리
+    const ratingMatch = body.match(/⭐\s*통합\s*평점\s*[:\s]*([0-9.]+)\s*\/\s*5\.00/);
+    if (ratingMatch) card.rating = Number(ratingMatch[1]);
 
-    const reviewCountMatch = body.match(/🧾\s*리뷰 규모:\s*([^\n]+)/);
-    if (reviewCountMatch) {
-      card.reviewCountText = reviewCountMatch[1].trim();
-    }
+    // 리뷰 규모 (🧾)
+    const reviewMatch = body.match(/(?:🧾|🧺|🧾)\s*리뷰\s*규모\s*[:\s]*([^\n]+)/);
+    if (reviewMatch) card.reviewCountText = reviewMatch[1].trim();
 
-    const popularityMatch = body.match(/🔥\s*인기도 점수:\s*([0-9.]+)\s*\/\s*10\.00/);
-    if (popularityMatch) {
-      card.popularityScore = Number(popularityMatch[1]);
-    }
+    // 인기도 (🔥)
+    const popularityMatch = body.match(/🔥\s*인기도\s*점수\s*[:\s]*([0-9.]+)\s*\/\s*10\.00/);
+    if (popularityMatch) card.popularityScore = Number(popularityMatch[1]);
 
-    const addressMatch =
-      body.match(/📡\s*도로명 주소:\s*([^\n]+)/) ||
-      body.match(/-\s*주소:\s*([^\n]+)/);
-    if (addressMatch) {
-      card.address = addressMatch[1].trim();
-    }
+    // 도로명 주소 (📡)
+    const addressMatch = body.match(/(?:📡|📡)\s*도로명\s*주소\s*[:\s]*([^\n]+)/) ||
+      body.match(/-\s*주소\s*[:\s]*([^\n]+)/);
+    if (addressMatch) card.address = addressMatch[1].trim();
 
-    const mapUrlMatch = body.match(/🔗\s*카카오맵 링크:\s*(https?:\/\/[^\s]+)/);
-    if (mapUrlMatch) {
-      card.kakaoMapUrl = mapUrlMatch[1];
-    }
+    // 카카오맵 링크 (🔗)
+    const mapUrlMatch = body.match(/(?:🔗|🔗)\s*카카오맵\s*링크\s*[:\s]*(https?:\/\/[^\s]+)/);
+    if (mapUrlMatch) card.kakaoMapUrl = mapUrlMatch[1];
 
-    const waitMatch = body.match(/평균 예상 대기시간:\s*약\s*([0-9]+)분/);
-    if (waitMatch) {
-      card.waitMinutes = Number(waitMatch[1]);
-    }
+    // 시간 계획 파싱 (도착/출발/체류)
+    // AI 응답의 들여쓰기와 하이픈(-) 구조에 맞춤
+    const arrivalMatch = body.match(/-\s*(?:예상\s*)?도착\s*(?:시각)?\s*[:\s]*([0-9]{1,2}:[0-9]{2})/);
+    if (arrivalMatch) card.arrivalTime = arrivalMatch[1];
 
-    const arrivalMatch =
-      body.match(/(?:예상 )?도착 시각\s*:?\s*([0-9]{1,2}:[0-9]{2})/) ||
-      body.match(/⏰\s*도착:\s*([0-9]{1,2}:[0-9]{2})/);
-    if (arrivalMatch) {
-      card.arrivalTime = arrivalMatch[1];
-    }
+    const departureMatch = body.match(/-\s*(?:다음\s*)?이동\s*시작\s*(?:시각)?\s*[:\s]*([0-9]{1,2}:[0-9]{2})/);
+    if (departureMatch) card.nextDepartureTime = departureMatch[1];
 
-    const openWaitMatch = body.match(/오픈까지 대기:\s*약\s*([0-9]+)분/);
-    if (openWaitMatch) {
-      card.openWaitMinutes = Number(openWaitMatch[1]);
-    }
+    const stayMatch = body.match(/-\s*매장\s*체류\s*시간\s*[:\s]*약\s*(\d+)분/);
+    if (stayMatch) card.stayMinutes = Number(stayMatch[1]);
 
-    const stayMatch = body.match(/매장 체류 시간:\s*약\s*([0-9]+)분/);
-    if (stayMatch) {
-      card.stayMinutes = Number(stayMatch[1]);
-    }
+    // 이전 매장에서의 이동 시간
+    const moveMatch = body.match(/이전\s*매장에서\s*이동\s*[:\s]*약\s*(\d+)분/);
+    if (moveMatch) card.fromPrevMinutes = Number(moveMatch[1]);
 
-    const nextDepartureMatch =
-      body.match(/(?:다음 )?이동 시작 시각\s*:?\s*([0-9]{1,2}:[0-9]{2})/) ||
-      body.match(/🏃\s*출발:\s*([0-9]{1,2}:[0-9]{2})/);
-    if (nextDepartureMatch) {
-      card.nextDepartureTime = nextDepartureMatch[1];
-    }
-
-    // 주소 기반 자치구 추출 (기존 로직 유지하되 안전하게 처리)
+    // 주소 기반 자치구 추출
     if (card.address) {
       const districtMatch = card.address.match(/([가-힣]+구|[가-힣]+읍)/);
-      if (districtMatch) {
-        card.district = districtMatch[1];
-      }
+      if (districtMatch) card.district = districtMatch[1];
     }
 
     return card;
