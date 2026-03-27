@@ -21,7 +21,6 @@ import KakaoMap from "../components/KakaoMap";
 
 import { fetchMe } from "../api/Auth";
 import { saveRoute } from "../api/Route";
-import { buildAuthHeaders } from "../api/Common";
 import {
   softEndChatSession,
   endChatSession as apiEndChatSession,
@@ -250,6 +249,7 @@ export default function ChatPage() {
   const [isGuestLocked, setIsGuestLocked] = useState(false);
   const [guestSessionKey, setGuestSessionKey] = useState<string | null>(null);
   const [isMenuExpanded, setIsMenuExpanded] = useState(false);
+  const [isRouteSavedModalOpen, setIsRouteSavedModalOpen] = useState(false);
   const [expandedRouteKeys, setExpandedRouteKeys] = useState<
     Record<number, boolean>
   >({});
@@ -385,29 +385,28 @@ export default function ChatPage() {
           setIsGuestLocked(storedGuestLocked);
         }
 
-        // ── 로그인 상태 ──────────────────────────────────────────────
         if (user) {
-          if (!cancelled) setIsGuestMode(false);
+          if (!cancelled) {
+            setIsGuestMode(false);
+          }
 
-          // Case 1: KakaoCallback이 claim을 마쳤고 session_id도 저장해둔 상태
-          // guest_session_key가 없으므로 바로 사용
+          // Case 1: Already have a logged-in session, and NO guest session to claim
           if (storedSessionId && !storedGuestKey) {
             if (!cancelled) {
               setSessionId(storedSessionId);
-              setIsGuestLocked(false);
             }
             return;
           }
 
-          // Case 2: guest_session_key가 아직 남아있는 경우
-          // (KakaoCallback claim 실패, 또는 ChatPage 직접 접근 후 로그인한 경우)
+          // Case 2: Returning from login with a guest session to claim
           if (storedGuestKey) {
             try {
               const claimed = await claimGuestSession(storedGuestKey);
 
+              // "로그인 하면 생성된다고" -> Persistent storage for members
               localStorage.setItem(SESSION_ID_STORAGE, claimed.sessionId);
-              localStorage.removeItem(GUEST_SESSION_KEY_STORAGE);
               localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
+              localStorage.removeItem(GUEST_SESSION_KEY_STORAGE);
 
               if (!cancelled) {
                 setSessionId(claimed.sessionId);
@@ -415,25 +414,16 @@ export default function ChatPage() {
                 setGuestSessionKey(null);
               }
               return;
-            } catch (error: any) {
+            } catch (error) {
               console.error("게스트 세션 귀속 실패:", error);
 
-              localStorage.removeItem(GUEST_SESSION_KEY_STORAGE);
               localStorage.removeItem(GUEST_CHAT_LOCKED_STORAGE);
+              localStorage.removeItem(GUEST_SESSION_KEY_STORAGE);
 
-              // 409: KakaoCallback이 이미 claim 완료 → 저장된 session_id 사용
-              if (storedSessionId) {
-                if (!cancelled) {
-                  setSessionId(storedSessionId);
-                  setIsGuestLocked(false);
-                  setGuestSessionKey(null);
-                }
-                return;
-              }
-
-              // 그 외 에러: 새 세션 생성
+              // Create fresh member session
               const newSessionId = await createChatSession();
               localStorage.setItem(SESSION_ID_STORAGE, newSessionId);
+
               if (!cancelled) {
                 setSessionId(newSessionId);
                 setIsGuestLocked(false);
@@ -443,9 +433,10 @@ export default function ChatPage() {
             }
           }
 
-          // Case 3: 로그인 상태인데 session_id가 없는 경우 → 새 세션 생성
+          // Case 3: Logged in but no persistent session stored yet
           const newSessionId = await createChatSession();
           localStorage.setItem(SESSION_ID_STORAGE, newSessionId);
+
           if (!cancelled) {
             setSessionId(newSessionId);
             setIsGuestLocked(false);
@@ -454,15 +445,18 @@ export default function ChatPage() {
           return;
         }
 
-        // ── 게스트 상태 ──────────────────────────────────────────────
-        if (!cancelled) setIsGuestMode(true);
+        // Guest Flow
+        if (!cancelled) {
+          setIsGuestMode(true);
+        }
 
-        // guest_session_key를 먼저 확정 (없으면 생성 후 localStorage에 저장)
-        const guestKey = ensureGuestSessionKey();
-        if (!cancelled) setGuestSessionKey(guestKey);
+        const guestKey = storedGuestKey || ensureGuestSessionKey();
 
-        // 백엔드에 동일한 guestSessionKey로 세션 조회/생성 요청
-        // (이미 있으면 기존 세션 반환, 없으면 신규 생성)
+        if (!cancelled) {
+          setGuestSessionKey(guestKey);
+        }
+
+        // Fetch the sessionId from the backend but DO NOT save it to localStorage for guests
         const activeGuestSessionId = await createChatSession({ guestSessionKey: guestKey });
 
         if (!cancelled) {
@@ -529,8 +523,7 @@ export default function ChatPage() {
     };
 
     loadChatHistory();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId]);
+  }, [sessionId, setIsLoading, setMessages, messages.length]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -660,12 +653,9 @@ export default function ChatPage() {
       return;
     }
 
-    if (!searchKeywords) return;
-
     setSavingMessageId(messageId);
     setRouteName(
-      `${searchKeywords.region || "서울"} ${searchKeywords.district || ""
-      } 빵집 투어`
+      `${searchKeywords?.region || "서울"} ${searchKeywords?.district || "종로구"} 빵집 투어`
     );
     setIsModalOpen(true);
   };
@@ -685,36 +675,43 @@ export default function ChatPage() {
       return;
     }
 
-    const payloadBakeries = parsedRoute.bakeries.map((card) => {
-      const normalizedName = normalizeBakeryName(card.name);
+    // recommendations에서 각 파싱된 빵집에 대응하는 Bakery UUID 추출
+    // 1순위: parsedRoute에서 직접 파싱된 bakeryId (AI 텍스트 내 🆔 bakery_id: <uuid>)
+    // 2순위: message.recommendations 배열 매칭 (fallback)
+    const bakeryIds: string[] = parsedRoute.bakeries
+      .map((card, idx) => {
+        if (card.bakeryId) return card.bakeryId;
 
-      let matched = targetMessage.recommendations?.find((r: any) => normalizeBakeryName(r.name) === normalizedName);
-      if (!matched) {
-        matched = targetMessage.recommendations?.find((r: any) => {
-          const rName = normalizeBakeryName(r.name);
-          return rName.includes(normalizedName) || normalizedName.includes(rName);
-        });
-      }
+        const normalizedName = normalizeBakeryName(card.name);
+        let matched = targetMessage.recommendations?.find(
+          (r: any) => normalizeBakeryName(r.name) === normalizedName
+        );
+        if (!matched) {
+          matched = targetMessage.recommendations?.find((r: any) => {
+            const rn = normalizeBakeryName(r.name);
+            return rn.includes(normalizedName) || normalizedName.includes(rn);
+          });
+        }
+        if (!matched && targetMessage.recommendations?.[idx]) {
+          matched = targetMessage.recommendations[idx];
+        }
+        return matched?.id ?? matched?.bakeryId ?? null;
+      })
+      .filter((id): id is string => Boolean(id));
 
-      return {
-        id: matched?.id || matched?.bakeryId || null,
-        name: card.name,
-        address: card.address || matched?.address || "",
-        latitude: matched?.latitude || matched?.lat || matched?.y || 0,
-        longitude: matched?.longitude || matched?.lng || matched?.x || 0,
-      };
-    });
+    if (bakeryIds.length === 0) {
+      alert("저장할 빵집 ID를 찾을 수 없습니다. 추천 결과를 다시 받아보세요.");
+      setSavingMessageId(null);
+      setIsModalOpen(false);
+      return;
+    }
 
-    const payload = {
-      title:
-        routeName ||
-        `${searchKeywords?.region || "서울"} ${searchKeywords?.district || ""} 빵집 투어`,
-      description: `챗봇이 추천해준 ${searchKeywords?.keywords?.join(", ") || "맛있는"} 빵집 루트입니다.`,
-      bakeries: payloadBakeries,
-    };
+    const title =
+      routeName.trim() ||
+      `${searchKeywords?.region || "서울"} ${searchKeywords?.district || ""} 빵집 투어`;
 
     try {
-      await saveRoute(payload);
+      await saveRoute({ title, bakeryIds });
 
       if (savingMessageId !== null) {
         markMessageSaved(savingMessageId);
@@ -722,16 +719,7 @@ export default function ChatPage() {
 
       setSavingMessageId(null);
       setIsModalOpen(false);
-
-      const responseMessage: Message = {
-        id: Date.now(),
-        session_id: sessionId || undefined,
-        text: `'${payload.title}'를 '나의 지도'에 저장했습니다!\n추가로 궁금한 점이 있거나 새로운 추천을 원하시면 말씀해주세요!`,
-        role: "bot",
-        timestamp: new Date(),
-      };
-
-      addMessage(responseMessage);
+      setIsRouteSavedModalOpen(true);
     } catch (error) {
       console.error("루트 저장 실패:", error);
       alert("루트 저장 중 오류가 발생했습니다.");
@@ -1019,24 +1007,32 @@ export default function ChatPage() {
 
                         {/* Wavy Ticket Container */}
                         <div className="flex flex-col items-center w-full overflow-visible">
+                          {/* 마스크는 시각 전용 레이어에만 적용 — 클릭 이벤트는 z-10 콘텐츠로 통과 */}
                           <motion.div
                             layout
-                            onClick={() => {
-                              setExpandedRouteKeys((prev) => ({
-                                ...prev,
-                                [message.id]: !prev[message.id],
-                              }));
-                            }}
-                            className="w-full max-w-[380px] bg-white relative cursor-pointer mx-auto shadow-[0_10px_40px_rgba(0,0,0,0.1)] transition-all overflow-visible"
-                            style={{
-                              WebkitMaskImage:
-                                "radial-gradient(circle at 10px 0, transparent 4px, black 5px), radial-gradient(circle at 10px 100%, transparent 4px, black 5px), linear-gradient(black, black)",
-                              WebkitMaskSize: "20px 12px, 20px 12px, 100% calc(100% - 24px)",
-                              WebkitMaskPosition: "0 top, 0 bottom, 0 12px",
-                              WebkitMaskRepeat: "repeat-x, repeat-x, no-repeat",
-                            }}
+                            className="w-full max-w-[380px] relative mx-auto overflow-visible"
                           >
-                            <div className={`px-6 transition-all ${isExpanded ? "py-10" : "py-6"}`}>
+                            {/* 톱니 마스크 레이어 (pointer-events-none) */}
+                            <div
+                              className="absolute inset-0 bg-white shadow-[0_10px_40px_rgba(0,0,0,0.1)] pointer-events-none"
+                              style={{
+                                WebkitMaskImage:
+                                  "radial-gradient(circle at 10px 0, transparent 4px, black 5px), radial-gradient(circle at 10px 100%, transparent 4px, black 5px), linear-gradient(black, black)",
+                                WebkitMaskSize: "20px 12px, 20px 12px, 100% calc(100% - 24px)",
+                                WebkitMaskPosition: "0 top, 0 bottom, 0 12px",
+                                WebkitMaskRepeat: "repeat-x, repeat-x, no-repeat",
+                              }}
+                            />
+                            {/* 콘텐츠 레이어: collapsed 일 때만 전체 클릭으로 토글 */}
+                            <div
+                              className={`px-6 relative z-10 transition-all ${isExpanded ? "py-10" : "py-6 cursor-pointer"}`}
+                              onClick={() => {
+                                setExpandedRouteKeys((prev) => ({
+                                  ...prev,
+                                  [message.id]: !prev[message.id],
+                                }));
+                              }}
+                            >
                               {/* Header: Badge & Date */}
                               <div className="flex justify-between items-center mb-6">
                                 <div className="bg-primary text-white px-3 py-1 rounded-full text-[10px] font-bold tracking-wider uppercase">
@@ -1058,16 +1054,17 @@ export default function ChatPage() {
                                     exit={{ opacity: 0, height: 0 }}
                                     className="overflow-hidden"
                                   >
-                                    {/* Map Area */}
-                                    <div className="bg-black/5 h-50 mb-6 border-1 border-dashed border-primary/20 relative overflow-hidden rounded-sm">
-
+                                    {/* Map Area: 지도 클릭 시 부모의 onClick(접기)이 발생하지 않도록 차단 */}
+                                    <div
+                                      className="bg-black/5 h-50 mb-6 border-1 border-dashed border-primary/20 relative overflow-hidden rounded-sm"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
                                       <KakaoMap
                                         bakeries={mapBakeries}
                                         className="w-full h-full"
                                         hideControls={true}
                                         showRoute={true}
                                       />
-
                                       <div className="absolute inset-0 bg-black/5 pointer-events-none" />
                                     </div>
 
@@ -1125,14 +1122,14 @@ export default function ChatPage() {
                                           whileTap={{ scale: 0.98 }}
                                           onClick={(e) => {
                                             e.stopPropagation();
-                                            if (!message.isSaved) handleSaveRoute(message.id);
+                                            handleSaveRoute(message.id); // isSaved 조건 없이 항상 실행
                                           }}
                                           className={`flex-1 py-3 text-[10px] font-bold border-2 transition-all uppercase tracking-[0.2em] ${message.isSaved
                                             ? "bg-primary/10 text-primary/40 border-dashed border-primary/10 cursor-default"
                                             : "bg-white text-primary border-primary hover:bg-primary/5"
                                             }`}
                                         >
-                                          {message.isSaved ? "ROUTE KEPT" : "KEEP THIS ROUTE"}
+                                          {message.isSaved ? "ROUTE SAVED (AGAIN)" : "KEEP THIS ROUTE"}
                                         </motion.button>
                                       </div>
                                     </div>
@@ -1214,9 +1211,23 @@ export default function ChatPage() {
           )}
 
           {isGuestMode && isGuestLocked && (
-            <div className="mt-3 rounded-xl border border-primary/20 bg-white px-4 py-3 text-sm text-primary text-center">
-              게스트 체험이 완료되었습니다. 로그인하면 이전 대화를 이어서 계속
-              사용할 수 있어요.
+            <div className="mt-3 flex flex-col gap-2">
+              {/* 안내 문구 */}
+              <div className="rounded-xl border border-primary/20 bg-white px-4 py-3 text-sm text-primary text-center">
+                게스트 체험이 완료되었습니다. <br />
+                로그인하면 이전 대화를 이어서 계속 사용할 수 있어요.
+              </div>
+
+              {/* 로그인 버튼 */}
+              <button
+                onClick={() => {
+                  const currentPath = window.location.pathname + window.location.search;
+                  navigate(`/login?redirect=${encodeURIComponent(currentPath)}`);
+                }}
+                className="w-full py-3 bg-primary text-white rounded-xl font-bold text-sm shadow-md hover:bg-primary/80 transition-all active:scale-[0.98]"
+              >
+                로그인하고 계속하기
+              </button>
             </div>
           )}
 
@@ -1546,6 +1557,64 @@ export default function ChatPage() {
                     루트 저장
                   </button>
                 </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* 루트 저장 성공 모달 */}
+      <AnimatePresence>
+        {isRouteSavedModalOpen && (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsRouteSavedModalOpen(false)}
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.85, y: 24 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.85, y: 24 }}
+              transition={{ type: "spring", stiffness: 260, damping: 22 }}
+              className="bg-white rounded-2xl p-8 border-2 border-primary w-full max-w-sm relative z-10 text-center"
+            >
+              <motion.div
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                transition={{ type: "spring", stiffness: 300, damping: 18, delay: 0.1 }}
+                className="w-20 h-20 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-5"
+              >
+                <img src={cake} alt="cake" className="w-12 h-12 object-contain" />
+              </motion.div>
+
+              <h3 className="text-xl font-bold text-primary mb-2">
+                루트 저장 성공! 🎉
+              </h3>
+              <p className="text-primary/60 text-sm leading-relaxed mb-7">
+                나의 지도에서 저장된 루트를
+                <br />
+                확인해보세요!
+              </p>
+
+              <div className="flex flex-col gap-2">
+                <button
+                  onClick={() => {
+                    setIsRouteSavedModalOpen(false);
+                    navigate("/map");
+                  }}
+                  className="w-full py-3 bg-primary text-white rounded-xl font-bold hover:bg-primary/80 transition-all active:scale-95"
+                >
+                  나의 지도 보러가기
+                </button>
+                <button
+                  onClick={() => setIsRouteSavedModalOpen(false)}
+                  className="w-full py-3 border-2 border-primary/20 text-primary/60 rounded-xl font-bold hover:bg-primary/5 transition-all active:scale-95"
+                >
+                  계속 대화하기
+                </button>
               </div>
             </motion.div>
           </div>
