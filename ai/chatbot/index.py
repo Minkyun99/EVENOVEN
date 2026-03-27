@@ -18,8 +18,8 @@ elif env_name == "prod":
 
 from chatbot_service import (
     AIContainer,
-    ChatbotService,
     ConfigService,
+    EmbeddedWorkerRunner,
     RedisQueueManager,
     VectorDBService,
     build_dedupe_key,
@@ -48,23 +48,37 @@ logging.basicConfig(
 
 logger = logging.getLogger("evenoven.ai.index")
 
+
+def env_flag(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "y", "yes", "on"}
+
+
 # =========================
 # Runtime flags
 # =========================
 PROCESS_ROLE = os.getenv("PROCESS_ROLE", "api").strip().lower()
-# api: API 전용 (권장)
-# all: API + 로컬 모델 적재
-LOAD_MODEL_ON_API = os.getenv("LOAD_MODEL_ON_API", "false").strip().lower() in {"1", "true", "yes", "on"}
+# api    : API 전용
+# worker : worker 전용
+# all    : API + 모델 적재 + admin/rag 엔드포인트 사용 가능
+
+LOAD_MODEL_ON_API = env_flag("LOAD_MODEL_ON_API", False)
+AUTO_START_EMBEDDED_WORKER = env_flag("AUTO_START_EMBEDDED_WORKER", False)
 
 QUEUE_WAIT_TIMEOUT_SEC = float(os.getenv("CHATBOT_QUEUE_WAIT_TIMEOUT_SEC", "90"))
 QUEUE_POLL_INTERVAL_SEC = float(os.getenv("CHATBOT_QUEUE_POLL_INTERVAL_SEC", "0.2"))
-USE_DEDUPE_LOCK = os.getenv("CHATBOT_QUEUE_USE_DEDUPE_LOCK", "true").strip().lower() in {"1", "true", "yes", "on"}
+USE_DEDUPE_LOCK = env_flag("CHATBOT_QUEUE_USE_DEDUPE_LOCK", True)
+
+if PROCESS_ROLE not in {"api", "worker", "all"}:
+    raise RuntimeError("PROCESS_ROLE must be one of: api, worker, all")
 
 container = AIContainer()
-chatbot_service = ChatbotService(container)
 vectordb_service = VectorDBService(container)
 config_service = ConfigService(container)
 queue_manager = RedisQueueManager()
+embedded_worker_runner: Optional[EmbeddedWorkerRunner] = None
 
 startup_sync_state: Dict[str, Any] = {
     "enabled": False,
@@ -73,16 +87,9 @@ startup_sync_state: Dict[str, Any] = {
     "reason": None,
     "error": None,
     "result": None,
-    "latest_gcs_batch_id": None,
+    "latest_bigquery_batch_id": None,
     "latest_pgvector_batch_id": None,
 }
-
-
-def env_flag(name: str, default: bool = False) -> bool:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in {"1", "true", "y", "yes", "on"}
 
 
 def get_latest_pgvector_batch_id() -> Optional[str]:
@@ -96,25 +103,36 @@ def get_latest_pgvector_batch_id() -> Optional[str]:
         return None
 
 
-def should_skip_startup_vector_sync(
-    latest_gcs_batch_id: Optional[str],
-    latest_pgvector_batch_id: Optional[str],
-) -> bool:
-    if not latest_gcs_batch_id:
+def _should_load_model_in_this_process() -> bool:
+    if PROCESS_ROLE == "all":
+        return True
+    if PROCESS_ROLE == "worker":
         return False
-    if not latest_pgvector_batch_id:
+    return LOAD_MODEL_ON_API
+
+
+def _should_run_startup_sync_in_this_process() -> bool:
+    return _should_load_model_in_this_process()
+
+
+def _should_autostart_embedded_worker() -> bool:
+    if not AUTO_START_EMBEDDED_WORKER:
         return False
-    return latest_gcs_batch_id == latest_pgvector_batch_id
+    return PROCESS_ROLE in {"api", "all"}
 
 
 def run_startup_vector_sync() -> None:
+    """
+    startup sync 판단은 이 함수에서 최소화하고,
+    실제 skip/실행 여부는 sync_bakery_snapshot_to_vectordb() 결과를 그대로 반영합니다.
+    """
     startup_sync_state["enabled"] = env_flag("STARTUP_VECTOR_SYNC_ENABLED", True)
     startup_sync_state["ok"] = False
     startup_sync_state["skipped"] = False
     startup_sync_state["reason"] = None
     startup_sync_state["error"] = None
     startup_sync_state["result"] = None
-    startup_sync_state["latest_gcs_batch_id"] = None
+    startup_sync_state["latest_bigquery_batch_id"] = None
     startup_sync_state["latest_pgvector_batch_id"] = None
 
     if not startup_sync_state["enabled"]:
@@ -127,50 +145,26 @@ def run_startup_vector_sync() -> None:
     if not container.loaded or container.rag is None:
         raise RuntimeError("startup 동기화 전에 AI 모델이 로드되어야 합니다.")
 
-    skip_if_batch_match = env_flag("STARTUP_VECTOR_SYNC_SKIP_IF_BATCH_MATCH", True)
-
-    latest_gcs_batch_id = None
-    latest_pgvector_batch_id = None
+    try:
+        latest_bigquery_batch_id = fetch_latest_bakery_snapshot_batch_id()
+    except Exception:
+        latest_bigquery_batch_id = None
+        logger.exception("failed to fetch latest bakery_snapshot batch id before sync")
 
     try:
-        latest_gcs_batch_id = fetch_latest_bakery_snapshot_batch_id()
         latest_pgvector_batch_id = get_latest_pgvector_batch_id()
-
-        startup_sync_state["latest_gcs_batch_id"] = latest_gcs_batch_id
-        startup_sync_state["latest_pgvector_batch_id"] = latest_pgvector_batch_id
-
-        logger.info(
-            "startup batch check | latest_gcs_batch_id=%s | latest_pgvector_batch_id=%s",
-            latest_gcs_batch_id,
-            latest_pgvector_batch_id,
-        )
     except Exception:
-        logger.exception("startup batch id precheck failed - fallback to full sync")
+        latest_pgvector_batch_id = None
+        logger.exception("failed to fetch latest pgvector batch id before sync")
 
-    if (
-        skip_if_batch_match
-        and should_skip_startup_vector_sync(
-            latest_gcs_batch_id=latest_gcs_batch_id,
-            latest_pgvector_batch_id=latest_pgvector_batch_id,
-        )
-    ):
-        startup_sync_state["ok"] = True
-        startup_sync_state["skipped"] = True
-        startup_sync_state["reason"] = "latest batch_id matches; startup vector sync skipped"
-        startup_sync_state["result"] = {
-            "fetched_rows": 0,
-            "uploaded_count": 0,
-            "pgvector_upserted_count": 0,
-            "batch_id": latest_gcs_batch_id,
-            "collection_name": getattr(container.rag, "collection_name", "bakery_collection"),
-            "skipped": True,
-        }
+    startup_sync_state["latest_bigquery_batch_id"] = latest_bigquery_batch_id
+    startup_sync_state["latest_pgvector_batch_id"] = latest_pgvector_batch_id
 
-        logger.info(
-            "✅ startup vector sync skipped | batch_id=%s already loaded in pgvector",
-            latest_gcs_batch_id,
-        )
-        return
+    logger.info(
+        "startup sync precheck | latest_bigquery_batch_id=%s | latest_pgvector_batch_id=%s",
+        latest_bigquery_batch_id,
+        latest_pgvector_batch_id,
+    )
 
     result = sync_bakery_snapshot_to_vectordb(rag=container.rag)
 
@@ -186,21 +180,37 @@ def run_startup_vector_sync() -> None:
         "skipped": result.skipped,
         "skip_reason": result.skip_reason,
     }
+
+    # sync 이후 상태 재조회
+    try:
+        refreshed_pgvector_batch_id = get_latest_pgvector_batch_id()
+    except Exception:
+        refreshed_pgvector_batch_id = latest_pgvector_batch_id
+        logger.exception("failed to fetch latest pgvector batch id after sync")
+
+    startup_sync_state["latest_bigquery_batch_id"] = result.batch_id or latest_bigquery_batch_id
+    startup_sync_state["latest_pgvector_batch_id"] = refreshed_pgvector_batch_id
+
     logger.info("startup vector sync completed: %s", startup_sync_state["result"])
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("🚀 FastAPI 서버 시작 | PROCESS_ROLE=%s", PROCESS_ROLE)
+    global embedded_worker_runner
+
+    logger.info(
+        "🚀 FastAPI 서버 시작 | PROCESS_ROLE=%s | AUTO_START_EMBEDDED_WORKER=%s | LOAD_MODEL_ON_API=%s",
+        PROCESS_ROLE,
+        AUTO_START_EMBEDDED_WORKER,
+        LOAD_MODEL_ON_API,
+    )
 
     if not queue_manager.ping():
         logger.error("❌ Redis 연결 실패")
     else:
         logger.info("✅ Redis 연결 성공")
 
-    # API 서버에서는 기본적으로 모델을 로드하지 않습니다.
-    # admin 성격의 vectordb/config/reload 엔드포인트를 API에서도 직접 쓸 거면 LOAD_MODEL_ON_API=true 로 켜세요.
-    should_load_model = PROCESS_ROLE == "all" or LOAD_MODEL_ON_API
+    should_load_model = _should_load_model_in_this_process()
 
     if should_load_model:
         try:
@@ -209,7 +219,8 @@ async def lifespan(app: FastAPI):
             logger.exception("❌ AI 모델 로딩 실패 - admin/rag 기능 사용 불가")
 
         try:
-            run_startup_vector_sync()
+            if _should_run_startup_sync_in_this_process():
+                run_startup_vector_sync()
         except Exception as e:
             startup_sync_state["ok"] = False
             startup_sync_state["error"] = str(e)
@@ -218,17 +229,31 @@ async def lifespan(app: FastAPI):
         startup_sync_state["enabled"] = False
         startup_sync_state["ok"] = True
         startup_sync_state["skipped"] = True
-        startup_sync_state["reason"] = "API 전용 프로세스 - 모델/벡터 동기화 생략"
-        logger.info("ℹ️ API 전용 모드 - AI 모델 로딩 생략")
+        startup_sync_state["reason"] = "이 프로세스에서는 모델/벡터 동기화를 수행하지 않음"
+        logger.info("ℹ️ 현재 프로세스에서 AI 모델 로딩 생략")
+
+    if _should_autostart_embedded_worker():
+        try:
+            embedded_worker_runner = EmbeddedWorkerRunner()
+            embedded_worker_runner.start()
+            logger.info("✅ embedded worker 자동 시작 완료")
+        except Exception:
+            logger.exception("❌ embedded worker 자동 시작 실패")
+            raise
 
     yield
+
+    if embedded_worker_runner is not None:
+        embedded_worker_runner.stop()
+        embedded_worker_runner = None
+
     logger.info("🛑 FastAPI 서버 종료")
 
 
 app = FastAPI(
     title="EVENOVEN AI Server",
     description="Redis Queue + Worker 기반 Bakery RAG 서버",
-    version="3.0.0",
+    version="3.2.0",
     lifespan=lifespan,
 )
 
@@ -239,6 +264,8 @@ def root() -> Dict[str, Any]:
         "success": True,
         "message": "EVENOVEN AI Server is running",
         "process_role": PROCESS_ROLE,
+        "auto_start_embedded_worker": AUTO_START_EMBEDDED_WORKER,
+        "load_model_on_api": LOAD_MODEL_ON_API,
         "endpoints": {
             "health": "/health",
             "chatbot": "/api/v1/ai/chatbot",
@@ -260,12 +287,18 @@ def health() -> HealthResponse:
         vectordb_backend=f"pgvector(public.{os.getenv('PGVECTOR_TABLE', 'bakery_embedding')})",
         startup_sync_enabled=bool(startup_sync_state.get("enabled")),
         startup_sync_ok=bool(startup_sync_state.get("ok")),
-        startup_sync_error=None if redis_ok else "Redis 연결 실패",
+        startup_sync_error=startup_sync_state.get("error"),
     )
 
 
 @app.post("/api/v1/ai/chatbot", response_model=ChatResponse, tags=["Chatbot"])
 def chatbot(req: ChatRequest) -> ChatResponse:
+    if PROCESS_ROLE == "worker":
+        raise HTTPException(
+            status_code=503,
+            detail="현재 프로세스는 worker 전용입니다. API 요청은 PROCESS_ROLE=api 또는 all 로 실행된 서버로 보내야 합니다.",
+        )
+
     if not req.message or not req.message.strip():
         raise HTTPException(status_code=400, detail="message 값이 비어 있습니다.")
 
@@ -294,88 +327,75 @@ def chatbot(req: ChatRequest) -> ChatResponse:
                 detail="동일한 요청이 이미 처리 중입니다. 잠시 후 다시 시도해주세요.",
             )
 
-    try:
-        job_id = queue_manager.enqueue_chat_request(req=req, dedupe_key=dedupe_key if USE_DEDUPE_LOCK else None)
+    job_id = queue_manager.enqueue_chat_request(
+        req=req,
+        dedupe_key=dedupe_key if USE_DEDUPE_LOCK else None,
+    )
 
-        result_payload = wait_for_job_result(
-            queue_manager=queue_manager,
-            job_id=job_id,
-            timeout_sec=QUEUE_WAIT_TIMEOUT_SEC,
-            poll_interval_sec=QUEUE_POLL_INTERVAL_SEC,
+    result_payload = wait_for_job_result(
+        queue_manager=queue_manager,
+        job_id=job_id,
+        timeout_sec=QUEUE_WAIT_TIMEOUT_SEC,
+        poll_interval_sec=QUEUE_POLL_INTERVAL_SEC,
+    )
+
+    if result_payload is None:
+        status_payload = queue_manager.get_status(job_id)
+        raise HTTPException(
+            status_code=504,
+            detail={
+                "message": "챗봇 응답 대기 시간이 초과되었습니다.",
+                "job_id": job_id,
+                "job_status": status_payload,
+            },
         )
 
-        if result_payload is None:
-            raise HTTPException(
-                status_code=504,
-                detail=f"챗봇 응답 대기 시간이 초과되었습니다. job_id={job_id}",
-            )
-
-        if not result_payload.get("success", False):
-            raise HTTPException(
-                status_code=500,
-                detail=result_payload.get("error", "알 수 없는 worker 오류"),
-            )
-
-        result = result_payload.get("result", {}) or {}
-
-        logger.info(
-            "response short_memory=%s | recommended_count=%s | first_bakery=%s | job_id=%s",
-            result.get("short_memory"),
-            len(result.get("recommendedBakeries") or []),
-            ((result.get("recommendedBakeries") or [{}])[0].get("name") if (result.get("recommendedBakeries") or []) else None),
-            job_id,
+    if not result_payload.get("success", False):
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "message": result_payload.get("error", "알 수 없는 worker 오류"),
+                "job_id": job_id,
+                "worker_name": result_payload.get("worker_name"),
+            },
         )
 
-        return create_chat_response(req=req, result=result)
+    result = result_payload.get("result", {}) or {}
 
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception("chatbot endpoint failed")
-        raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        # dedupe lock은 worker 완료 시 해제하는 것이 기본입니다.
-        # 다만 enqueue 전에 예외가 나면 여기서 정리합니다.
-        pass
+    logger.info(
+        "response short_memory=%s | recommended_count=%s | first_bakery=%s | job_id=%s | worker_name=%s",
+        result.get("short_memory"),
+        len(result.get("recommendedBakeries") or []),
+        ((result.get("recommendedBakeries") or [{}])[0].get("name") if (result.get("recommendedBakeries") or []) else None),
+        job_id,
+        result_payload.get("worker_name"),
+    )
+
+    return create_chat_response(req=req, result=result)
 
 
 @app.get("/api/v1/ai/chatbot/jobs/{job_id}", tags=["Chatbot"])
-def get_chatbot_job(job_id: str) -> Dict[str, Any]:
-    if not queue_manager.ping():
-        raise HTTPException(status_code=503, detail="Redis Queue에 연결할 수 없습니다.")
+def chatbot_job_status(job_id: str) -> Dict[str, Any]:
+    status_payload = queue_manager.get_status(job_id)
+    result_payload = queue_manager.get_result(job_id)
 
-    result = queue_manager.get_result(job_id)
-    if result is not None:
-        return {
-            "success": True,
-            "job_id": job_id,
-            "status": "completed" if result.get("success") else "failed",
-            "data": result,
-        }
-
-    status = queue_manager.get_status(job_id)
-    if status is not None:
-        return {
-            "success": True,
-            "job_id": job_id,
-            "status": status.get("status", "unknown"),
-            "data": status,
-        }
-
-    raise HTTPException(status_code=404, detail=f"job_id={job_id} 결과를 찾을 수 없습니다.")
+    return {
+        "success": True,
+        "job_id": job_id,
+        "status": status_payload,
+        "has_result": result_payload is not None,
+        "result_success": None if result_payload is None else result_payload.get("success"),
+    }
 
 
 @app.post("/api/v1/ai/vectordb/upload", response_model=VectorDBUploadResponse, tags=["VectorDB"])
 def upload_vectordb(req: VectorDBUploadRequest) -> VectorDBUploadResponse:
-    if not req.items:
-        raise HTTPException(status_code=400, detail="업로드할 items가 비어 있습니다.")
-
     if not container.loaded or container.rag is None:
         raise HTTPException(
             status_code=503,
             detail=(
                 "AI 모델이 로드되지 않았습니다. "
-                "API 서버에서 이 엔드포인트를 직접 쓰려면 LOAD_MODEL_ON_API=true 로 실행하세요."
+                "이 엔드포인트를 직접 쓰려면 LOAD_MODEL_ON_API=true 또는 PROCESS_ROLE=all 로 실행하세요."
             ),
         )
 
@@ -401,7 +421,7 @@ def reload_config() -> ConfigReloadResponse:
             status_code=503,
             detail=(
                 "AI 모델이 로드되지 않았습니다. "
-                "API 서버에서 이 엔드포인트를 직접 쓰려면 LOAD_MODEL_ON_API=true 로 실행하세요."
+                "이 엔드포인트를 직접 쓰려면 LOAD_MODEL_ON_API=true 또는 PROCESS_ROLE=all 로 실행하세요."
             ),
         )
 

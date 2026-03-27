@@ -1,16 +1,23 @@
+from __future__ import annotations
+
 import json
 import logging
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
-from google.cloud import storage
+from google.cloud import bigquery
+from google.oauth2 import service_account
 
 logger = logging.getLogger("evenoven.ai.sync_bakery_snapshot_to_vectordb")
 
 
+# =========================================================
+# Result model
+# =========================================================
+
 @dataclass
-class VectorSyncResult:
+class SyncResult:
     fetched_rows: int
     uploaded_count: int
     pgvector_upserted_count: int
@@ -20,360 +27,555 @@ class VectorSyncResult:
     skip_reason: Optional[str] = None
 
 
-def _get_storage_client() -> storage.Client:
-    credential_path = (
-        os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
-        or os.getenv("GCP_CREDENTIALS_PATH")
-        or os.getenv("CREDENTIAL_PATH")
+# =========================================================
+# Env helpers
+# =========================================================
+
+def _env_str(name: str, default: str = "") -> str:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip()
+
+
+def _env_int(name: str, default: int = 0) -> int:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw.strip())
+    except Exception:
+        return default
+
+
+def _bool_env(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "y", "yes", "on"}
+
+
+# =========================================================
+# JSON / value helpers
+# =========================================================
+
+def safe_json_loads(value: Any) -> Dict[str, Any]:
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return {}
+        try:
+            loaded = json.loads(value)
+            return loaded if isinstance(loaded, dict) else {}
+        except Exception:
+            logger.warning("raw_data json parse failed", exc_info=True)
+            return {}
+    return {}
+
+
+def _safe_str(value: Any, default: str = "") -> str:
+    if value is None:
+        return default
+    try:
+        s = str(value).strip()
+        return s if s else default
+    except Exception:
+        return default
+
+
+def _safe_float(value: Any, default: Optional[float] = None) -> Optional[float]:
+    if value in (None, "", "None"):
+        return default
+    try:
+        return float(value)
+    except Exception:
+        return default
+
+
+def _take_non_empty(items: List[str], limit: int) -> List[str]:
+    result: List[str] = []
+    for item in items:
+        item = _safe_str(item)
+        if item:
+            result.append(item)
+        if len(result) >= limit:
+            break
+    return result
+
+
+# =========================================================
+# BigQuery client
+# =========================================================
+
+def get_bigquery_client() -> bigquery.Client:
+    project_id = _env_str("GCP_PROJECT_ID", "")
+    key_path = _env_str("GOOGLE_APPLICATION_CREDENTIALS", "") or _env_str("GCP_KEY_PATH", "")
+
+    if key_path:
+        credentials = service_account.Credentials.from_service_account_file(key_path)
+        logger.info("BigQuery client init with service account file: %s", key_path)
+        return bigquery.Client(project=project_id or None, credentials=credentials)
+
+    logger.info("BigQuery client init with default credentials")
+    return bigquery.Client(project=project_id or None)
+
+
+# =========================================================
+# BigQuery config
+# =========================================================
+
+def get_bq_project_id() -> str:
+    project_id = _env_str("GCP_PROJECT_ID", "")
+    if not project_id:
+        raise RuntimeError("GCP_PROJECT_ID 환경변수가 필요합니다.")
+    return project_id
+
+
+def get_bq_dataset() -> str:
+    dataset = _env_str("BQ_DATASET", "") or _env_str("BIGQUERY_DATASET", "")
+    if not dataset:
+        raise RuntimeError("BQ_DATASET 환경변수가 필요합니다.")
+    return dataset
+
+
+def get_bq_review_table() -> str:
+    table = (
+        _env_str("BQ_REVIEW_TABLE", "")
+        or _env_str("BIGQUERY_REVIEW_TABLE", "")
+        or "bakery_review"
+    )
+    return table
+
+
+def get_bq_meta_table() -> str:
+    table = (
+        _env_str("BQ_META_TABLE", "")
+        or _env_str("BIGQUERY_META_TABLE", "")
+        or "bakery_meta_history"
+    )
+    return table
+
+
+def get_bq_snapshot_table() -> str:
+    table = (
+        _env_str("BQ_SNAPSHOT_TABLE", "")
+        or _env_str("BIGQUERY_SNAPSHOT_TABLE", "")
+        or "bakery_snapshot"
+    )
+    return table
+
+
+# =========================================================
+# Batch lookup
+# =========================================================
+
+def fetch_latest_batch_ids(
+    client: bigquery.Client,
+    project_id: str,
+    dataset: str,
+    review_table: str,  # 호환성 유지용, 실제 사용 안 함
+    limit: int = 1,
+) -> List[str]:
+    snapshot_table = get_bq_snapshot_table()
+
+    query = f"""
+    SELECT batch_id
+    FROM `{project_id}.{dataset}.{snapshot_table}`
+    WHERE batch_id LIKE 'pg_sync_%'
+    GROUP BY batch_id
+    ORDER BY MAX(snapped_at) DESC
+    LIMIT @limit
+    """
+
+    job_config = bigquery.QueryJobConfig(
+        query_parameters=[
+            bigquery.ScalarQueryParameter("limit", "INT64", limit),
+        ]
     )
 
-    if credential_path:
-        credential_path = credential_path.strip()
-
-    if credential_path and os.path.exists(credential_path):
-        logger.info("GCS client init with service account file: %s", credential_path)
-        return storage.Client.from_service_account_json(credential_path)
-
-    logger.info("GCS client init with default credentials")
-    return storage.Client()
-
-
-def _get_bucket_and_blob_names() -> Tuple[str, str, Optional[str]]:
-    bucket_name = os.getenv("GCS_BUCKET", "").strip()
-    snapshot_blob_name = os.getenv("GCS_BAKERY_SNAPSHOT_BLOB", "").strip()
-    latest_batch_blob_name = os.getenv("GCS_BAKERY_SNAPSHOT_LATEST_BATCH_BLOB", "").strip() or None
-
-    if not bucket_name:
-        raise RuntimeError("GCS_BUCKET 환경변수가 비어 있습니다.")
-    if not snapshot_blob_name:
-        raise RuntimeError("GCS_BAKERY_SNAPSHOT_BLOB 환경변수가 비어 있습니다.")
-
-    return bucket_name, snapshot_blob_name, latest_batch_blob_name
-
-
-def _blob_exists(bucket_name: str, blob_name: str) -> bool:
-    try:
-        client = _get_storage_client()
-        bucket = client.bucket(bucket_name)
-        blob = bucket.blob(blob_name)
-        exists = blob.exists(client)
-        logger.debug("GCS blob exists check | gs://%s/%s | exists=%s", bucket_name, blob_name, exists)
-        return exists
-    except Exception:
-        logger.warning(
-            "failed to check GCS blob existence | gs://%s/%s",
-            bucket_name,
-            blob_name,
-            exc_info=True,
-        )
-        return False
-
-
-def _download_blob_text(bucket_name: str, blob_name: str) -> Optional[str]:
-    try:
-        client = _get_storage_client()
-        bucket = client.bucket(bucket_name)
-        blob = bucket.blob(blob_name)
-
-        if not blob.exists(client):
-            logger.warning("GCS blob not found: gs://%s/%s", bucket_name, blob_name)
-            return None
-
-        return blob.download_as_text(encoding="utf-8")
-    except Exception:
-        logger.warning(
-            "failed to download GCS blob | gs://%s/%s",
-            bucket_name,
-            blob_name,
-            exc_info=True,
-        )
-        return None
-
-
-def _extract_batch_id_from_record(record: Dict[str, Any]) -> Optional[str]:
-    candidates = [
-        record.get("batch_id"),
-        record.get("batchId"),
-    ]
-
-    metadata = record.get("metadata")
-    if isinstance(metadata, dict):
-        candidates.extend(
-            [
-                metadata.get("batch_id"),
-                metadata.get("batchId"),
-            ]
-        )
-
-    for value in candidates:
-        if value is None:
-            continue
-        value = str(value).strip()
-        if value:
-            return value
-
-    return None
-
-
-def _iter_jsonl_records(text: str) -> Iterable[Dict[str, Any]]:
-    for idx, raw_line in enumerate(text.splitlines(), start=1):
-        line = raw_line.strip()
-        if not line:
-            continue
-
-        try:
-            obj = json.loads(line)
-        except Exception as e:
-            raise ValueError(f"JSONL 파싱 실패 (line={idx}): {e}") from e
-
-        if not isinstance(obj, dict):
-            continue
-
-        yield obj
+    rows = client.query(query, job_config=job_config).result()
+    batch_ids = [_safe_str(row.batch_id) for row in rows if _safe_str(row.batch_id)]
+    logger.info("latest batch ids fetched from bakery_snapshot: %s", batch_ids)
+    return batch_ids
 
 
 def fetch_latest_bakery_snapshot_batch_id() -> Optional[str]:
-    bucket_name, snapshot_blob_name, latest_batch_blob_name = _get_bucket_and_blob_names()
+    client = get_bigquery_client()
+    project_id = get_bq_project_id()
+    dataset = get_bq_dataset()
+    review_table = get_bq_review_table()
 
-    if latest_batch_blob_name:
-        try:
-            if _blob_exists(bucket_name, latest_batch_blob_name):
-                text = _download_blob_text(bucket_name, latest_batch_blob_name)
-                text = (text or "").strip()
-                if text:
-                    logger.info(
-                        "latest batch id loaded from manifest | gs://%s/%s | batch_id=%s",
-                        bucket_name,
-                        latest_batch_blob_name,
-                        text,
-                    )
-                    return text
-                logger.warning(
-                    "latest batch manifest is empty | gs://%s/%s",
-                    bucket_name,
-                    latest_batch_blob_name,
-                )
-            else:
-                logger.warning(
-                    "latest batch manifest not found | gs://%s/%s",
-                    bucket_name,
-                    latest_batch_blob_name,
-                )
-        except Exception:
-            logger.warning("failed to read latest batch manifest", exc_info=True)
-
-    text = _download_blob_text(bucket_name, snapshot_blob_name)
-    if not text:
-        logger.warning(
-            "snapshot blob missing or empty while fetching latest batch id | gs://%s/%s",
-            bucket_name,
-            snapshot_blob_name,
-        )
-        return None
-
-    try:
-        for record in _iter_jsonl_records(text):
-            batch_id = _extract_batch_id_from_record(record)
-            if batch_id:
-                logger.info(
-                    "latest batch id inferred from snapshot | gs://%s/%s | batch_id=%s",
-                    bucket_name,
-                    snapshot_blob_name,
-                    batch_id,
-                )
-                return batch_id
-    except Exception:
-        logger.warning(
-            "failed to parse snapshot while inferring latest batch id | gs://%s/%s",
-            bucket_name,
-            snapshot_blob_name,
-            exc_info=True,
-        )
-        return None
-
-    logger.warning(
-        "batch_id not found in snapshot | gs://%s/%s",
-        bucket_name,
-        snapshot_blob_name,
+    batch_ids = fetch_latest_batch_ids(
+        client=client,
+        project_id=project_id,
+        dataset=dataset,
+        review_table=review_table,
+        limit=1,
     )
-    return None
+    return batch_ids[0] if batch_ids else None
 
 
-def _normalize_metadata(record: Dict[str, Any]) -> Dict[str, Any]:
-    metadata = record.get("metadata")
-    if isinstance(metadata, dict):
-        meta = dict(metadata)
-    else:
-        meta = {}
+# =========================================================
+# Snapshot fetch
+# =========================================================
 
-    passthrough_keys = [
-        "bakery_id",
-        "batch_id",
-        "name",
-        "region",
-        "district",
-        "dong",
-        "address",
-        "latitude",
-        "longitude",
-    ]
+def fetch_bakery_snapshot_rows(
+    client: bigquery.Client,
+    project_id: str,
+    dataset: str,
+    batch_ids: List[str],
+) -> List[Dict[str, Any]]:
+    if not batch_ids:
+        return []
 
-    for key in passthrough_keys:
-        if key in record and key not in meta:
-            meta[key] = record.get(key)
+    target_batch_id = _safe_str(batch_ids[0])
+    if not target_batch_id:
+        return []
 
-    if "batch_id" not in meta:
-        batch_id = _extract_batch_id_from_record(record)
-        if batch_id:
-            meta["batch_id"] = batch_id
+    snapshot_table = get_bq_snapshot_table()
 
-    if "bakery_id" not in meta:
-        bakery_id = record.get("bakery_id") or record.get("bakeryId") or record.get("id")
-        if bakery_id is not None:
-            meta["bakery_id"] = bakery_id
-
-    if "name" not in meta:
-        for key in ["name", "bakery_name", "slug", "slug_en", "slug_ko"]:
-            value = record.get(key)
-            if value:
-                meta["name"] = value
-                break
-
-    return meta
-
-
-def _normalize_document(record: Dict[str, Any]) -> str:
-    if record.get("document"):
-        return str(record["document"])
-
-    return json.dumps(record, ensure_ascii=False)
-
-
-def _normalize_item(record: Dict[str, Any]) -> Dict[str, Any]:
-    record_id = record.get("id") or record.get("_id") or record.get("bakery_id") or record.get("bakeryId")
-    if record_id is None:
-        raise ValueError("snapshot record에 id/bakery_id가 없습니다.")
-
-    metadata = _normalize_metadata(record)
-    document = _normalize_document(record)
-
-    return {
-        "id": str(record_id),
-        "document": document,
-        "metadata": metadata,
-    }
-
-
-def _load_snapshot_items_from_gcs() -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    bucket_name, snapshot_blob_name, _ = _get_bucket_and_blob_names()
-    text = _download_blob_text(bucket_name, snapshot_blob_name)
-
-    if not text:
-        logger.warning(
-            "snapshot blob missing or empty | gs://%s/%s",
-            bucket_name,
-            snapshot_blob_name,
+    query = f"""
+    WITH latest_snapshot AS (
+        SELECT * EXCEPT(rn)
+        FROM (
+            SELECT
+                *,
+                ROW_NUMBER() OVER (
+                    PARTITION BY id
+                    ORDER BY snapped_at DESC, batch_id DESC
+                ) AS rn
+            FROM `{project_id}.{dataset}.{snapshot_table}`
+            WHERE batch_id = @target_batch_id
         )
-        return [], None
+        WHERE rn = 1
+    )
+    SELECT
+        id AS bakery_id,
+        name AS place_name,
+        batch_id,
+        raw_data
+    FROM latest_snapshot
+    WHERE latitude IS NOT NULL
+      AND longitude IS NOT NULL
+    """
 
-    items: List[Dict[str, Any]] = []
-    inferred_batch_id: Optional[str] = None
+    job_config = bigquery.QueryJobConfig(
+        query_parameters=[
+            bigquery.ScalarQueryParameter("target_batch_id", "STRING", target_batch_id),
+        ]
+    )
 
-    for record in _iter_jsonl_records(text):
-        if inferred_batch_id is None:
-            inferred_batch_id = _extract_batch_id_from_record(record)
+    rows = client.query(query, job_config=job_config).result()
 
-        try:
-            item = _normalize_item(record)
-            items.append(item)
-        except Exception:
-            logger.warning("invalid snapshot record skipped", exc_info=True)
+    final_data: List[Dict[str, Any]] = []
+    for row in rows:
+        raw = safe_json_loads(row.raw_data)
 
-    deduped: Dict[str, Dict[str, Any]] = {}
-    for item in items:
-        deduped[item["id"]] = item
-
-    final_items = list(deduped.values())
+        final_data.append(
+            {
+                "bakery_id": _safe_str(row.bakery_id),
+                "place_name": _safe_str(row.place_name),
+                "batch_id": _safe_str(row.batch_id),
+                "raw_data": raw,
+                "review_keywords": raw.get("review_keywords", []),
+            }
+        )
 
     logger.info(
-        "snapshot loaded from gcs | bucket=%s | blob=%s | rows=%s | deduped=%s | batch_id=%s",
-        bucket_name,
-        snapshot_blob_name,
-        len(items),
-        len(final_items),
-        inferred_batch_id,
+        "Fetched %s bakeries from BigQuery snapshot only | batch_id=%s",
+        len(final_data),
+        target_batch_id,
+    )
+    return final_data
+
+
+# =========================================================
+# Vector document transform
+# =========================================================
+
+def _normalize_review_keywords(value: Any) -> List[str]:
+    if not isinstance(value, list):
+        return []
+    result: List[str] = []
+    for item in value:
+        s = _safe_str(item)
+        if s:
+            result.append(s)
+    return result
+
+
+def _extract_address(raw: Dict[str, Any]) -> str:
+    return (
+        _safe_str(raw.get("road_address"))
+        or _safe_str(raw.get("address"))
+        or _safe_str(raw.get("jibun_address"))
+        or ""
     )
 
-    return final_items, inferred_batch_id
+
+def _extract_region(raw: Dict[str, Any]) -> str:
+    return _safe_str(raw.get("region"))
 
 
-def sync_bakery_snapshot_to_vectordb(rag) -> VectorSyncResult:
+def _extract_district(raw: Dict[str, Any]) -> str:
+    return _safe_str(raw.get("district"))
+
+
+def _extract_dong(raw: Dict[str, Any]) -> str:
+    return (
+        _safe_str(raw.get("dong"))
+        or _safe_str(raw.get("emd"))
+        or _safe_str(raw.get("legal_dong"))
+    )
+
+
+def _extract_latitude(raw: Dict[str, Any]) -> Optional[float]:
+    return _safe_float(
+        raw.get("latitude", raw.get("lat", raw.get("y"))),
+        None,
+    )
+
+
+def _extract_longitude(raw: Dict[str, Any]) -> Optional[float]:
+    return _safe_float(
+        raw.get("longitude", raw.get("lng", raw.get("lon", raw.get("x")))),
+        None,
+    )
+
+
+def convert_row_to_vectordb_doc(
+    row: Dict[str, Any],
+    fallback_batch_id: Optional[str],
+) -> Dict[str, Any]:
+    raw = row.get("raw_data") if isinstance(row.get("raw_data"), dict) else {}
+    bakery_id = _safe_str(row.get("bakery_id"))
+    place_name = _safe_str(row.get("place_name"))
+    batch_id = _safe_str(row.get("batch_id")) or _safe_str(fallback_batch_id)
+
+    review_keywords = _normalize_review_keywords(row.get("review_keywords"))
+
+    address = _extract_address(raw)
+    region = _extract_region(raw)
+    district = _extract_district(raw)
+    dong = _extract_dong(raw)
+    latitude = _extract_latitude(raw)
+    longitude = _extract_longitude(raw)
+    category = _safe_str(raw.get("category"))
+    business_hours_raw = _safe_str(raw.get("business_hours_raw"))
+    rating = raw.get("rating")
+
+    keyword_text = ", ".join(_take_non_empty(review_keywords, limit=20))
+
+    lines = [
+        f"빵집 이름: {place_name}",
+        f"카테고리: {category}" if category else "",
+        f"주소: {address}" if address else "",
+        f"지역: {' '.join([x for x in [region, district, dong] if x]).strip()}" if any([region, district, dong]) else "",
+        f"영업시간: {business_hours_raw}" if business_hours_raw else "",
+        f"평점: {rating}" if rating not in (None, "") else "",
+        f"키워드: {keyword_text}" if keyword_text else "",
+    ]
+    document = "\n".join([line for line in lines if line]).strip()
+
+    item: Dict[str, Any] = {
+        "id": bakery_id,
+        "bakery_id": bakery_id,
+        "batch_id": batch_id,
+        "name": place_name,
+        "region": region,
+        "district": district,
+        "dong": dong,
+        "address": address,
+        "latitude": latitude,
+        "longitude": longitude,
+        "document": document,
+        "metadata": {
+            "source": "bigquery_snapshot",
+            "bakery_id": bakery_id,
+            "batch_id": batch_id,
+            "name": place_name,
+            "region": region,
+            "district": district,
+            "dong": dong,
+            "address": address,
+            "latitude": latitude,
+            "longitude": longitude,
+            "category": category,
+            "business_hours_raw": business_hours_raw,
+            "rating": rating,
+            "review_keywords": review_keywords,
+        },
+    }
+
+    for key in [
+        "road_address",
+        "jibun_address",
+        "category",
+        "phone",
+        "business_hours_raw",
+        "rating",
+        "review_count",
+        "slug",
+        "slug_en",
+    ]:
+        if key in raw and raw.get(key) is not None:
+            item[key] = raw.get(key)
+
+    return item
+
+
+# =========================================================
+# Main sync
+# =========================================================
+
+def sync_bakery_snapshot_to_vectordb(rag) -> SyncResult:
     if rag is None:
-        raise RuntimeError("rag 객체가 없습니다.")
+        raise RuntimeError("rag 인스턴스가 필요합니다.")
 
-    collection_name = getattr(rag, "collection_name", "bakery_collection")
+    client = get_bigquery_client()
+    project_id = get_bq_project_id()
+    dataset = get_bq_dataset()
+    review_table = get_bq_review_table()
+    meta_table = get_bq_meta_table()
 
-    latest_gcs_batch_id: Optional[str] = None
+    latest_batch_limit = _env_int("BQ_SYNC_BATCH_LIMIT", 1)
+    skip_if_batch_match = _bool_env("STARTUP_VECTOR_SYNC_SKIP_IF_BATCH_MATCH", False)
+
+    latest_batch_ids = fetch_latest_batch_ids(
+        client=client,
+        project_id=project_id,
+        dataset=dataset,
+        review_table=review_table,
+        limit=latest_batch_limit,
+    )
+
+    if not latest_batch_ids:
+        return SyncResult(
+            fetched_rows=0,
+            uploaded_count=0,
+            pgvector_upserted_count=0,
+            batch_id=None,
+            collection_name=getattr(rag, "collection_name", "bakery_collection"),
+            skipped=True,
+            skip_reason="bakery_snapshot에서 pg_sync 최신 batch_id를 찾지 못했습니다.",
+        )
+
+    latest_batch_id = latest_batch_ids[0]
+
     latest_pgvector_batch_id: Optional[str] = None
-
-    try:
-        latest_gcs_batch_id = fetch_latest_bakery_snapshot_batch_id()
-    except Exception:
-        logger.warning("failed to fetch latest gcs batch id", exc_info=True)
-
     try:
         latest_pgvector_batch_id = rag.vector_store.fetch_latest_batch_id()
     except Exception:
-        logger.warning("failed to fetch latest pgvector batch id", exc_info=True)
+        logger.exception("failed to fetch latest pgvector batch id inside sync")
 
     logger.info(
-        "vector sync precheck | latest_gcs_batch_id=%s | latest_pgvector_batch_id=%s",
-        latest_gcs_batch_id,
+        "vector sync batch check | latest_snapshot_pg_sync_batch_id=%s | latest_pgvector_batch_id=%s",
+        latest_batch_id,
         latest_pgvector_batch_id,
     )
 
-    if latest_gcs_batch_id and latest_pgvector_batch_id and latest_gcs_batch_id == latest_pgvector_batch_id:
-        logger.info("vector sync skipped because batch_id matches: %s", latest_gcs_batch_id)
-        return VectorSyncResult(
+    if skip_if_batch_match and latest_pgvector_batch_id and latest_pgvector_batch_id == latest_batch_id:
+        return SyncResult(
             fetched_rows=0,
             uploaded_count=0,
             pgvector_upserted_count=0,
-            batch_id=latest_gcs_batch_id,
-            collection_name=collection_name,
+            batch_id=latest_batch_id,
+            collection_name=getattr(rag, "collection_name", "bakery_collection"),
             skipped=True,
-            skip_reason="latest batch_id matches pgvector",
+            skip_reason="latest pg_sync batch_id already loaded in pgvector; sync skipped",
         )
 
-    items, inferred_batch_id = _load_snapshot_items_from_gcs()
-    batch_id = latest_gcs_batch_id or inferred_batch_id
+    rows = fetch_bakery_snapshot_rows(
+        client=client,
+        project_id=project_id,
+        dataset=dataset,
+        batch_ids=[latest_batch_id],
+    )
 
-    if not items:
-        logger.warning("snapshot is empty or unavailable. startup sync skipped.")
-        return VectorSyncResult(
+    if not rows:
+        return SyncResult(
             fetched_rows=0,
             uploaded_count=0,
             pgvector_upserted_count=0,
-            batch_id=batch_id,
-            collection_name=collection_name,
+            batch_id=latest_batch_id,
+            collection_name=getattr(rag, "collection_name", "bakery_collection"),
             skipped=True,
-            skip_reason="snapshot missing or empty",
+            skip_reason="해당 최신 pg_sync batch의 snapshot 조회 결과가 비어 있습니다.",
         )
+
+    items: List[Dict[str, Any]] = [
+        convert_row_to_vectordb_doc(row=row, fallback_batch_id=latest_batch_id)
+        for row in rows
+    ]
+
+    deleted_count = rag.vector_store.delete_all_documents()
+    logger.info(
+        "vector store cleared before full refresh | deleted_count=%s | new_batch_id=%s",
+        deleted_count,
+        latest_batch_id,
+    )
+
+    logger.info(
+        "upserting documents to vector store | rows=%s | batch_id=%s | collection=%s",
+        len(items),
+        latest_batch_id,
+        getattr(rag, "collection_name", "bakery_collection"),
+    )
 
     uploaded_count = rag.upsert_documents(items)
 
-    logger.info(
-        "bakery snapshot sync completed | fetched_rows=%s | uploaded_count=%s | batch_id=%s",
-        len(items),
-        uploaded_count,
-        batch_id,
-    )
+    try:
+        rag.reload_bakeries_from_source(force=True)
+    except Exception:
+        logger.exception("failed to reload bakery cache after sync")
 
-    return VectorSyncResult(
-        fetched_rows=len(items),
-        uploaded_count=uploaded_count,
-        pgvector_upserted_count=uploaded_count,
-        batch_id=batch_id,
-        collection_name=collection_name,
+    return SyncResult(
+        fetched_rows=len(rows),
+        uploaded_count=int(uploaded_count),
+        pgvector_upserted_count=int(uploaded_count),
+        batch_id=latest_batch_id,
+        collection_name=getattr(rag, "collection_name", "bakery_collection"),
         skipped=False,
         skip_reason=None,
     )
+
+
+# =========================================================
+# CLI entry
+# =========================================================
+
+def main() -> None:
+    from bakery_rag_chatbot import BakeryExpertRAG
+
+    logger.info("===== BigQuery Snapshot → VectorDB sync start =====")
+
+    rag = BakeryExpertRAG(
+        base_keywords_path=os.getenv("BASE_KEYWORDS_PATH"),
+        vectordb_path=os.getenv("VECTORDB_PATH", "./bakery_vectordb_tuned"),
+        collection_name=os.getenv("PGVECTOR_TABLE", "bakery_embedding"),
+    )
+
+    result = sync_bakery_snapshot_to_vectordb(rag=rag)
+
+    logger.info("===== BigQuery Snapshot → VectorDB sync finished =====")
+    logger.info(
+        "result | fetched_rows=%s | uploaded_count=%s | pgvector_upserted_count=%s | batch_id=%s | skipped=%s | reason=%s",
+        result.fetched_rows,
+        result.uploaded_count,
+        result.pgvector_upserted_count,
+        result.batch_id,
+        result.skipped,
+        result.skip_reason,
+    )
+
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=getattr(logging, os.getenv("LOG_LEVEL", "INFO").upper(), logging.INFO),
+        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    )
+    main()

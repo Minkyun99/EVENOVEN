@@ -3,8 +3,8 @@ import logging
 from typing import Any, Dict, List, Optional, Set
 
 import psycopg
-from psycopg import sql
 from pgvector.psycopg import register_vector
+from psycopg import sql
 
 from pgvector_config import PGVectorConfig
 
@@ -120,6 +120,69 @@ class PGVectorStore:
 
         return bakeries
 
+    def load_bakeries_by_batch_id(self, batch_id: str) -> List[Dict[str, Any]]:
+        if not batch_id:
+            return []
+
+        conn = self.get_conn()
+        query = sql.SQL(
+            """
+            SELECT id, document, metadata
+            FROM public.{table}
+            WHERE batch_id = %s
+            """
+        ).format(table=sql.Identifier(self.config.table))
+
+        try:
+            with conn.cursor() as cur:
+                cur.execute(query, (batch_id,))
+                rows = cur.fetchall()
+            conn.commit()
+        except Exception:
+            self._rollback_safely()
+            logger.exception("failed to read pgvector table by batch_id | batch_id=%s", batch_id)
+            return []
+
+        bakeries: List[Dict[str, Any]] = []
+        for doc_id, doc, meta in rows:
+            bakery = self._parse_bakery_document(doc, meta)
+            bakery["_doc_id"] = doc_id
+            bakery["_batch_id"] = batch_id
+            bakeries.append(bakery)
+
+        logger.info(
+            "pgvector batch load success | batch_id=%s | rows=%s",
+            batch_id,
+            len(bakeries),
+        )
+        return bakeries
+
+    def count_by_batch_id(self, batch_id: str) -> int:
+        if not batch_id:
+            return 0
+
+        conn = self.get_conn()
+        query = sql.SQL(
+            """
+            SELECT COUNT(*)
+            FROM public.{table}
+            WHERE batch_id = %s
+            """
+        ).format(table=sql.Identifier(self.config.table))
+
+        try:
+            with conn.cursor() as cur:
+                cur.execute(query, (batch_id,))
+                row = cur.fetchone()
+            conn.commit()
+            count = int(row[0]) if row and row[0] is not None else 0
+            logger.info("pgvector batch count | batch_id=%s | count=%s", batch_id, count)
+            return count
+        except Exception:
+            self._rollback_safely()
+            logger.exception("failed to count pgvector rows by batch_id | batch_id=%s", batch_id)
+            return 0
+
     def fetch_existing_ids(self, ids: List[str]) -> Set[str]:
         if not ids:
             return set()
@@ -162,9 +225,7 @@ class PGVectorStore:
                 cur.execute(query)
                 row = cur.fetchone()
             conn.commit()
-            if not row:
-                return None
-            return row[0]
+            return row[0] if row else None
         except Exception:
             self._rollback_safely()
             logger.exception("failed to fetch latest batch id")
@@ -195,6 +256,84 @@ class PGVectorStore:
     # Writes
     # =========================================================
 
+    def delete_all_documents(self) -> int:
+        conn = self.get_conn()
+
+        count_query = sql.SQL(
+            """
+            SELECT COUNT(*)
+            FROM public.{table}
+            """
+        ).format(table=sql.Identifier(self.config.table))
+
+        delete_query = sql.SQL(
+            """
+            DELETE FROM public.{table}
+            """
+        ).format(table=sql.Identifier(self.config.table))
+
+        try:
+            with conn.cursor() as cur:
+                cur.execute(count_query)
+                row = cur.fetchone()
+                deleted_before_count = int(row[0]) if row and row[0] is not None else 0
+
+                cur.execute(delete_query)
+
+            conn.commit()
+            logger.info(
+                "pgvector table cleared | table=%s | deleted_rows=%s",
+                self.config.table,
+                deleted_before_count,
+            )
+            return deleted_before_count
+        except Exception:
+            self._rollback_safely()
+            logger.exception("failed to clear pgvector table")
+            raise
+
+    def delete_by_batch_id(self, batch_id: str) -> int:
+        if not batch_id:
+            return 0
+
+        conn = self.get_conn()
+
+        count_query = sql.SQL(
+            """
+            SELECT COUNT(*)
+            FROM public.{table}
+            WHERE batch_id = %s
+            """
+        ).format(table=sql.Identifier(self.config.table))
+
+        delete_query = sql.SQL(
+            """
+            DELETE FROM public.{table}
+            WHERE batch_id = %s
+            """
+        ).format(table=sql.Identifier(self.config.table))
+
+        try:
+            with conn.cursor() as cur:
+                cur.execute(count_query, (batch_id,))
+                row = cur.fetchone()
+                deleted_before_count = int(row[0]) if row and row[0] is not None else 0
+
+                cur.execute(delete_query, (batch_id,))
+
+            conn.commit()
+            logger.info(
+                "pgvector batch deleted | table=%s | batch_id=%s | deleted_rows=%s",
+                self.config.table,
+                batch_id,
+                deleted_before_count,
+            )
+            return deleted_before_count
+        except Exception:
+            self._rollback_safely()
+            logger.exception("failed to delete pgvector rows by batch_id | batch_id=%s", batch_id)
+            raise
+
     def upsert_documents(
         self,
         items: List[Dict[str, Any]],
@@ -216,20 +355,45 @@ class PGVectorStore:
             if not isinstance(meta, dict):
                 meta = {}
 
+            item_id = str(item.get("id") or "")
+            if not item_id:
+                raise ValueError(f"id가 비어 있는 item이 있습니다. item={item}")
+
+            bakery_id = item.get("bakery_id") or meta.get("bakery_id") or item_id
+            batch_id = item.get("batch_id") or meta.get("batch_id") or ""
+            name = item.get("name") or meta.get("name")
+            region = item.get("region") or meta.get("region")
+            district = item.get("district") or meta.get("district")
+            dong = item.get("dong") or meta.get("dong")
+            address = item.get("address") or meta.get("address")
+            latitude = item.get("latitude") if item.get("latitude") is not None else meta.get("latitude")
+            longitude = item.get("longitude") if item.get("longitude") is not None else meta.get("longitude")
+
+            merged_meta = dict(meta)
+            merged_meta["bakery_id"] = bakery_id
+            merged_meta["batch_id"] = batch_id
+            merged_meta.setdefault("name", name)
+            merged_meta.setdefault("region", region)
+            merged_meta.setdefault("district", district)
+            merged_meta.setdefault("dong", dong)
+            merged_meta.setdefault("address", address)
+            merged_meta.setdefault("latitude", latitude)
+            merged_meta.setdefault("longitude", longitude)
+
             rows.append(
                 (
-                    str(item["id"]),
-                    meta.get("bakery_id"),
-                    meta.get("batch_id"),
-                    meta.get("name"),
-                    meta.get("region"),
-                    meta.get("district"),
-                    meta.get("dong"),
-                    meta.get("address"),
-                    meta.get("latitude"),
-                    meta.get("longitude"),
+                    item_id,
+                    bakery_id,
+                    batch_id,
+                    name,
+                    region,
+                    district,
+                    dong,
+                    address,
+                    latitude,
+                    longitude,
                     str(item.get("document") or ""),
-                    json.dumps(meta, ensure_ascii=False),
+                    json.dumps(merged_meta, ensure_ascii=False),
                     emb,
                 )
             )
@@ -249,26 +413,27 @@ class PGVectorStore:
                 longitude,
                 document,
                 metadata,
-                embedding
+                embedding,
+                updated_at
             )
             VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, NOW()
             )
             ON CONFLICT (id)
             DO UPDATE SET
-                bakery_id = EXCLUDED.bakery_id,
-                batch_id = EXCLUDED.batch_id,
-                name = EXCLUDED.name,
-                region = EXCLUDED.region,
-                district = EXCLUDED.district,
-                dong = EXCLUDED.dong,
-                address = EXCLUDED.address,
-                latitude = EXCLUDED.latitude,
-                longitude = EXCLUDED.longitude,
-                document = EXCLUDED.document,
-                metadata = EXCLUDED.metadata,
-                embedding = EXCLUDED.embedding,
-                updated_at = NOW();
+                bakery_id  = EXCLUDED.bakery_id,
+                batch_id   = EXCLUDED.batch_id,
+                name       = EXCLUDED.name,
+                region     = EXCLUDED.region,
+                district   = EXCLUDED.district,
+                dong       = EXCLUDED.dong,
+                address    = EXCLUDED.address,
+                latitude   = EXCLUDED.latitude,
+                longitude  = EXCLUDED.longitude,
+                document   = EXCLUDED.document,
+                metadata   = EXCLUDED.metadata,
+                embedding  = EXCLUDED.embedding,
+                updated_at = NOW()
             """
         ).format(table=sql.Identifier(self.config.table))
 
@@ -277,7 +442,12 @@ class PGVectorStore:
                 cur.executemany(query, rows)
             conn.commit()
 
-            logger.info("pgvector upsert success | rows=%s", len(rows))
+            batch_ids = sorted({row[2] for row in rows if row[2]})
+            logger.info(
+                "pgvector upsert success | rows=%s | batch_ids=%s",
+                len(rows),
+                batch_ids,
+            )
             return len(rows)
 
         except Exception:
