@@ -1224,7 +1224,7 @@ export default function ChatPage() {
                   const currentPath = window.location.pathname + window.location.search;
                   navigate(`/login?redirect=${encodeURIComponent(currentPath)}`);
                 }}
-                className="w-full py-3 bg-primary text-white rounded-xl font-bold text-sm shadow-md hover:bg-primary/80 transition-all active:scale-[0.98]"
+                className="w-full py-3 bg-primary/80 text-white rounded-xl font-bold text-sm shadow-md hover:bg-primary/80 transition-all active:scale-[0.98]"
               >
                 로그인하고 계속하기
               </button>
@@ -1591,7 +1591,7 @@ export default function ChatPage() {
               </motion.div>
 
               <h3 className="text-xl font-bold text-primary mb-2">
-                루트 저장 성공! 🎉
+                루트 저장 성공!
               </h3>
               <p className="text-primary/60 text-sm leading-relaxed mb-7">
                 나의 지도에서 저장된 루트를
@@ -1605,13 +1605,13 @@ export default function ChatPage() {
                     setIsRouteSavedModalOpen(false);
                     navigate("/map");
                   }}
-                  className="w-full py-3 bg-primary text-white rounded-xl font-bold hover:bg-primary/80 transition-all active:scale-95"
+                  className="w-full py-4 border-2 border-primary text-primary rounded-md font-bold shadow-xs hover:bg-primary/10 shadow-primary/20 transition-transform active:scale-95"
                 >
                   나의 지도 보러가기
                 </button>
                 <button
                   onClick={() => setIsRouteSavedModalOpen(false)}
-                  className="w-full py-3 border-2 border-primary/20 text-primary/60 rounded-xl font-bold hover:bg-primary/5 transition-all active:scale-95"
+                  className="w-full py-4 border-2 border-primary/50 text-primary/50 rounded-md font-bold shadow-xs hover:bg-primary/10 shadow-primary/10 transition-transform active:scale-95"
                 >
                   계속 대화하기
                 </button>
