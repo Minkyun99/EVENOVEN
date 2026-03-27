@@ -35,6 +35,15 @@ export default function KakaoCallback() {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
 
+    // 데모 계정 로그인
+    const accessToken = params.get("accessToken");
+    const refreshToken = params.get("refreshToken");
+    if (accessToken && refreshToken) {
+      tokenStorage.setTokens(accessToken, refreshToken);
+      navigate("/");
+      return;
+    }
+
     if (!code) {
       console.error("인가 코드가 존재하지 않습니다.");
       navigate("/login", { replace: true });
