@@ -9,8 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from dotenv import load_dotenv
 import redis
+from dotenv import load_dotenv
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -25,6 +27,33 @@ from bakery_rag_chatbot import BakeryExpertRAG
 from schemas_api import ChatRequest, ChatResponse
 
 logger = logging.getLogger("evenoven.ai.chatbot_service")
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "y", "yes", "on"}
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
 
 
 def _pick_first(payload: Dict[str, Any], *keys: str) -> Any:
@@ -138,6 +167,10 @@ class AIContainer:
     load_error: Optional[str] = None
 
     def load(self) -> None:
+        if self.loaded and self.rag is not None:
+            logger.info("AIContainer already loaded - skip")
+            return
+
         try:
             self.rag = BakeryExpertRAG(
                 base_keywords_path=os.getenv("BASE_KEYWORDS_PATH"),
@@ -167,7 +200,9 @@ class ChatbotService:
         user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not self.container.loaded or self.container.rag is None:
-            raise RuntimeError(f"AI 모델이 로드되지 않았습니다. load_error={self.container.load_error}")
+            raise RuntimeError(
+                f"AI 모델이 로드되지 않았습니다. load_error={self.container.load_error}"
+            )
 
         result = self.container.rag.answer_query(
             message=message,
@@ -195,7 +230,6 @@ class ChatbotService:
             session_id,
             len(result["recommendedBakeries"]),
         )
-
         return result
 
 
@@ -205,7 +239,9 @@ class VectorDBService:
 
     def upload(self, req) -> Dict[str, Any]:
         if not self.container.loaded or self.container.rag is None:
-            raise RuntimeError(f"AI 모델이 로드되지 않았습니다. load_error={self.container.load_error}")
+            raise RuntimeError(
+                f"AI 모델이 로드되지 않았습니다. load_error={self.container.load_error}"
+            )
 
         items = [item.model_dump() for item in req.items]
         uploaded_count = self.container.rag.upsert_documents(items)
@@ -218,7 +254,9 @@ class ConfigService:
 
     def reload_sources(self) -> Dict[str, Any]:
         if not self.container.loaded or self.container.rag is None:
-            raise RuntimeError(f"AI 모델이 로드되지 않았습니다. load_error={self.container.load_error}")
+            raise RuntimeError(
+                f"AI 모델이 로드되지 않았습니다. load_error={self.container.load_error}"
+            )
 
         bakery_count = self.container.rag.reload_bakeries_from_source()
         base_keyword_count = self.container.rag.reload_base_keywords_from_source()
@@ -253,52 +291,31 @@ def create_chat_response(req: ChatRequest, result: Dict[str, Any]) -> ChatRespon
     )
 
 
-# =========================
-# Redis Queue / Worker
-# =========================
-
-def _env_int(name: str, default: int) -> int:
-    raw = os.getenv(name)
-    if raw is None or raw == "":
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        return default
-
-
-def _env_float(name: str, default: float) -> float:
-    raw = os.getenv(name)
-    if raw is None or raw == "":
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
-
-
 @dataclass
 class RedisQueueConfig:
     host: str = os.getenv("REDIS_HOST", "127.0.0.1")
     port: int = _env_int("REDIS_PORT", 6379)
     db: int = _env_int("REDIS_DB", 0)
     password: Optional[str] = os.getenv("REDIS_PASSWORD")
-    queue_name: str = os.getenv("CHATBOT_QUEUE_NAME", "evenoven:chatbot:queue")
+    queue_name: str = os.getenv("CHATBOT_QUEUE_NAME", "evenoven:chatbot:jobs")
     result_prefix: str = os.getenv("CHATBOT_RESULT_PREFIX", "evenoven:chatbot:result:")
     status_prefix: str = os.getenv("CHATBOT_STATUS_PREFIX", "evenoven:chatbot:status:")
     lock_prefix: str = os.getenv("CHATBOT_LOCK_PREFIX", "evenoven:chatbot:lock:")
-    result_ttl_sec: int = _env_int("CHATBOT_RESULT_TTL_SEC", 600)
-    status_ttl_sec: int = _env_int("CHATBOT_STATUS_TTL_SEC", 600)
-    lock_ttl_sec: int = _env_int("CHATBOT_LOCK_TTL_SEC", 120)
+    result_ttl_sec: int = _env_int("CHATBOT_RESULT_TTL_SEC", 300)
+    status_ttl_sec: int = _env_int("CHATBOT_STATUS_TTL_SEC", 300)
+    lock_ttl_sec: int = _env_int("CHATBOT_LOCK_TTL_SEC", 30)
     dequeue_timeout_sec: int = _env_int("CHATBOT_DEQUEUE_TIMEOUT_SEC", 5)
-    socket_timeout_sec: int = _env_int("REDIS_SOCKET_TIMEOUT_SEC", 5)
-    socket_connect_timeout_sec: int = _env_int("REDIS_CONNECT_TIMEOUT_SEC", 5)
+    socket_timeout_sec: float = _env_float("REDIS_SOCKET_TIMEOUT_SEC", 5.0)
+    socket_connect_timeout_sec: float = _env_float("REDIS_SOCKET_CONNECT_TIMEOUT_SEC", 5.0)
 
 
 class RedisQueueManager:
     def __init__(self, config: Optional[RedisQueueConfig] = None):
         self.config = config or RedisQueueConfig()
-        self.client = redis.Redis(
+        self.client = self._create_client()
+
+    def _create_client(self) -> redis.Redis:
+        return redis.Redis(
             host=self.config.host,
             port=self.config.port,
             db=self.config.db,
@@ -307,7 +324,13 @@ class RedisQueueManager:
             socket_timeout=self.config.socket_timeout_sec,
             socket_connect_timeout=self.config.socket_connect_timeout_sec,
             health_check_interval=30,
+            retry_on_timeout=True,
         )
+
+    def reconnect(self) -> None:
+        self.client = self._create_client()
+        self.client.ping()
+        logger.info("redis reconnected")
 
     def ping(self) -> bool:
         try:
@@ -329,9 +352,14 @@ class RedisQueueManager:
         return f"{self.config.lock_prefix}{dedupe_key}"
 
     def set_status(self, job_id: str, status: str, extra: Optional[Dict[str, Any]] = None) -> None:
-        payload = {"job_id": job_id, "status": status, "updated_at": time.time()}
+        payload = {
+            "job_id": job_id,
+            "status": status,
+            "updated_at": time.time(),
+        }
         if extra:
             payload.update(extra)
+
         self.client.setex(
             self.status_key(job_id),
             self.config.status_ttl_sec,
@@ -371,7 +399,10 @@ class RedisQueueManager:
         try:
             self.client.delete(self.lock_key(dedupe_key))
         except Exception:
-            logger.exception("failed to release dedupe lock | dedupe_key=%s", dedupe_key)
+            logger.exception(
+                "failed to release dedupe lock | dedupe_key=%s",
+                dedupe_key,
+            )
 
     def enqueue_chat_request(
         self,
@@ -403,26 +434,53 @@ class RedisQueueManager:
             },
         )
 
-        self.client.rpush(self.config.queue_name, json.dumps(payload, ensure_ascii=False))
+        self.client.rpush(
+            self.config.queue_name,
+            json.dumps(payload, ensure_ascii=False),
+        )
         logger.info("job enqueued | job_id=%s | session_id=%s", job_id, req.session_id)
         return job_id
 
     def dequeue_job(self) -> Optional[Dict[str, Any]]:
-        item = self.client.blpop(self.config.queue_name, timeout=self.config.dequeue_timeout_sec)
+        try:
+            item = self.client.blpop(
+                self.config.queue_name,
+                timeout=self.config.dequeue_timeout_sec,
+            )
+        except (RedisTimeoutError, TimeoutError):
+            logger.warning("redis dequeue timeout | reconnecting client")
+            self.reconnect()
+            return None
+        except RedisConnectionError:
+            logger.warning(
+                "redis connection error during dequeue | reconnecting client",
+                exc_info=True,
+            )
+            self.reconnect()
+            return None
+
         if not item:
             return None
+
         _, raw = item
         return json.loads(raw)
 
 
 class ChatbotWorker:
-    def __init__(self, container: AIContainer, queue_manager: RedisQueueManager):
+    def __init__(
+        self,
+        container: AIContainer,
+        queue_manager: RedisQueueManager,
+        worker_name: Optional[str] = None,
+    ):
         self.container = container
         self.queue_manager = queue_manager
         self.chatbot_service = ChatbotService(container)
         self._stop_event = threading.Event()
+        self.worker_name = worker_name or os.getenv("WORKER_NAME", f"worker-{os.getpid()}")
 
     def stop(self) -> None:
+        logger.info("worker stop requested | worker_name=%s", self.worker_name)
         self._stop_event.set()
 
     def process_job(self, job: Dict[str, Any]) -> None:
@@ -443,12 +501,23 @@ class ChatbotWorker:
         self.queue_manager.set_status(
             job_id,
             "processing",
-            extra={"session_id": session_id, "user_id": user_id},
+            extra={
+                "session_id": session_id,
+                "user_id": user_id,
+                "worker_name": self.worker_name,
+            },
         )
 
         started_at = time.time()
 
         try:
+            logger.info(
+                "job processing started | worker_name=%s | job_id=%s | session_id=%s",
+                self.worker_name,
+                job_id,
+                session_id,
+            )
+
             result = self.chatbot_service.answer(
                 message=message,
                 keyword=keyword,
@@ -463,6 +532,7 @@ class ChatbotWorker:
                 "session_id": session_id,
                 "result": result,
                 "elapsed_ms": int((time.time() - started_at) * 1000),
+                "worker_name": self.worker_name,
             }
 
             self.queue_manager.set_result(job_id, payload)
@@ -473,17 +543,25 @@ class ChatbotWorker:
                     "session_id": session_id,
                     "user_id": user_id,
                     "elapsed_ms": payload["elapsed_ms"],
+                    "worker_name": self.worker_name,
                 },
             )
 
             logger.info(
-                "job completed | job_id=%s | session_id=%s | elapsed_ms=%s",
+                "job completed | worker_name=%s | job_id=%s | session_id=%s | elapsed_ms=%s",
+                self.worker_name,
                 job_id,
                 session_id,
                 payload["elapsed_ms"],
             )
+
         except Exception as e:
-            logger.exception("job failed | job_id=%s | session_id=%s", job_id, session_id)
+            logger.exception(
+                "job failed | worker_name=%s | job_id=%s | session_id=%s",
+                self.worker_name,
+                job_id,
+                session_id,
+            )
 
             error_payload = {
                 "success": False,
@@ -491,6 +569,7 @@ class ChatbotWorker:
                 "session_id": session_id,
                 "error": str(e),
                 "elapsed_ms": int((time.time() - started_at) * 1000),
+                "worker_name": self.worker_name,
             }
 
             self.queue_manager.set_result(job_id, error_payload)
@@ -502,6 +581,7 @@ class ChatbotWorker:
                     "user_id": user_id,
                     "error": str(e),
                     "elapsed_ms": error_payload["elapsed_ms"],
+                    "worker_name": self.worker_name,
                 },
             )
         finally:
@@ -509,7 +589,7 @@ class ChatbotWorker:
                 self.queue_manager.release_dedupe_lock(dedupe_key)
 
     def run_forever(self) -> None:
-        logger.info("worker bootstrap started")
+        logger.info("worker bootstrap started | worker_name=%s", self.worker_name)
 
         if not self.queue_manager.ping():
             raise RuntimeError("Redis 연결 실패")
@@ -517,7 +597,11 @@ class ChatbotWorker:
         if not self.container.loaded or self.container.rag is None:
             self.container.load()
 
-        logger.info("worker ready")
+        logger.info(
+            "worker ready | worker_name=%s | queue=%s",
+            self.worker_name,
+            self.queue_manager.config.queue_name,
+        )
 
         while not self._stop_event.is_set():
             try:
@@ -525,11 +609,66 @@ class ChatbotWorker:
                 if not job:
                     continue
                 self.process_job(job)
+            except (RedisTimeoutError, TimeoutError):
+                logger.warning("worker loop redis timeout | reconnecting")
+                try:
+                    self.queue_manager.reconnect()
+                except Exception:
+                    time.sleep(2.0)
+                continue
+            except RedisConnectionError:
+                logger.warning(
+                    "worker loop redis connection error | reconnecting",
+                    exc_info=True,
+                )
+                try:
+                    self.queue_manager.reconnect()
+                except Exception:
+                    time.sleep(2.0)
+                continue
             except Exception:
                 logger.exception("worker loop error")
                 time.sleep(1.0)
 
-        logger.info("worker stopped")
+        logger.info("worker stopped | worker_name=%s", self.worker_name)
+
+
+class EmbeddedWorkerRunner:
+    def __init__(self):
+        self.container = AIContainer()
+        self.queue_manager = RedisQueueManager()
+        self.worker = ChatbotWorker(
+            container=self.container,
+            queue_manager=self.queue_manager,
+            worker_name=os.getenv("WORKER_NAME", f"embedded-worker-{os.getpid()}"),
+        )
+        self.thread: Optional[threading.Thread] = None
+        self._started = False
+
+    def start(self) -> None:
+        if self._started:
+            logger.info("embedded worker already started")
+            return
+
+        self.thread = threading.Thread(
+            target=self.worker.run_forever,
+            name="evenoven-embedded-worker",
+            daemon=True,
+        )
+        self.thread.start()
+        self._started = True
+        logger.info("embedded worker thread started")
+
+    def stop(self, join_timeout_sec: float = 5.0) -> None:
+        if not self._started:
+            return
+
+        self.worker.stop()
+
+        if self.thread and self.thread.is_alive():
+            self.thread.join(timeout=join_timeout_sec)
+
+        logger.info("embedded worker thread stopped")
 
 
 def build_dedupe_key(
@@ -567,7 +706,11 @@ def run_worker_main() -> None:
 
     container = AIContainer()
     queue_manager = RedisQueueManager()
-    worker = ChatbotWorker(container=container, queue_manager=queue_manager)
+    worker = ChatbotWorker(
+        container=container,
+        queue_manager=queue_manager,
+        worker_name=os.getenv("WORKER_NAME", f"worker-{os.getpid()}"),
+    )
 
     def _handle_signal(signum, frame):
         logger.info("received signal=%s, shutting down worker", signum)
