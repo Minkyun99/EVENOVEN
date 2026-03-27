@@ -1,8 +1,11 @@
 package com.evenoven.api.route.dto.response;
 
+import com.evenoven.api.bakery.dto.response.BakerySummaryResponse;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Schema(description = "루트 요약 정보(목록용)")
 public record RouteSummaryResponse(
@@ -30,6 +33,10 @@ public record RouteSummaryResponse(
                 example = "3"
         )
         Integer bakeryCount,
+
+        @ArraySchema(schema = @Schema(implementation = BakerySummaryResponse.class),
+                arraySchema = @Schema(description = "루트에 포함된 빵집 목록(순서 포함)"))
+        List<BakerySummaryResponse> bakeries,
 
         @Schema(
                 description = "작성자 유저 ID",
