@@ -1,15 +1,20 @@
-# time_module.py
 from __future__ import annotations
 
 import re
 from datetime import date, datetime, time as dtime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from schemas import DateTimeConstraint
 
 
-WEEKDAYS = ["monday", "tuesday", "wednesday",
-            "thursday", "friday", "saturday", "sunday"]
+
+KST = ZoneInfo("Asia/Seoul")
+
+WEEKDAYS = [
+    "monday", "tuesday", "wednesday",
+    "thursday", "friday", "saturday", "sunday"
+]
 
 KOREAN_WEEKDAY_MAP = {
     0: "월요일",
@@ -19,6 +24,16 @@ KOREAN_WEEKDAY_MAP = {
     4: "금요일",
     5: "토요일",
     6: "일요일",
+}
+
+KOREAN_WEEKDAY_TEXT_TO_INDEX = {
+    "월": 0, "월요일": 0,
+    "화": 1, "화요일": 1,
+    "수": 2, "수요일": 2,
+    "목": 3, "목요일": 3,
+    "금": 4, "금요일": 4,
+    "토": 5, "토요일": 5,
+    "일": 6, "일요일": 6,
 }
 
 
@@ -31,6 +46,10 @@ class DateTimeParser:
 
     def is_available_in_period(self, business_hours, start_dt, end_dt):
         return is_available_in_period(business_hours, start_dt, end_dt)
+
+
+def _now_kst() -> datetime:
+    return datetime.now(KST)
 
 
 def _safe_str(v: Any) -> str:
@@ -87,18 +106,6 @@ def _extract_time_range(text: str) -> Optional[Tuple[dtime, dtime]]:
 
 
 def parse_business_hours_field(field: str) -> Optional[Dict[str, Any]]:
-    """
-    반환 예시:
-    {
-        "is_closed": False,
-        "open": dtime(9,0),
-        "close": dtime(21,0),
-        "last_order": dtime(20,30) or None,
-        "break_start": dtime(15,0) or None,
-        "break_end": dtime(17,0) or None,
-        "raw": "09:00-21:00 / 브레이크타임 15:00-17:00 / 라스트오더 20:30"
-    }
-    """
     raw = _safe_str(field)
     if not raw:
         return None
@@ -226,17 +233,55 @@ def _parse_time_mentions(text: str) -> List[Tuple[dtime, int]]:
     return sorted(dedup.values(), key=lambda x: x[1])
 
 
+def _next_weekday(base_date: date, target_weekday: int) -> date:
+    days_ahead = (target_weekday - base_date.weekday()) % 7
+    return base_date + timedelta(days=days_ahead)
+
+
+def _parse_weekday_date(text: str, today: date) -> Optional[date]:
+    compact = _safe_str(text).replace(" ", "")
+
+    if "주말" in compact:
+        saturday = _next_weekday(today, 5)
+        return saturday
+
+    for token, weekday_idx in KOREAN_WEEKDAY_TEXT_TO_INDEX.items():
+        if token in compact:
+            return _next_weekday(today, weekday_idx)
+
+    return None
+
+
+def _compute_trip_days(start_date: Optional[date], end_date: Optional[date]) -> int:
+    if not start_date and not end_date:
+        return 1
+    if start_date and not end_date:
+        return 1
+    if end_date and not start_date:
+        return 1
+    if not start_date or not end_date:
+        return 1
+    return max(1, min(3, (end_date - start_date).days + 1))
+
+
+def get_trip_days(constraint: DateTimeConstraint) -> int:
+    trip_days = getattr(constraint, "trip_days", None)
+    if isinstance(trip_days, int) and trip_days > 0:
+        return min(trip_days, 3)
+    return min(
+        _compute_trip_days(
+            getattr(constraint, "start_date", None),
+            getattr(constraint, "end_date", None),
+        ),
+        3,
+    )
+
+
 def parse_date_time_from_query(query: str) -> DateTimeConstraint:
-    """
-    지원:
-    - 절대 날짜: 2026-03-26, 2026.03.26
-    - 상대 날짜: 오늘 / 내일 / 모레
-    - 즉시성: 지금 / 당장 / 바로
-    - 시간: 21:00 / 오후 3시 / 15시 30분
-    """
     raw = _safe_str(query)
     compact = raw.replace(" ", "")
-    today = datetime.now().date()
+    now_dt = _now_kst()
+    today = now_dt.date()
 
     abs_dates = _parse_absolute_dates(raw)
 
@@ -244,6 +289,8 @@ def parse_date_time_from_query(query: str) -> DateTimeConstraint:
     is_immediate_keyword = any(token in compact for token in ["지금", "당장", "바로", "즉시"])
     is_tomorrow_keyword = "내일" in compact
     is_day_after_tomorrow_keyword = "모레" in compact
+
+    weekday_date = _parse_weekday_date(raw, today)
 
     start_date: Optional[date] = None
     end_date: Optional[date] = None
@@ -264,6 +311,9 @@ def parse_date_time_from_query(query: str) -> DateTimeConstraint:
         has_date_range = True
     elif is_today_keyword or is_immediate_keyword:
         start_date = end_date = today
+        has_date_range = True
+    elif weekday_date is not None:
+        start_date = end_date = weekday_date
         has_date_range = True
 
     time_mentions = _parse_time_mentions(raw)
@@ -287,8 +337,9 @@ def parse_date_time_from_query(query: str) -> DateTimeConstraint:
         use_now_if_missing = True
     elif is_today_request and start_time is None:
         use_now_if_missing = True
-    elif not has_date_range and start_time is None:
-        use_now_if_missing = False
+
+    if start_date and end_date and (end_date - start_date).days >= 3:
+        end_date = start_date + timedelta(days=2)
 
     dt = DateTimeConstraint(
         has_date_range=has_date_range,
@@ -299,7 +350,6 @@ def parse_date_time_from_query(query: str) -> DateTimeConstraint:
         use_now_if_missing=use_now_if_missing,
     )
 
-    # 스키마 변경 없이 동적 속성 부착
     for key, value in {
         "is_today_request": is_today_request,
         "is_immediate_request": is_immediate_keyword,
@@ -313,6 +363,29 @@ def parse_date_time_from_query(query: str) -> DateTimeConstraint:
 
     return dt
 
+
+def is_open_at(day_info: Dict[str, Any], at_time: dtime) -> bool:
+    if not day_info or day_info.get("is_closed"):
+        return False
+
+    open_t = day_info.get("open")
+    close_t = day_info.get("close")
+    break_start = day_info.get("break_start")
+    break_end = day_info.get("break_end")
+    last_order_t = day_info.get("last_order") or close_t
+
+    if not open_t or not close_t:
+        return False
+
+    if at_time < open_t:
+        return False
+    if at_time > last_order_t:
+        return False
+
+    if break_start and break_end and break_start <= at_time < break_end:
+        return False
+
+    return True
 
 def _compute_trip_days(start_date: Optional[date], end_date: Optional[date]) -> int:
     if not start_date and not end_date:
@@ -330,10 +403,13 @@ def get_trip_days(constraint: DateTimeConstraint) -> int:
     trip_days = getattr(constraint, "trip_days", None)
     if isinstance(trip_days, int) and trip_days > 0:
         return min(trip_days, 3)
-    return min(_compute_trip_days(
-        getattr(constraint, "start_date", None),
-        getattr(constraint, "end_date", None),
-    ), 3)
+    return min(
+        _compute_trip_days(
+            getattr(constraint, "start_date", None),
+            getattr(constraint, "end_date", None),
+        ),
+        3,
+    )
 
 
 def is_open_at(day_info: Dict[str, Any], at_time: dtime) -> bool:
