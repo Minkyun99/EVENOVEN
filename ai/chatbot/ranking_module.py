@@ -19,6 +19,7 @@ from ranking_utils import (
     _parse_waiting_time_minutes,
     _parse_opening_time_minutes,
     _recommended_arrival_time,
+    _get_keywords,
 )
 
 from location_module import (
@@ -26,17 +27,13 @@ from location_module import (
     get_subway_stations,
 )
 
-# -----------------------------
-# 상수 정의
-# -----------------------------
 MAX_WALK_MINUTES = 20
 MAX_WALK_FROM_STATION_MIN = 20
 MAX_TRANSIT_DISTANCE_KM = 20
 
-# 오픈런 관련 상수
 OPENRUN_MIN_WAIT_MINUTES = 15
 OPENRUN_STRONG_WAIT_MINUTES = 30
-OPENRUN_EARLY_OPEN_THRESHOLD = 10 * 60  # 10:00 이전 오픈
+OPENRUN_EARLY_OPEN_THRESHOLD = 10 * 60
 OPENRUN_POPULARITY_THRESHOLD = 6.5
 OPENRUN_MIN_REVIEW_COUNT = 80
 MAX_OPENRUN_BUFFER_MINUTES = 40
@@ -52,9 +49,6 @@ KNOWN_FLAGSHIP_NAMES: List[str] = [
 ]
 
 
-# -----------------------------
-# 공통 유틸
-# -----------------------------
 def _to_int(value: Any, default: int = 0) -> int:
     return _safe_int(value, default)
 
@@ -83,9 +77,6 @@ def _normalize_bakery_name(name: Any) -> str:
     return text
 
 
-# -----------------------------
-# business hours 관련
-# -----------------------------
 def _has_business_hours(bakery: Dict[str, Any]) -> bool:
     candidate_keys = [
         "businessHours",
@@ -154,10 +145,60 @@ def _deduplicate_bakeries_by_name_prefer_business_hours(
     return deduped
 
 
-# -----------------------------
-# 리뷰 통계/인기도 계산
-# -----------------------------
+def _build_keyword_count_map_from_bakery(bakery: Dict[str, Any]) -> Tuple[int, Dict[str, int]]:
+    """
+    변경된 스냅샷 구조를 기준으로 키워드 통계를 만든다.
+
+    우선순위:
+    1) keyword_details.keyword_stats[pos_count]
+    2) keywords/final_keywords 목록만 있으면 키워드별 1회로 간주
+    3) 마지막 fallback으로 review_keywords
+    """
+    total = 0
+    kw_counts: Dict[str, int] = {}
+
+    final_keywords, kw_stats = _get_keywords(bakery)
+
+    if isinstance(kw_stats, dict) and kw_stats:
+        for kw, stat in kw_stats.items():
+            kw_name = str(kw or "").strip().strip('"')
+            if not kw_name:
+                continue
+            cnt = _to_int((stat or {}).get("pos_count"), 0)
+            if cnt <= 0:
+                cnt = 1
+            kw_counts[kw_name] = kw_counts.get(kw_name, 0) + cnt
+            total += cnt
+
+    if not kw_counts and final_keywords:
+        for kw in final_keywords:
+            kw_name = str(kw or "").strip().strip('"')
+            if not kw_name:
+                continue
+            kw_counts[kw_name] = kw_counts.get(kw_name, 0) + 1
+            total += 1
+
+    if not kw_counts:
+        for rk in bakery.get("review_keywords") or []:
+            kw = str((rk or {}).get("keyword") or "").strip().strip('"')
+            cnt = _to_int((rk or {}).get("count"), 0)
+            if not kw:
+                continue
+            if cnt <= 0:
+                cnt = 1
+            kw_counts[kw] = kw_counts.get(kw, 0) + cnt
+            total += cnt
+
+    return total, kw_counts
+
+
 def build_review_stats_cache(bakeries: List[Dict[str, Any]]) -> Dict[str, Tuple[int, Dict[str, int]]]:
+    """
+    이름 기준으로 (총 언급량, 키워드별 카운트) 캐시 생성.
+
+    예전 review_keywords-only 구조가 아니라
+    keywords / keyword_details.keyword_stats / final_keywords 를 우선 사용한다.
+    """
     cache: Dict[str, Tuple[int, Dict[str, int]]] = {}
 
     for b in bakeries:
@@ -165,17 +206,7 @@ def build_review_stats_cache(bakeries: List[Dict[str, Any]]) -> Dict[str, Tuple[
         if not name:
             continue
 
-        total = 0
-        kw_counts: Dict[str, int] = {}
-
-        for rk in b.get("review_keywords") or []:
-            kw = rk.get("keyword")
-            cnt = _to_int(rk.get("count"), 0)
-            if not kw:
-                continue
-            total += cnt
-            kw_counts[kw] = kw_counts.get(kw, 0) + cnt
-
+        total, kw_counts = _build_keyword_count_map_from_bakery(b)
         cache[name] = (total, kw_counts)
 
     return cache
@@ -189,6 +220,11 @@ def compute_popularity_score(
     bakery: Dict[str, Any],
     review_stats_cache: Dict[str, Tuple[int, Dict[str, int]]],
 ) -> float:
+    """
+    인기도 점수:
+    - 평점
+    - 키워드 언급 총량(리뷰 수 대용)
+    """
     name = bakery.get("name") or bakery.get("slug_en") or ""
     rating = _parse_rating(bakery)
     total_reviews, _ = review_stats_cache.get(name, (0, {}))
@@ -201,9 +237,6 @@ def compute_popularity_score(
     return popularity * 10.0
 
 
-# -----------------------------
-# 메뉴 키워드 / 빵지순례 의도
-# -----------------------------
 def extract_menu_keywords(query: str, menu_keyword_set: Set[str]) -> List[str]:
     found: List[str] = []
     for kw in menu_keyword_set:
@@ -292,9 +325,6 @@ def generate_search_queries(
     return deduped
 
 
-# -----------------------------
-# 거리/이동수단 필터링
-# -----------------------------
 def is_within_walk_limit(distance_km: float, max_minutes: float) -> bool:
     walk_time = estimate_walk_time_minutes(distance_km)
     return walk_time <= max_minutes
@@ -329,11 +359,9 @@ def filter_bakeries_by_transport(
         if transport_mode == TransportMode.WALK:
             if is_within_walk_limit(dist_km, MAX_WALK_MINUTES):
                 filtered.append(b)
-
         elif transport_mode in (TransportMode.BUS, TransportMode.SUBWAY, TransportMode.TRANSIT_MIXED):
             if dist_km <= MAX_TRANSIT_DISTANCE_KM:
                 filtered.append(b)
-
         else:
             filtered.append(b)
 
@@ -373,9 +401,6 @@ def filter_bakeries_by_subway_station_access(
     return filtered
 
 
-# -----------------------------
-# 오픈런 판단 / 점수
-# -----------------------------
 def _compute_openrun_score(
     popularity: float,
     total_reviews: int,
@@ -433,9 +458,6 @@ def _is_openrun_candidate(
     return True
 
 
-# -----------------------------
-# 기타 보조 로직
-# -----------------------------
 def _extract_brand_key(name: str, known_flagship_names: List[str]) -> str:
     if not name:
         return ""
@@ -527,9 +549,6 @@ def get_menu_focus_score(bakery: Dict[str, Any], query_menus: Dict[str, List[str
     return score
 
 
-# -----------------------------
-# 최종 랭킹
-# -----------------------------
 def rank_bakeries(
     user_query: str,
     candidates: List[Dict[str, Any]],
@@ -543,16 +562,13 @@ def rank_bakeries(
 ) -> Tuple[List[Dict[str, Any]], List[str]]:
     logs: List[str] = []
 
-    # 0. 이름 중복 제거 (businessHours 있는 매장 우선)
     before_dedup = len(candidates)
     candidates = _deduplicate_bakeries_by_name_prefer_business_hours(candidates)
     logs.append(f"🏷️ 이름 중복 제거(businessHours 우선): {before_dedup} → {len(candidates)}개")
 
-    # 1. 리뷰 통계 캐시
     review_stats_cache = build_review_stats_cache(candidates)
-    logs.append(f"🧮 리뷰 통계 캐시 생성: {len(review_stats_cache)}개 매장")
+    logs.append(f"🧮 키워드/리뷰 통계 캐시 생성: {len(review_stats_cache)}개 매장")
 
-    # 2. 이동수단 기반 필터
     logs.append(f"🚦 이동 수단 모드: {transport_mode.value}")
     pre_filtered = filter_bakeries_by_transport(
         candidates,
@@ -578,7 +594,6 @@ def rank_bakeries(
     precomputed: List[Dict[str, Any]] = []
     max_menu_count = 0
 
-    # 3. 전처리
     for b in pre_filtered:
         name = b.get("name") or b.get("slug_en") or ""
         total_reviews, _ = _get_review_stats(b, review_stats_cache)
@@ -594,7 +609,6 @@ def rank_bakeries(
         waiting_minutes = _parse_waiting_time_minutes(b)
         opening_minutes = _parse_opening_time_minutes(b)
         has_business_hours = _has_business_hours(b)
-
         is_flagship = any(flag in name for flag in KNOWN_FLAGSHIP_NAMES)
 
         precomputed.append(
@@ -621,7 +635,6 @@ def rank_bakeries(
         f"📊 메뉴 포커스 여부: {has_menu_focus}, 최대 메뉴 언급 수: {max_menu_count}, 전처리 후보 수: {len(precomputed)}"
     )
 
-    # 4. businessHours 없는 매장 제외 우선 적용
     with_business_hours = [row for row in precomputed if row["has_business_hours"]]
     if with_business_hours:
         logs.append(f"🕒 businessHours 보유 매장만 추천 대상으로 유지: {len(precomputed)} → {len(with_business_hours)}개")
@@ -630,42 +643,10 @@ def rank_bakeries(
         filtered_for_scoring = precomputed
         logs.append("⚠️ businessHours 있는 매장이 없어 전체 후보를 유지합니다.")
 
-    # 5. 메뉴 포커스 컷
-    if has_menu_focus:
-        if max_menu_count <= 0:
-            logs.append("⚠️ 메뉴 언급이 거의 없어 메뉴 기반 컷을 적용하지 않습니다.")
-        else:
-            min_abs = 3
-            min_rel = int(max_menu_count * 0.1)
-            threshold = max(min_abs, min_rel)
-
-            menu_filtered = [row for row in filtered_for_scoring if row["menu_count"] >= threshold]
-            logs.append(f"✂ 메뉴 언급 컷 임계값: {threshold}회 이상인 매장만 우선 유지")
-
-            if menu_filtered:
-                filtered_for_scoring = menu_filtered
-            else:
-                logs.append("⚠️ 메뉴 컷 적용 시 전부 제거되어 기존 후보를 유지합니다.")
-
-    # 6. 빵지순례 모드일 때 커피 중심 매장 약한 필터
-    if is_flagship_tour:
-        before = len(filtered_for_scoring)
-        filtered_tour = []
-        for row in filtered_for_scoring:
-            if _is_coffee_dominant_for_tour(row["name"], review_stats_cache):
-                continue
-            filtered_tour.append(row)
-
-        if filtered_tour:
-            filtered_for_scoring = filtered_tour
-            logs.append(f"☕ 커피 중심 매장 제외(빵지순례 모드): {before} → {len(filtered_for_scoring)}개")
-
-    # 7. 실제 점수 계산
-    scored_rows: List[Dict[str, Any]] = []
+    scored_rows: List[Tuple[float, Dict[str, Any]]] = []
 
     for row in filtered_for_scoring:
-        b = dict(row["bakery"])
-        name = row["name"]
+        bakery = row["bakery"]
         rating = row["rating"]
         total_reviews = row["total_reviews"]
         popularity = row["popularity"]
@@ -674,145 +655,74 @@ def rank_bakeries(
         menu_match_cnt = row["menu_match_cnt"]
         waiting_minutes = row["waiting_minutes"]
         opening_minutes = row["opening_minutes"]
-        has_business_hours = row["has_business_hours"]
         is_flagship = row["is_flagship"]
+        name = row["name"]
 
-        rating_norm = _clamp(rating / 5.0, 0.0, 1.0)
-        pop_norm = _clamp(popularity / 10.0, 0.0, 1.0)
-        review_norm = log10(total_reviews + 1) / log10(50000 + 1)
-        menu_raw = log10(menu_count + 1) if menu_count > 0 else 0.0
+        base_score = 0.0
 
-        # 핵심 수정:
-        # 메뉴 검색일 때는 평점 + 메뉴언급량 + 메뉴비율 + 인기도를 함께 보되
-        # 평점 비중을 충분히 유지
         if has_menu_focus:
-            rank_score = (
-                0.30 * (rating_norm * 10.0)
-                + 0.35 * (menu_raw * 3.0)
-                + 0.20 * (menu_ratio * 10.0)
-                + 0.15 * (pop_norm * 10.0)
-            )
+            normalized_menu_strength = 0.0
+            if max_menu_count > 0:
+                normalized_menu_strength = menu_count / max_menu_count
 
-            if menu_match_cnt > 0:
-                rank_score += min(0.25 * menu_match_cnt, 0.6)
-        else:
-            rank_score = (
-                0.45 * (rating_norm * 10.0)
-                + 0.35 * (pop_norm * 10.0)
-                + 0.20 * (review_norm * 10.0)
+            base_score = (
+                5.5 * normalized_menu_strength
+                + 2.5 * menu_ratio
+                + 1.3 * menu_match_cnt
+                + 1.4 * (rating / 5.0)
+                + 0.8 * (math.log10(total_reviews + 1) / math.log10(50000 + 1))
             )
+        else:
+            base_score = (
+                0.60 * (rating / 5.0)
+                + 0.40 * (math.log10(total_reviews + 1) / math.log10(50000 + 1))
+            ) * 10.0
 
         if is_flagship_tour and is_flagship:
-            rank_score += 1.0
+            base_score += 1.5
 
-        if has_business_hours:
-            rank_score += 0.3
+        if is_flagship_tour and _is_coffee_dominant_for_tour(name, review_stats_cache):
+            base_score -= 2.0
 
-        openrun_score = _compute_openrun_score(
-            popularity=popularity,
-            total_reviews=total_reviews,
-            waiting_minutes=waiting_minutes,
-            opening_minutes=opening_minutes,
-            menu_count=menu_count,
-            menu_ratio=menu_ratio,
-        )
+        if _is_openrun_candidate(popularity, total_reviews, waiting_minutes, opening_minutes):
+            openrun_score = _compute_openrun_score(
+                popularity=popularity,
+                total_reviews=total_reviews,
+                waiting_minutes=waiting_minutes,
+                opening_minutes=opening_minutes,
+                menu_count=menu_count,
+                menu_ratio=menu_ratio,
+            )
+            base_score += min(openrun_score * 0.35, 2.5)
 
-        is_openrun = _is_openrun_candidate(
-            popularity=popularity,
-            total_reviews=total_reviews,
-            waiting_minutes=waiting_minutes,
-            opening_minutes=opening_minutes,
-        )
+            arrival_minutes = _recommended_arrival_time(opening_minutes, waiting_minutes)
+            if arrival_minutes is not None:
+                bakery["_recommended_arrival_time"] = _minutes_to_hhmm(arrival_minutes)
 
-        recommended_arrival = _recommended_arrival_time(
-            opening_minutes=opening_minutes,
-            waiting_minutes=waiting_minutes,
-        )
+        bakery["_ranking_score"] = round(base_score, 4)
+        bakery["_popularity_score"] = round(popularity, 4)
+        bakery["_menu_count"] = menu_count
+        bakery["_menu_ratio"] = round(menu_ratio, 4)
+        bakery["_menu_match_cnt"] = menu_match_cnt
+        bakery["_total_reviews"] = total_reviews
 
-        b["_rank_score"] = round(rank_score, 4)
-        b["_openrun_score"] = round(openrun_score, 4)
-        b["_is_openrun_candidate"] = is_openrun
-        b["_recommended_arrival_time"] = recommended_arrival
-        b["_waiting_time_minutes"] = waiting_minutes
-        b["_opening_time"] = _minutes_to_hhmm(opening_minutes)
-        b["_total_reviews"] = total_reviews
-        b["_menu_count"] = menu_count
-        b["_menu_ratio"] = round(menu_ratio, 6)
-        b["_popularity_score"] = round(popularity, 4)
-        b["_rating_score"] = round(rating, 4)
-        b["_has_business_hours"] = has_business_hours
+        scored_rows.append((base_score, bakery))
 
-        scored_rows.append(
-            {
-                "bakery": b,
-                "name": name,
-                "rank_score": rank_score,
-                "openrun_score": openrun_score,
-                "is_openrun": is_openrun,
-                "opening_minutes": opening_minutes if opening_minutes is not None else 9999,
-                "total_reviews": total_reviews,
-            }
-        )
-
-    # 8. 기본 점수순 정렬
     scored_rows.sort(
         key=lambda x: (
-            x["rank_score"],
-            x["openrun_score"],
-            x["total_reviews"],
+            x[0],
+            x[1].get("_menu_match_cnt", 0),
+            x[1].get("_menu_count", 0),
+            x[1].get("_popularity_score", 0.0),
+            _parse_rating(x[1]),
         ),
         reverse=True,
     )
 
-    # 9. 오픈런 우선 배치
-    openrun_rows = [r for r in scored_rows if r["is_openrun"]]
-    normal_rows = [r for r in scored_rows if not r["is_openrun"]]
+    ranked_bakeries = [b for _, b in scored_rows]
 
-    openrun_rows.sort(
-        key=lambda x: (
-            0 if x["opening_minutes"] == 9999 else 1,
-            x["opening_minutes"] if x["opening_minutes"] != 9999 else 9999,
-            -x["openrun_score"],
-            -x["rank_score"],
-        )
-    )
-
-    normal_rows.sort(
-        key=lambda x: (
-            x["rank_score"],
-            x["openrun_score"],
-            x["total_reviews"],
-        ),
-        reverse=True,
-    )
-
-    final_rows = openrun_rows + normal_rows
-
-    # 10. 빵지순례 모드 브랜드 중복 완화
-    if is_flagship_tour and final_rows:
-        deduped_rows: List[Dict[str, Any]] = []
-        used_brands = set()
-
-        for row in final_rows:
-            brand_key = _extract_brand_key(row["name"], KNOWN_FLAGSHIP_NAMES)
-            if brand_key and brand_key in used_brands:
-                continue
-            deduped_rows.append(row)
-            if brand_key:
-                used_brands.add(brand_key)
-
-        if len(deduped_rows) >= max(3, min(len(final_rows), top_k or len(final_rows))):
-            final_rows = deduped_rows
-            logs.append("🏷️ 빵지순례 모드 브랜드 중복 최소화 적용")
-
-    # 11. 최종 top_k
     if top_k is not None and top_k > 0:
-        final_rows = final_rows[:top_k]
+        ranked_bakeries = ranked_bakeries[:top_k]
 
-    ranked_bakeries = [row["bakery"] for row in final_rows]
-
-    openrun_count = sum(1 for row in final_rows if row["is_openrun"])
-    logs.append(f"🔥 오픈런 후보 수: {openrun_count}")
-    logs.append(f"✅ 최종 랭킹/배치 완료: {len(ranked_bakeries)}개 매장")
-
+    logs.append(f"🏅 최종 랭킹 완료: {len(ranked_bakeries)}개 반환")
     return ranked_bakeries, logs

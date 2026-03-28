@@ -1,6 +1,7 @@
 from typing import Any, Dict, List, Tuple, Optional
 import math
 from math import radians, sin, cos, sqrt, atan2
+
 from schemas import TransportMode
 
 EARTH_RADIUS_KM = 6371.0
@@ -46,33 +47,6 @@ def estimate_transit_time_minutes(distance_km: float, mode: TransportMode) -> fl
     return (distance_km / speed) * 60.0
 
 
-def _safe_rating(bakery: Dict[str, Any]) -> float:
-    """
-    rating 단일 필드 전용 안전 평점 변환 함수.
-
-    - bakery["rating"] : 숫자 또는 숫자 문자열
-    - 0~10 스케일로 들어오는 값을 가정하고, 5 초과 시 2로 나누어 0~5 스케일로 정규화
-    - 변환 실패 또는 값 없음 시 4.0 반환
-    """
-    raw = bakery.get("rating")
-
-    if raw in (None, ""):
-        return 4.0
-
-    try:
-        val = float(raw)
-    except Exception:
-        try:
-            val = float(str(raw).replace(",", ""))
-        except Exception:
-            return 4.0
-
-    if val > 5.0:
-        val = val / 2.0
-
-    return max(0.0, min(5.0, val))
-
-
 def _safe_int(value: Any, default: int = 0) -> int:
     if value in (None, "", "-", "N/A"):
         return default
@@ -101,12 +75,70 @@ def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
+def _dedupe_keep_order(items: List[str]) -> List[str]:
+    seen = set()
+    result: List[str] = []
+    for item in items:
+        token = str(item or "").strip().strip('"')
+        if not token or token in seen:
+            continue
+        seen.add(token)
+        result.append(token)
+    return result
+
+
+def _safe_rating(bakery: Dict[str, Any]) -> float:
+    """
+    현재 스냅샷 구조에 맞춘 안전 평점 변환 함수.
+
+    우선순위:
+    1) bakery["rating"]
+    2) bakery["float_rate"]
+    3) bakery["text_rate"]
+    4) bakery["metadata"]["rating"] / ["float_rate"] / ["text_rate"]
+
+    0~10 스케일 값이 들어오면 2로 나누어 0~5 스케일로 정규화한다.
+    값이 없으면 4.0 기본값을 사용한다.
+    """
+    candidates = [
+        bakery.get("rating"),
+        bakery.get("float_rate"),
+        bakery.get("text_rate"),
+    ]
+
+    meta = bakery.get("metadata")
+    if isinstance(meta, dict):
+        candidates.extend([
+            meta.get("rating"),
+            meta.get("float_rate"),
+            meta.get("text_rate"),
+        ])
+
+    for raw in candidates:
+        if raw in (None, ""):
+            continue
+        try:
+            val = float(raw)
+        except Exception:
+            try:
+                val = float(str(raw).replace(",", "").strip())
+            except Exception:
+                continue
+
+        if val > 5.0:
+            val = val / 2.0
+
+        return max(0.0, min(5.0, val))
+
+    return 4.0
+
+
 def _get_review_stats(
     bakery: Dict[str, Any],
     review_stats_cache: Dict[str, Tuple[int, Dict[str, int]]],
 ) -> Tuple[int, Dict[str, int]]:
     """
-    review_stats_cache 에서 (총 리뷰 수, 키워드별 카운트)를 가져온다.
+    review_stats_cache 에서 (총 리뷰/언급 수, 키워드별 카운트)를 가져온다.
     """
     name = bakery.get("name") or bakery.get("slug_en") or ""
     total, kw_counts = review_stats_cache.get(name, (0, {}))
@@ -117,11 +149,39 @@ def _get_keywords(
     bakery: Dict[str, Any]
 ) -> Tuple[List[str], Dict[str, Dict[str, Any]]]:
     """
-    keyword_details 에서 final_keywords / keyword_stats 추출
+    현재 스냅샷 구조에 맞춰 최종 키워드와 keyword_stats를 가져온다.
+
+    우선순위:
+    1) bakery["keyword_details"]["final_keywords"]
+    2) bakery["final_keywords"]
+    3) bakery["keywords"]
+
+    keyword_stats:
+    - bakery["keyword_details"]["keyword_stats"]
     """
     kd = bakery.get("keyword_details") or {}
-    final_keywords = kd.get("final_keywords") or []
+    if not isinstance(kd, dict):
+        kd = {}
+
     kw_stats = kd.get("keyword_stats") or {}
+    if not isinstance(kw_stats, dict):
+        kw_stats = {}
+
+    final_keywords: List[str] = []
+
+    candidates = [
+        kd.get("final_keywords"),
+        bakery.get("final_keywords"),
+        bakery.get("keywords"),
+    ]
+
+    for candidate in candidates:
+        if isinstance(candidate, list):
+            for item in candidate:
+                token = str(item or "").strip().strip('"')
+                if token and token not in final_keywords:
+                    final_keywords.append(token)
+
     return final_keywords, kw_stats
 
 
@@ -132,16 +192,20 @@ def _extract_menu_match_stats(
 ) -> Tuple[int, float, int]:
     """
     특정 메뉴 키워드에 대해
-    - menu_count: 언급 절대량(pos_count)
-    - menu_ratio: 전체 리뷰/키워드 대비 비율
-    - menu_match_cnt: 몇 개 키워드가 실제 final_keywords에 매칭됐는지
+    - menu_count: 언급 절대량(pos_count 기반, 없으면 캐시 fallback)
+    - menu_ratio: 전체 키워드 대비 비율
+    - menu_match_cnt: final_keywords/keywords 매칭 개수
     """
     if not menu_keywords:
         return 0, 0.0, 0
 
     final_keywords, kw_stats = _get_keywords(bakery)
     final_kw_set = set(final_keywords)
+
     total_reviews, review_kw_counts = _get_review_stats(bakery, review_stats_cache)
+
+    if total_reviews <= 0:
+        total_reviews = sum(_safe_int(v.get("pos_count"), 0) for v in kw_stats.values())
 
     menu_count = 0
     menu_ratio_values: List[float] = []
@@ -186,8 +250,6 @@ def _coerce_waiting_value_to_minutes(raw: Any) -> Optional[int]:
 
     if text in ["바로입장", "대기없음", "웨이팅없음", "즉시입장"]:
         return 0
-
-    m = math.re if False else None  # no-op to avoid lint complaints in some editors
 
     import re
 
@@ -307,16 +369,19 @@ def _parse_opening_time_minutes(bakery: Dict[str, Any]) -> Optional[int]:
     return None
 
 
-def _compute_arrival_buffer_minutes(waiting_minutes: Optional[int], max_buffer: int = 40) -> int:
-    if waiting_minutes is None:
+def _compute_arrival_buffer_minutes(waiting_minutes: Optional[int]) -> int:
+    if waiting_minutes is None or waiting_minutes <= 0:
         return 0
-    return int(min(waiting_minutes * 0.6, max_buffer))
+    return min(40, max(10, waiting_minutes // 2))
 
 
-def _recommended_arrival_time(opening_minutes: Optional[int], waiting_minutes: Optional[int]) -> Optional[str]:
+def _recommended_arrival_time(
+    opening_minutes: Optional[int],
+    waiting_minutes: Optional[int],
+) -> Optional[int]:
     if opening_minutes is None:
         return None
 
     buffer_min = _compute_arrival_buffer_minutes(waiting_minutes)
-    arrival_minutes = max(0, opening_minutes - buffer_min)
-    return _minutes_to_hhmm(arrival_minutes)
+    arrival = max(0, opening_minutes - buffer_min)
+    return arrival
