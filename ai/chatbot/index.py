@@ -1,20 +1,39 @@
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent
+
+# 1) 기본 .env 먼저 로드해서 APP_ENV를 읽을 수 있게 함
+load_dotenv(BASE_DIR / ".env", override=True)
+
+# 2) APP_ENV에 따라 최종 env 파일 결정
+env_name = os.getenv("APP_ENV", "").strip().lower()
+env_file = BASE_DIR / ".env"
+
+if env_name == "prod":
+    env_file = BASE_DIR / ".env.prod"
+elif env_name == "local":
+    env_file = BASE_DIR / ".env"
+
+# 3) 최종 env 파일을 다시 강제 로드
+load_dotenv(env_file, override=True)
+
+print("BASE_DIR =", BASE_DIR)
+print("APP_ENV =", os.getenv("APP_ENV"))
+print("LOAD_MODEL_ON_API =", os.getenv("LOAD_MODEL_ON_API"))
+print("STARTUP_VECTOR_SYNC_ENABLED =", os.getenv("STARTUP_VECTOR_SYNC_ENABLED"))
+print("GOOGLE_APPLICATION_CREDENTIALS =", os.getenv("GOOGLE_APPLICATION_CREDENTIALS"))
+
+
+from fastapi import FastAPI, HTTPException
 import logging
 import os
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any, Dict, Optional
 
-from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
 
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
-
-env_name = os.getenv("APP_ENV", "").strip().lower()
-if env_name == "local":
-    load_dotenv(BASE_DIR / ".env.local", override=True)
-elif env_name == "prod":
-    load_dotenv(BASE_DIR / ".env.prod", override=True)
 
 from chatbot_service import (
     AIContainer,
