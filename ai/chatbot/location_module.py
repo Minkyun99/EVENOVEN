@@ -111,6 +111,19 @@ def estimate_transit_time_minutes(distance_km: float) -> int:
     return max(5, int(round((distance_km / 20.0) * 60 + 8)))
 
 
+def _infer_point_radius_km_from_text(text: str) -> float:
+    q = _normalize_whitespace(text).replace(" ", "")
+    if any(token in q for token in ["도보", "걸어서", "걸어", "walk"]):
+        return 1.5
+    if any(token in q for token in ["지하철", "전철", "subway"]):
+        return 5.0
+    if any(token in q for token in ["버스", "대중교통", "환승", "transit"]):
+        return 6.0
+    if any(token in q for token in ["자차", "자동차", "운전", "차로", "car"]):
+        return 12.0
+    return 2.0
+
+
 # --------------------------------------------------
 # 문자열/행정구역 유틸
 # --------------------------------------------------
@@ -633,7 +646,7 @@ def extract_location_from_query(text: str) -> Tuple[LocationFilter, List[str]]:
             place,
             fallback_city=detected_city,
             fallback_district=detected_district,
-            radius_km=1.3,
+            radius_km=_infer_point_radius_km_from_text(text),
         )
         if point_filter:
             logs.append(f"   📍 Kakao 주소 위치 인식: {_format_kakao_place_log(place)}")
@@ -663,7 +676,7 @@ def extract_location_from_query(text: str) -> Tuple[LocationFilter, List[str]]:
             anchor_text=area_name,
             fallback_city=search_city,
             fallback_district=search_district,
-            radius_km=1.3,
+            radius_km=_infer_point_radius_km_from_text(text),
         )
         if point_filter:
             logs.append(
@@ -707,7 +720,7 @@ def extract_location_from_query(text: str) -> Tuple[LocationFilter, List[str]]:
             anchor_text=name,
             fallback_city=detected_city,
             fallback_district=detected_district,
-            radius_km=1.3,
+            radius_km=_infer_point_radius_km_from_text(text),
         )
         if point_filter:
             logs.append(f"   📍 Kakao 역 위치 인식: {_format_kakao_place_log(place)}")
@@ -747,7 +760,7 @@ def extract_location_from_query(text: str) -> Tuple[LocationFilter, List[str]]:
                 anchor_text=cand,
                 fallback_city=detected_city,
                 fallback_district=detected_district,
-                radius_km=1.5,
+                radius_km=_infer_point_radius_km_from_text(text),
             )
             if point_filter:
                 logs.append(
@@ -877,59 +890,287 @@ def print_annotation_summary(bakeries: List[Dict[str, Any]]) -> None:
         for item in sample_unknown:
             print(item)
 
+def _normalize_loc_city(city: Any) -> str:
+    return normalize_city(_safe_str(city)) or _safe_str(city)
+
+
+def _normalize_loc_district(district: Any, city: Any = "") -> str:
+    city_norm = normalize_city(_safe_str(city)) if _safe_str(city) else None
+    return normalize_district(_safe_str(district), city=city_norm) or _safe_str(district)
+
+
+def _extract_dong_from_loc_filter(loc_filter: LocationFilter) -> str:
+    dong = _safe_str(getattr(loc_filter, "dong", None))
+    if dong:
+        return dong
+    return _safe_str(getattr(loc_filter, "name", None))
+
+
+def _build_bakery_address_blob(bakery: Dict[str, Any]) -> str:
+    return " ".join(_address_candidates(bakery)).strip()
+
+
+def _extract_bakery_admin_fields(bakery: Dict[str, Any]) -> Tuple[str, str]:
+    city = _safe_str(bakery.get("_city") or bakery.get("city"))
+    district = _safe_str(bakery.get("_district") or bakery.get("district"))
+
+    if city or district:
+        normalized = normalize_admin_pair(city=city, district=district)
+        return normalized.get("city") or "", normalized.get("district") or ""
+
+    addr_blob = _build_bakery_address_blob(bakery)
+    if addr_blob:
+        city2, district2 = _extract_city_district_from_address(addr_blob)
+        if city2 or district2:
+            return city2, district2
+
+    return "", ""
+
+
+def _resolve_dong_loc_filter(loc_filter: LocationFilter) -> LocationFilter:
+    """
+    kind='dong' 이고 district가 비어 있으면 Kakao 검색으로 district를 보강한다.
+    실패하면 원본 그대로 반환.
+    """
+    if not loc_filter or _safe_str(getattr(loc_filter, "kind", "")).lower() != "dong":
+        return loc_filter
+
+    current_district = _safe_str(getattr(loc_filter, "district", None))
+    if current_district:
+        return loc_filter
+
+    city = _normalize_loc_city(getattr(loc_filter, "city", None))
+    dong = _extract_dong_from_loc_filter(loc_filter)
+
+    if not city or not dong:
+        return loc_filter
+
+    query = f"{city} {dong}"
+    place = _kakao_keyword_search_detail(query)
+    kakao_city = _normalize_loc_city(place.get("city"))
+    kakao_district = _normalize_loc_district(place.get("district"), city=kakao_city or city)
+
+    if kakao_district:
+        logger.info(
+            "[DongDistrictResolve] success | query=%s | city=%s | dong=%s | district=%s",
+            query,
+            city,
+            dong,
+            kakao_district,
+        )
+        return LocationFilter(
+            kind="dong",
+            city=kakao_city or city,
+            district=kakao_district,
+            name=dong,
+            lat=getattr(loc_filter, "lat", None),
+            lon=getattr(loc_filter, "lon", None),
+            radius_km=getattr(loc_filter, "radius_km", None),
+        )
+
+    logger.info(
+        "[DongDistrictResolve] failed | query=%s | city=%s | dong=%s",
+        query,
+        city,
+        dong,
+    )
+    return loc_filter
+
 
 def filter_bakeries_by_location(bakeries: List[Dict[str, Any]], loc_filter: LocationFilter) -> List[Dict[str, Any]]:
     if not loc_filter:
         return bakeries
 
-    kind = loc_filter.kind
-    target_city = loc_filter.city
-    target_district = loc_filter.district
-    
-    # 디버깅: 필터링 조건 출력
-    logger.info(f"🔍 [FilterDebug] Target: city={target_city}, district={target_district}, kind={kind}")
+    resolved_filter = _resolve_dong_loc_filter(loc_filter)
 
-    matched = []
+    kind = _safe_str(getattr(resolved_filter, "kind", "")).lower()
+    target_city = _normalize_loc_city(getattr(resolved_filter, "city", None))
+    target_district = _normalize_loc_district(
+        getattr(resolved_filter, "district", None),
+        city=target_city,
+    )
+    target_dong = _extract_dong_from_loc_filter(resolved_filter)
+    point_lat = _safe_float(getattr(resolved_filter, "lat", None), 0.0)
+    point_lon = _safe_float(getattr(resolved_filter, "lon", None), 0.0)
+    radius_km = _safe_float(getattr(resolved_filter, "radius_km", None), 0.0)
+
+    logger.info(
+        "🔍 [FilterDebug] Target: city=%s, district=%s, dong=%s, kind=%s, lat=%s, lon=%s, radius_km=%s",
+        target_city,
+        target_district,
+        target_dong,
+        kind,
+        point_lat,
+        point_lon,
+        radius_km,
+    )
+
+    matched: List[Dict[str, Any]] = []
+    samples: List[Dict[str, Any]] = []
+
     for bakery in bakeries:
-        name = bakery.get("name", "Unknown")
-        addr = bakery.get("address", "")
-        
-        # 1. 도시(City) 단위 매칭 확인
+        bakery_name = _safe_str(bakery.get("name") or bakery.get("bakery_name") or "Unknown")
+        bakery_city, bakery_district = _extract_bakery_admin_fields(bakery)
+        addr_blob = _build_bakery_address_blob(bakery)
+
         city_ok = False
         if not target_city:
             city_ok = True
-        elif target_city in addr:
-            city_ok = True
-            
-        if not city_ok:
-            # 도시가 맞지 않으면 바로 다음 빵집으로 (로그는 너무 많을 수 있으니 생략 가능)
+        else:
+            city_ok = (
+                bakery_city == target_city
+                or target_city in addr_blob
+            )
+
+        # kind=point는 좌표 매칭이 우선 — city_ok 실패해도 좌표 검사를 먼저 시도
+        # (pgvector 결과에 주소 필드가 없어도 좌표가 있으면 통과)
+        if not city_ok and kind != "point":
             continue
 
-        # 2. 상세 지역(District/Dong) 매칭 확인
-        if kind == "district":
-            # DB의 주소에서 추출된 정보 (이미 전처리되어 있다고 가정)
-            b_district = bakery.get("district") 
-            
-            # 직접적인 주소 문자열 포함 여부 검사
-            addr_match = False
-            if target_district and target_district in addr:
-                addr_match = True
-            
-            # district 필드값 비교 검사
-            field_match = False
-            if target_district and b_district == target_district:
-                field_match = True
+        is_match = False
+        point_distance_km: Optional[float] = None
 
-            if addr_match or field_match:
-                matched.append(bakery)
+        if kind == "city":
+            is_match = True
+        elif kind == "district":
+            district_ok = False
+            if not target_district:
+                district_ok = True
             else:
-                # 📍 핵심 디버깅 로그: 왜 탈락했는지 기록
-                logger.info(f"❌ [FilterFail] {name} 탈락 | 검색조건:{target_district} | 실제주소:{addr} | DB필드:{b_district}")
-        
+                district_ok = (
+                    bakery_district == target_district
+                    or target_district in addr_blob
+                )
+            is_match = district_ok
+        elif kind == "dong":
+            district_ok = True
+            if target_district:
+                district_ok = (
+                    bakery_district == target_district
+                    or target_district in addr_blob
+                )
+
+            dong_ok = False
+            if target_dong:
+                dong_ok = target_dong in addr_blob
+
+            is_match = district_ok and dong_ok
         elif kind == "point":
-            # (기존 하버사인 거리 계산 로직 유지...)
-            # 거리 계산 후 탈락 시에도 로그를 남기면 좋습니다.
-            pass
-            
-    logger.info(f"✅ [FilterResult] {len(bakeries)}개 중 {len(matched)}개 매칭 성공")
+            bakery_lat = _safe_float(bakery.get("latitude", bakery.get("lat", bakery.get("y"))), 0.0)
+            bakery_lon = _safe_float(bakery.get("longitude", bakery.get("lng", bakery.get("lon", bakery.get("x")))), 0.0)
+            if point_lat and point_lon and bakery_lat and bakery_lon:
+                # 좌표 반경 검사 (city_ok 무관)
+                point_distance_km = haversine_distance_km(point_lat, point_lon, bakery_lat, bakery_lon)
+                effective_radius = radius_km if radius_km > 0 else 2.0
+                if point_distance_km <= effective_radius:
+                    bakery["_point_distance_km"] = round(point_distance_km, 3)
+                    is_match = True
+            else:
+                # 좌표 없을 때 city/district fallback
+                is_match = city_ok
+        else:
+            is_match = True
+
+        if is_match:
+            matched.append(bakery)
+            if len(samples) < 10:
+                sample = {
+                    "name": bakery_name,
+                    "city": bakery_city,
+                    "district": bakery_district,
+                    "address": addr_blob,
+                }
+                if point_distance_km is not None:
+                    sample["distance_km"] = round(point_distance_km, 3)
+                samples.append(sample)
+
+    if kind == "dong" and not matched:
+        logger.warning(
+            "[FilterFallback] dong filter 0건 -> fallback to district/city | city=%s district=%s dong=%s",
+            target_city, target_district, target_dong
+        )
+
+        relaxed: List[Dict[str, Any]] = []
+        relaxed_samples: List[Dict[str, Any]] = []
+        for bakery in bakeries:
+            bakery_name = _safe_str(bakery.get("name") or bakery.get("bakery_name") or "Unknown")
+            bakery_city, bakery_district = _extract_bakery_admin_fields(bakery)
+            addr_blob = _build_bakery_address_blob(bakery)
+
+            city_ok = (not target_city) or bakery_city == target_city or target_city in addr_blob
+            if not city_ok:
+                continue
+
+            if target_district:
+                district_ok = bakery_district == target_district or target_district in addr_blob
+                if district_ok:
+                    relaxed.append(bakery)
+                    if len(relaxed_samples) < 10:
+                        relaxed_samples.append({
+                            "name": bakery_name,
+                            "city": bakery_city,
+                            "district": bakery_district,
+                            "address": addr_blob,
+                        })
+            else:
+                relaxed.append(bakery)
+                if len(relaxed_samples) < 10:
+                    relaxed_samples.append({
+                        "name": bakery_name,
+                        "city": bakery_city,
+                        "district": bakery_district,
+                        "address": addr_blob,
+                    })
+
+        logger.info("✅ [FilterFallbackResult] %d개 중 %d개 매칭 성공", len(bakeries), len(relaxed))
+        if relaxed_samples:
+            logger.info("[FilterFallbackResult] matched_samples=%s", relaxed_samples)
+        return relaxed
+
+    logger.info("✅ [FilterResult] %d개 중 %d개 매칭 성공", len(bakeries), len(matched))
+    if samples:
+        logger.info("[FilterResult] matched_samples=%s", samples)
+
     return matched
+
+
+
+def build_kakao_route_url(
+    mode: str,
+    start_name: str,
+    start_lat: float,
+    start_lon: float,
+    end_name: str,
+    end_lat: float,
+    end_lon: float,
+) -> str:
+    """
+    카카오맵 길찾기 URL 생성.
+    mode:
+      - "walk"    : 도보
+      - "car"     : 자동차
+      - "traffic" : 대중교통(카카오맵 기본 길찾기)
+    """
+    try:
+        s_name = quote(str(start_name or "출발지"))
+        e_name = quote(str(end_name or "도착지"))
+
+        # Kakao map route URL format
+        # map.kakao.com/link/to/도착지,lat,lon
+        # map.kakao.com/link/from/출발지,lat,lon/to/도착지,lat,lon
+        # mode는 query string으로 붙임
+        base = (
+            f"https://map.kakao.com/link/from/{s_name},{start_lat},{start_lon}"
+            f"/to/{e_name},{end_lat},{end_lon}"
+        )
+
+        if mode == "walk":
+            return base + "?by=FOOT"
+        if mode == "car":
+            return base + "?by=CAR"
+        if mode == "traffic":
+            return base + "?by=PUBLICTRANSIT"
+
+        return base
+    except Exception:
+        return ""

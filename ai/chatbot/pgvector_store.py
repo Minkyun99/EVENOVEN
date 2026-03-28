@@ -52,8 +52,8 @@ class PGVectorStore:
 
     def _rollback_safely(self) -> None:
         try:
-            conn = self.get_conn()
-            if not conn.closed:
+            conn = self._conn
+            if conn is not None and not conn.closed:
                 conn.rollback()
         except Exception:
             logger.warning("pgvector rollback failed", exc_info=True)
@@ -87,6 +87,77 @@ class PGVectorStore:
         except Exception:
             self._rollback_safely()
             logger.exception("failed to ensure pgvector extension")
+            raise
+
+    def ensure_table(self) -> None:
+        conn = self.get_conn()
+
+        create_table_query = sql.SQL(
+            """
+            CREATE TABLE IF NOT EXISTS public.{table} (
+                id TEXT PRIMARY KEY,
+                bakery_id TEXT,
+                batch_id TEXT,
+                name TEXT,
+                region TEXT,
+                district TEXT,
+                dong TEXT,
+                address TEXT,
+                latitude DOUBLE PRECISION,
+                longitude DOUBLE PRECISION,
+                document TEXT NOT NULL,
+                metadata JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+                embedding vector({dim}) NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """
+        ).format(
+            table=sql.Identifier(self.config.table),
+            dim=sql.SQL(str(self.config.embedding_dim)),
+        )
+
+        create_indexes = [
+            sql.SQL(
+                """
+                CREATE INDEX IF NOT EXISTS {idx_name}
+                ON public.{table} (bakery_id)
+                """
+            ).format(
+                idx_name=sql.Identifier(f"idx_{self.config.table}_bakery_id"),
+                table=sql.Identifier(self.config.table),
+            ),
+            sql.SQL(
+                """
+                CREATE INDEX IF NOT EXISTS {idx_name}
+                ON public.{table} (region, district)
+                """
+            ).format(
+                idx_name=sql.Identifier(f"idx_{self.config.table}_region_district"),
+                table=sql.Identifier(self.config.table),
+            ),
+            sql.SQL(
+                """
+                CREATE INDEX IF NOT EXISTS {idx_name}
+                ON public.{table}
+                USING GIN (metadata)
+                """
+            ).format(
+                idx_name=sql.Identifier(f"idx_{self.config.table}_metadata_gin"),
+                table=sql.Identifier(self.config.table),
+            ),
+        ]
+
+        try:
+            with conn.cursor() as cur:
+                cur.execute(create_table_query)
+                for query in create_indexes:
+                    cur.execute(query)
+            conn.commit()
+            logger.info("pgvector table ensured/migrated | table=%s", self.config.table)
+        except Exception:
+            self._rollback_safely()
+            logger.exception("failed to ensure pgvector table")
             raise
 
     # =========================================================
@@ -334,6 +405,10 @@ class PGVectorStore:
             logger.exception("failed to delete pgvector rows by batch_id | batch_id=%s", batch_id)
             raise
 
+    @staticmethod
+    def _chunked(seq: List[Any], size: int) -> List[List[Any]]:
+        return [seq[i:i + size] for i in range(0, len(seq), size)]
+
     def upsert_documents(
         self,
         items: List[Dict[str, Any]],
@@ -379,6 +454,9 @@ class PGVectorStore:
             merged_meta.setdefault("address", address)
             merged_meta.setdefault("latitude", latitude)
             merged_meta.setdefault("longitude", longitude)
+            merged_meta.setdefault("keywords", [])
+            merged_meta.setdefault("review_keywords", [])
+            merged_meta.setdefault("keyword_details", {"final_keywords": []})
 
             rows.append(
                 (
@@ -397,6 +475,28 @@ class PGVectorStore:
                     emb,
                 )
             )
+
+        sample_logs = []
+        for item in items[:5]:
+            meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+            kd = meta.get("keyword_details") if isinstance(meta.get("keyword_details"), dict) else {}
+            sample_logs.append(
+                {
+                    "id": item.get("id"),
+                    "name": item.get("name"),
+                    "region": item.get("region"),
+                    "district": item.get("district"),
+                    "dong": item.get("dong"),
+                    "address": item.get("address"),
+                    "road_address": meta.get("road_address"),
+                    "latitude": item.get("latitude"),
+                    "longitude": item.get("longitude"),
+                    "review_keywords_count": len(meta.get("review_keywords") or []),
+                    "keywords_count": len(meta.get("keywords") or []),
+                    "final_keywords_count": len(kd.get("final_keywords") or []),
+                }
+            )
+        logger.info("[PGVectorUpsertSample] %s", sample_logs)
 
         query = sql.SQL(
             """
@@ -437,18 +537,32 @@ class PGVectorStore:
             """
         ).format(table=sql.Identifier(self.config.table))
 
+        chunk_size = 100
+        total_uploaded = 0
+        row_chunks = self._chunked(rows, chunk_size)
+
         try:
-            with conn.cursor() as cur:
-                cur.executemany(query, rows)
-            conn.commit()
+            for idx, chunk in enumerate(row_chunks, start=1):
+                with conn.cursor() as cur:
+                    cur.executemany(query, chunk)
+                conn.commit()
+                total_uploaded += len(chunk)
+
+                logger.info(
+                    "pgvector upsert chunk success | chunk=%s/%s | chunk_rows=%s | total_uploaded=%s",
+                    idx,
+                    len(row_chunks),
+                    len(chunk),
+                    total_uploaded,
+                )
 
             batch_ids = sorted({row[2] for row in rows if row[2]})
             logger.info(
                 "pgvector upsert success | rows=%s | batch_ids=%s",
-                len(rows),
+                total_uploaded,
                 batch_ids,
             )
-            return len(rows)
+            return total_uploaded
 
         except Exception:
             self._rollback_safely()
@@ -531,10 +645,33 @@ class PGVectorStore:
                 or "이름 없는 빵집"
             )
 
+        # keywords 기본값 보장
+        if "keywords" not in bakery or not isinstance(bakery.get("keywords"), list):
+            bakery["keywords"] = []
+
+        # review_keywords 기본값 보장
         if "review_keywords" not in bakery or not isinstance(bakery.get("review_keywords"), list):
             bakery["review_keywords"] = []
 
+        # keyword_details 기본값 보장
         if "keyword_details" not in bakery or not isinstance(bakery.get("keyword_details"), dict):
             bakery["keyword_details"] = {"final_keywords": []}
+
+        if not isinstance(bakery["keyword_details"].get("final_keywords"), list):
+            bakery["keyword_details"]["final_keywords"] = []
+
+        if not isinstance(bakery["keyword_details"].get("keyword_stats"), dict):
+            bakery["keyword_details"]["keyword_stats"] = {}
+
+        # keywords가 비어 있고 final_keywords가 있으면 fallback
+        if not bakery["keywords"] and bakery["keyword_details"]["final_keywords"]:
+            bakery["keywords"] = list(bakery["keyword_details"]["final_keywords"])
+
+        # rating fallback 보정
+        if bakery.get("rating") in (None, "", "None"):
+            if bakery.get("float_rate") not in (None, "", "None"):
+                bakery["rating"] = bakery.get("float_rate")
+            elif bakery.get("text_rate") not in (None, "", "None"):
+                bakery["rating"] = bakery.get("text_rate")
 
         return bakery
