@@ -27,13 +27,16 @@ public interface BakeryRepository extends JpaRepository<Bakery, UUID> {
     Page<Bakery> findByKeywordOrderByRelevance(@Param("keyword") String keyword, Pageable pageable);
 
     // 자동완성: keyword가 포함된 빵집 이름 목록 반환 (시작 일치 우선, 이름순 정렬)
-    @Query("""
-            SELECT DISTINCT b.name FROM Bakery b
-            WHERE LOWER(b.name) LIKE LOWER(CONCAT('%', :keyword, '%'))
-            ORDER BY
-              CASE WHEN LOWER(b.name) LIKE LOWER(CONCAT(:keyword, '%')) THEN 0 ELSE 1 END ASC,
-              b.name ASC
-            """)
+    // PostgreSQL은 SELECT DISTINCT 시 ORDER BY 절에 SELECT 목록에 없는 표현식 사용 불가 → 서브쿼리로 우선순위 컬럼 포함 후 외부 정렬
+    @Query(value = """
+            SELECT name FROM (
+                SELECT DISTINCT b.name,
+                    CASE WHEN LOWER(b.name) LIKE LOWER(CONCAT(:keyword, '%')) THEN 0 ELSE 1 END AS priority
+                FROM bakeries b
+                WHERE LOWER(b.name) LIKE LOWER(CONCAT('%', :keyword, '%'))
+            ) sub
+            ORDER BY priority ASC, name ASC
+            """, nativeQuery = true)
     List<String> findNameSuggestions(@Param("keyword") String keyword, Pageable pageable);
 
     // name/category/district/rawData에 keyword가 포함된 빵집 조회 (preferenceKeywords 매칭용)
