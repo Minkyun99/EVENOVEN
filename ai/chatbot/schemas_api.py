@@ -1,102 +1,82 @@
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
-from pydantic import BaseModel, Field, ConfigDict
-
-
-class KeywordRequest(BaseModel):
-    region: Optional[str] = None
-    city: Optional[str] = None
-    district: Optional[str] = None
-    startDate: Optional[str] = None
-    endDate: Optional[str] = None
-    keywords: List[str] = Field(default_factory=list)
-    transport: Optional[str] = None
-    raw_text: Optional[str] = None
+from pydantic import BaseModel, Field
 
 
-class RecommendedBakeryItem(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    id: Optional[str] = None
-
-    bakeryId: Optional[str] = None
-    bakery_id: Optional[str] = None
-
-    name: Optional[str] = None
-    slug: Optional[str] = None
-
-    city: Optional[str] = None
-    district: Optional[str] = None
-    dong: Optional[str] = None
-    region: Optional[str] = None
-
-    address: Optional[str] = None
-    roadAddress: Optional[str] = None
-    road_address: Optional[str] = None
-    jibunAddress: Optional[str] = None
-    jibun_address: Optional[str] = None
-
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
-    lat: Optional[float] = None
-    lon: Optional[float] = None
-    lng: Optional[float] = None
-
-    rating: Optional[float] = None
-    reviewCount: Optional[int] = None
-    review_count: Optional[int] = None
-    popularityScore: Optional[float] = None
-    popularity_score: Optional[float] = None
-
-    routeOrder: Optional[int] = None
-    route_order: Optional[int] = None
-    arrivalTime: Optional[str] = None
-    arrival_time: Optional[str] = None
-    nextDepartureTime: Optional[str] = None
-    next_departure_time: Optional[str] = None
-
-    waitingPrediction: Optional[int] = None
-    waiting_prediction: Optional[int] = None
-    waitMinutes: Optional[int] = None
-    wait_minutes: Optional[int] = None
-    stayMinutes: Optional[int] = None
-    stay_minutes: Optional[int] = None
-
-    stationName: Optional[str] = None
-    station_name: Optional[str] = None
-    stationWalkMinutes: Optional[int] = None
-    station_walk_minutes: Optional[int] = None
-    transferCount: Optional[int] = None
-    transfer_count: Optional[int] = None
-
-    transportMode: Optional[str] = None
-    transport_mode: Optional[str] = None
-    kakaoMapUrl: Optional[str] = None
-    kakao_map_url: Optional[str] = None
-
-    keywords: List[str] = Field(default_factory=list)
+class KeywordPayload(BaseModel):
+    region: Optional[str] = Field(default=None, description="지역")
+    district: Optional[str] = Field(default=None, description="구/군")
+    startDate: Optional[str] = Field(default=None, description="여행 시작일 YYYY-MM-DD")
+    endDate: Optional[str] = Field(default=None, description="여행 종료일 YYYY-MM-DD")
+    keywords: List[str] = Field(default_factory=list, description="사용자 선택 키워드 목록")
+    transport: Optional[str] = Field(default=None, description="이동 수단")
+    raw_text: Optional[str] = Field(default=None, description="자연어 keyword 원문")
 
 
 class ChatRequest(BaseModel):
-    session_id: str
-    message: str
-    user_id: Optional[str] = None
-    short_memory: Optional[str] = None
-    keyword: Optional[KeywordRequest] = None
+    message: str = Field(..., description="사용자 질문")
+    user_id: Optional[str] = Field(default=None, description="사용자 ID")
+    session_id: Optional[str] = Field(default=None, description="세션 ID")
+    short_memory: Optional[str] = Field(default=None, description="이전 압축 메모리")
+    keyword: Optional[Union[str, KeywordPayload, Dict[str, Any]]] = Field(
+        default=None,
+        description="자연어 또는 구조화 keyword",
+    )
 
 
 class ChatResponse(BaseModel):
-    success: bool = True
-    session_id: str
+    success: bool
+    session_id: Optional[str] = None
+    user_id: Optional[str] = None
     answer: str
-
-    normalized_keyword: Dict[str, Any] = Field(default_factory=dict)
-    short_memory: Optional[str] = None
-    answer_summary: Optional[str] = None
+    normalized_keyword: Optional[Dict[str, Any]] = None
     final_query: Optional[str] = None
+    answer_summary: Optional[str] = None
+    short_memory: Optional[str] = None
     search_queries: List[str] = Field(default_factory=list)
 
-    recommendedBakeries: List[RecommendedBakeryItem] = Field(default_factory=list)
+    # ── 추천 빵집 ────────────────────────────────────────────────────────────
+    # flat 배열: 프론트가 직접 순회하거나 tripDayIndex로 직접 필터링할 때 사용
+    recommendedBakeries: List[Dict[str, Any]] = Field(default_factory=list)
+
+    # 일자별 그룹 배열: 당일/1박/2박 일정 UI 렌더링에 바로 사용
+    # 구조: [
+    #   { "day": 1, "date": "2026-03-28", "bakeries": [...] },
+    #   { "day": 2, "date": "2026-03-29", "bakeries": [...] },
+    # ]
+    dailySchedules: List[Dict[str, Any]] = Field(default_factory=list)
+
+    # 총 여행 일수 (1=당일, 2=1박2일, 3=2박3일 등)
+    tripDays: int = 1
+
+    model: str = "evenoven-chromadb-rag"
+    source: str = "fastapi-ai-server"
+    error: Optional[str] = None
+
+
+class VectorDBDocument(BaseModel):
+    id: str
+    document: str
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict)
+
+
+class VectorDBUploadRequest(BaseModel):
+    items: List[VectorDBDocument]
+
+
+class VectorDBUploadResponse(BaseModel):
+    success: bool
+    uploaded_count: int
+    source: str = "fastapi-ai-server"
+    error: Optional[str] = None
+
+
+class ConfigReloadResponse(BaseModel):
+    success: bool
+    bakery_count: int
+    base_keyword_count: int
+    source: str = "fastapi-ai-server"
+    error: Optional[str] = None
 
 
 class HealthResponse(BaseModel):
@@ -104,36 +84,6 @@ class HealthResponse(BaseModel):
     status: str
     model_loaded: bool
     vectordb_backend: str
-    startup_sync_enabled: bool
-    startup_sync_ok: bool
+    startup_sync_enabled: bool = False
+    startup_sync_ok: bool = False
     startup_sync_error: Optional[str] = None
-
-
-class VectorDBUploadItem(BaseModel):
-    id: Optional[str] = None
-    bakery_id: Optional[str] = None
-    batch_id: Optional[str] = None
-    name: Optional[str] = None
-    region: Optional[str] = None
-    district: Optional[str] = None
-    dong: Optional[str] = None
-    address: Optional[str] = None
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
-    document: str
-    metadata: Dict[str, Any] = Field(default_factory=dict)
-
-
-class VectorDBUploadRequest(BaseModel):
-    items: List[VectorDBUploadItem] = Field(default_factory=list)
-
-
-class VectorDBUploadResponse(BaseModel):
-    success: bool
-    uploaded_count: int
-
-
-class ConfigReloadResponse(BaseModel):
-    success: bool
-    bakery_count: int
-    base_keyword_count: int

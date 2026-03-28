@@ -15,6 +15,16 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("evenoven.ai.request_parser")
 
+from location_module import extract_location_from_query
+
+from region_config import (
+    CITY_DISTRICT_MAP,
+    DISTRICT_TO_CITY_MAP,
+    normalize_city,
+    normalize_district,
+    infer_city_from_district,
+)
+
 
 # =========================================================
 # Public result model
@@ -113,6 +123,22 @@ DATE_SINGLE_PATTERN = re.compile(r"(?P<m>\d{1,2})\s*월\s*(?P<d>\d{1,2})\s*일?"
 ISO_DATE_PATTERN = re.compile(r"(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})")
 DISTRICT_PATTERN = re.compile(r"([가-힣]+(?:시|군|구))")
 DONG_PATTERN = re.compile(r"([가-힣0-9]+(?:동|읍|면|리))")
+
+BLOCKED_DONG_CONTEXT_PATTERNS = [
+    re.compile(r"이동\s*가능"),
+    re.compile(r"이동\s*가능한"),
+    re.compile(r"이동\s*기준"),
+    re.compile(r"이동\s*시간"),
+    re.compile(r"도보\s*이동"),
+    re.compile(r"대중교통\s*이동"),
+    re.compile(r"자차\s*이동"),
+    re.compile(r"지하철\s*이동"),
+    re.compile(r"버스\s*이동"),
+]
+
+GENERIC_DONG_BLOCKLIST = {
+    "이동", "도보이동", "대중교통이동", "자차이동", "버스이동", "지하철이동",
+}
 
 
 # =========================================================
@@ -263,6 +289,99 @@ def _normalize_keyword_dict(keyword: Optional[Any]) -> Dict[str, Any]:
 # =========================================================
 # Location parsing
 # =========================================================
+def _normalize_city_value(value: Any) -> Optional[str]:
+    s = _safe_text(value)
+    if not s:
+        return None
+    return normalize_city(s) or CITY_ALIASES.get(s, s)
+
+
+def _normalize_district_value(value: Any, city: Optional[str] = None) -> Optional[str]:
+    s = _safe_text(value)
+    if not s:
+        return None
+    normalized_city = normalize_city(city) if city else None
+    return normalize_district(s, city=normalized_city) or s
+
+
+def _infer_city_from_district_safe(district: Optional[str]) -> Optional[str]:
+    if not district:
+        return None
+    return infer_city_from_district(district) or DISTRICT_TO_CITY_MAP.get(district)
+
+
+def _infer_district_from_message_context(
+    text: str,
+    city: Optional[str],
+    dong: Optional[str],
+) -> Optional[str]:
+    """
+    message 자체에 district가 직접 없을 때의 보강용.
+    1) 같은 문장에 city 소속 district 토큰이 숨어 있으면 사용
+    2) 없으면 None 반환
+    """
+    if not text or not city or not dong:
+        return None
+
+    normalized_city = normalize_city(city) or city
+    candidates = CITY_DISTRICT_MAP.get(normalized_city, []) or []
+
+    for district in candidates:
+        if district and district in text:
+            return district
+
+    return None
+
+
+def _sanitize_text_for_location_parse(text: str) -> str:
+    cleaned = str(text or "")
+    for pat in BLOCKED_DONG_CONTEXT_PATTERNS:
+        cleaned = pat.sub(" ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def _is_blocked_dong_candidate(token: Optional[str]) -> bool:
+    token = _safe_text(token)
+    if not token:
+        return False
+    compact = re.sub(r"\s+", "", token)
+    if compact in GENERIC_DONG_BLOCKLIST:
+        return True
+    if compact.endswith("이동") and compact in GENERIC_DONG_BLOCKLIST:
+        return True
+    return False
+
+
+def _extract_point_location_from_message(message: str) -> tuple[Optional[LocationFilter], List[str]]:
+    logs: List[str] = []
+    text = (message or "").strip()
+    if not text:
+        return None, logs
+
+    try:
+        point_filter, point_logs = extract_location_from_query(text)
+    except Exception as e:
+        logs.append(f"⚠️ message point 위치 파싱 실패: {e}")
+        return None, logs
+
+    if point_logs:
+        for line in point_logs:
+            logs.append(line)
+
+    if point_filter and getattr(point_filter, "kind", None) == "point":
+        logs.append(
+            "📍 message 위치 파싱: "
+            f"kind=point, city={getattr(point_filter, 'city', None)}, "
+            f"district={getattr(point_filter, 'district', None)}, "
+            f"name={getattr(point_filter, 'name', None)}, "
+            f"lat={getattr(point_filter, 'lat', None)}, lon={getattr(point_filter, 'lon', None)}, "
+            f"radius_km={getattr(point_filter, 'radius_km', None)}"
+        )
+        return point_filter, logs
+
+    return None, logs
+
 
 def _parse_location_from_message(message: str) -> tuple[Optional[LocationFilter], List[str]]:
     logs: List[str] = []
@@ -270,24 +389,62 @@ def _parse_location_from_message(message: str) -> tuple[Optional[LocationFilter]
     if not text:
         return None, logs
 
+    point_loc, point_logs = _extract_point_location_from_message(text)
+    if point_logs:
+        logs.extend(point_logs)
+    if point_loc is not None:
+        return point_loc, logs
+
+    parse_text = _sanitize_text_for_location_parse(text)
+
     district = None
-    district_match = DISTRICT_PATTERN.search(text)
+    district_match = DISTRICT_PATTERN.search(parse_text)
     if district_match:
         district = district_match.group(1)
 
     dong = None
-    dong_match = DONG_PATTERN.search(text)
+    dong_match = DONG_PATTERN.search(parse_text)
     if dong_match:
-        dong = dong_match.group(1)
+        cand = dong_match.group(1)
+        if _is_blocked_dong_candidate(cand):
+            logs.append(f"ℹ️ message 동/읍/면/리 후보 제외: '{cand}' (이동/일반 문맥)")
+        else:
+            dong = cand
 
     city = _find_city(text)
 
-    # 서울 + 구 패턴 보강
+    if district:
+        district = _normalize_district_value(district, city=city)
+
+    if district and not city:
+        city = _infer_city_from_district_safe(district)
+
     if district in SEOUL_DISTRICTS and not city:
         city = "서울"
 
+    if city:
+        city = _normalize_city_value(city)
+
+    if dong and city and not district:
+        inferred_district = _infer_district_from_message_context(
+            text=parse_text,
+            city=city,
+            dong=dong,
+        )
+        if inferred_district:
+            district = inferred_district
+            logs.append(
+                f"📍 message 위치 보강: dong='{dong}' -> district='{district}' (message context)"
+            )
+        else:
+            logs.append(
+                f"ℹ️ message 위치 보강 실패: dong='{dong}', city='{city}' -> district 미확정"
+            )
+
     if dong and city:
-        logs.append(f"📍 message 위치 파싱: kind=dong, city={city}, district={district}, name={dong}")
+        logs.append(
+            f"📍 message 위치 파싱: kind=dong, city={city}, district={district}, name={dong}"
+        )
         return _make_location_filter(
             kind="dong",
             city=city,
@@ -296,7 +453,9 @@ def _parse_location_from_message(message: str) -> tuple[Optional[LocationFilter]
         ), logs
 
     if district:
-        logs.append(f"📍 message 위치 파싱: kind=district, city={city}, district={district}, name={district}")
+        logs.append(
+            f"📍 message 위치 파싱: kind=district, city={city}, district={district}, name={district}"
+        )
         return _make_location_filter(
             kind="district",
             city=city,
@@ -305,7 +464,9 @@ def _parse_location_from_message(message: str) -> tuple[Optional[LocationFilter]
         ), logs
 
     if city:
-        logs.append(f"📍 message 위치 파싱: kind=city, city={city}, district=None, name={city}")
+        logs.append(
+            f"📍 message 위치 파싱: kind=city, city={city}, district=None, name={city}"
+        )
         return _make_location_filter(
             kind="city",
             city=city,
@@ -322,8 +483,11 @@ def _parse_location_from_keyword(keyword_dict: Dict[str, Any]) -> tuple[Optional
     if not keyword_dict:
         return None, logs
 
-    city = _safe_city(keyword_dict.get("city") or keyword_dict.get("region"))
-    district = _safe_text(keyword_dict.get("district"))
+    city = _normalize_city_value(keyword_dict.get("city") or keyword_dict.get("region"))
+    district = _normalize_district_value(keyword_dict.get("district"), city=city)
+
+    if district and not city:
+        city = _infer_city_from_district_safe(district)
 
     if district and district in SEOUL_DISTRICTS and not city:
         city = "서울"
@@ -350,17 +514,22 @@ def _parse_location_from_keyword(keyword_dict: Dict[str, Any]) -> tuple[Optional
 
 
 def _find_city(text: str) -> Optional[str]:
+    raw = _safe_text(text)
+    if not raw:
+        return None
+
+    best = None
+    best_len = -1
     for alias, canonical in CITY_ALIASES.items():
-        if alias and alias in text:
-            return canonical
-    return None
+        if alias and alias in raw and len(alias) > best_len:
+            best = canonical
+            best_len = len(alias)
+
+    return normalize_city(best) if best else None
 
 
 def _safe_city(value: Any) -> Optional[str]:
-    s = _safe_text(value)
-    if not s:
-        return None
-    return CITY_ALIASES.get(s, s)
+    return _normalize_city_value(value)
 
 
 # =========================================================

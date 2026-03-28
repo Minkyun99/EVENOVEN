@@ -507,6 +507,7 @@ def is_available_in_period(
 
     weekly = business_hours_index.get(name)
     if not weekly:
+        # 영업시간 데이터 없음 → 가용 여부 알 수 없으므로 허용
         return True
 
     start_date = getattr(constraint, "start_date", None)
@@ -518,7 +519,8 @@ def is_available_in_period(
         today = datetime.now().date()
         day_info = weekly.get(today.weekday())
         if not day_info:
-            return False
+            # 해당 요일 데이터 없음 → 허용 (데이터 미비로 탈락시키지 않음)
+            return True
         if day_info.get("is_closed"):
             return False
         return True

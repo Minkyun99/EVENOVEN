@@ -143,30 +143,29 @@ def get_bq_dataset() -> str:
 
 
 def get_bq_review_table() -> str:
-    table = (
+    # 호환성 유지용. snapshot-only sync에서는 실제 사용하지 않음.
+    return (
         _env_str("BQ_REVIEW_TABLE", "")
         or _env_str("BIGQUERY_REVIEW_TABLE", "")
         or "bakery_review"
     )
-    return table
 
 
 def get_bq_meta_table() -> str:
-    table = (
+    # 호환성 유지용. snapshot-only sync에서는 실제 사용하지 않음.
+    return (
         _env_str("BQ_META_TABLE", "")
         or _env_str("BIGQUERY_META_TABLE", "")
         or "bakery_meta_history"
     )
-    return table
 
 
 def get_bq_snapshot_table() -> str:
-    table = (
+    return (
         _env_str("BQ_SNAPSHOT_TABLE", "")
         or _env_str("BIGQUERY_SNAPSHOT_TABLE", "")
         or "bakery_snapshot"
     )
-    return table
 
 
 # =========================================================
@@ -177,7 +176,7 @@ def fetch_latest_batch_ids(
     client: bigquery.Client,
     project_id: str,
     dataset: str,
-    review_table: str,  # 호환성 유지용, 실제 사용 안 함
+    review_table: str,  # 호환성 유지용
     limit: int = 1,
 ) -> List[str]:
     snapshot_table = get_bq_snapshot_table()
@@ -220,6 +219,85 @@ def fetch_latest_bakery_snapshot_batch_id() -> Optional[str]:
 
 
 # =========================================================
+# Keyword / raw-data extraction
+# =========================================================
+
+def _extract_keywords_from_raw(raw: Dict[str, Any]) -> List[str]:
+    if not isinstance(raw, dict):
+        return []
+
+    keywords = raw.get("keywords")
+    if isinstance(keywords, list) and keywords:
+        return _dedupe_keep_order([_safe_str(x) for x in keywords if _safe_str(x)])
+
+    keyword_details = raw.get("keyword_details")
+    if not isinstance(keyword_details, dict):
+        return []
+
+    final_keywords = keyword_details.get("final_keywords")
+    if isinstance(final_keywords, list) and final_keywords:
+        return _dedupe_keep_order([_safe_str(x) for x in final_keywords if _safe_str(x)])
+
+    merged: List[str] = []
+    for key in [
+        "menu_labels",
+        "store_labels",
+        "taste_labels",
+        "texture_labels",
+        "topping_labels",
+    ]:
+        value = keyword_details.get(key)
+        if isinstance(value, list):
+            merged.extend([_safe_str(x) for x in value if _safe_str(x)])
+
+    return _dedupe_keep_order(merged)
+
+
+def _extract_keyword_details(raw: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    value = raw.get("keyword_details")
+    return value if isinstance(value, dict) else {}
+
+
+def _extract_rating(row: Dict[str, Any], raw: Dict[str, Any]) -> Optional[float]:
+    float_rate = row.get("float_rate")
+    if float_rate not in (None, "", "None"):
+        try:
+            return float(float_rate)
+        except Exception:
+            pass
+
+    text_rate = row.get("text_rate")
+    if text_rate not in (None, "", "None"):
+        try:
+            return float(text_rate)
+        except Exception:
+            pass
+
+    raw_rating = raw.get("rating")
+    if raw_rating not in (None, "", "None"):
+        try:
+            return float(raw_rating)
+        except Exception:
+            pass
+
+    return None
+
+
+def _dedupe_keep_order(items: List[str]) -> List[str]:
+    seen = set()
+    result = []
+    for item in items:
+        key = _safe_str(item)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        result.append(key)
+    return result
+
+
+# =========================================================
 # Snapshot fetch
 # =========================================================
 
@@ -256,8 +334,19 @@ def fetch_bakery_snapshot_rows(
     SELECT
         id AS bakery_id,
         name AS place_name,
+        category,
+        district,
+        road_address,
+        jibun_address,
+        phone,
+        slug,
+        latitude,
+        longitude,
+        float_rate,
+        text_rate,
+        raw_data,
         batch_id,
-        raw_data
+        snapped_at
     FROM latest_snapshot
     WHERE latitude IS NOT NULL
       AND longitude IS NOT NULL
@@ -274,14 +363,28 @@ def fetch_bakery_snapshot_rows(
     final_data: List[Dict[str, Any]] = []
     for row in rows:
         raw = safe_json_loads(row.raw_data)
+        keywords = _extract_keywords_from_raw(raw)
+        keyword_details = _extract_keyword_details(raw)
 
         final_data.append(
             {
                 "bakery_id": _safe_str(row.bakery_id),
                 "place_name": _safe_str(row.place_name),
                 "batch_id": _safe_str(row.batch_id),
+                "category": _safe_str(row.category),
+                "district": _safe_str(row.district),
+                "road_address": _safe_str(row.road_address),
+                "jibun_address": _safe_str(row.jibun_address),
+                "phone": _safe_str(row.phone),
+                "slug": _safe_str(row.slug),
+                "latitude": _safe_float(row.latitude),
+                "longitude": _safe_float(row.longitude),
+                "float_rate": row.float_rate,
+                "text_rate": row.text_rate,
+                "snapped_at": row.snapped_at,
                 "raw_data": raw,
-                "review_keywords": raw.get("review_keywords", []),
+                "keywords": keywords,
+                "keyword_details": keyword_details,
             }
         )
 
@@ -297,98 +400,52 @@ def fetch_bakery_snapshot_rows(
 # Vector document transform
 # =========================================================
 
-def _normalize_review_keywords(value: Any) -> List[str]:
-    if not isinstance(value, list):
-        return []
-    result: List[str] = []
-    for item in value:
-        s = _safe_str(item)
-        if s:
-            result.append(s)
-    return result
-
-
-def _extract_address(raw: Dict[str, Any]) -> str:
-    return (
-        _safe_str(raw.get("road_address"))
-        or _safe_str(raw.get("address"))
-        or _safe_str(raw.get("jibun_address"))
-        or ""
-    )
-
-
-def _extract_region(raw: Dict[str, Any]) -> str:
-    return _safe_str(raw.get("region"))
-
-
-def _extract_district(raw: Dict[str, Any]) -> str:
-    return _safe_str(raw.get("district"))
-
-
-def _extract_dong(raw: Dict[str, Any]) -> str:
-    return (
-        _safe_str(raw.get("dong"))
-        or _safe_str(raw.get("emd"))
-        or _safe_str(raw.get("legal_dong"))
-    )
-
-
-def _extract_latitude(raw: Dict[str, Any]) -> Optional[float]:
-    return _safe_float(
-        raw.get("latitude", raw.get("lat", raw.get("y"))),
-        None,
-    )
-
-
-def _extract_longitude(raw: Dict[str, Any]) -> Optional[float]:
-    return _safe_float(
-        raw.get("longitude", raw.get("lng", raw.get("lon", raw.get("x")))),
-        None,
-    )
-
-
 def convert_row_to_vectordb_doc(
     row: Dict[str, Any],
     fallback_batch_id: Optional[str],
 ) -> Dict[str, Any]:
     raw = row.get("raw_data") if isinstance(row.get("raw_data"), dict) else {}
+
     bakery_id = _safe_str(row.get("bakery_id"))
     place_name = _safe_str(row.get("place_name"))
     batch_id = _safe_str(row.get("batch_id")) or _safe_str(fallback_batch_id)
 
-    review_keywords = _normalize_review_keywords(row.get("review_keywords"))
+    category = _safe_str(row.get("category")) or _safe_str(raw.get("category"))
+    district = _safe_str(row.get("district")) or _safe_str(raw.get("district"))
+    road_address = _safe_str(row.get("road_address")) or _safe_str(raw.get("road_address"))
+    jibun_address = _safe_str(row.get("jibun_address")) or _safe_str(raw.get("jibun_address"))
+    phone = _safe_str(row.get("phone")) or _safe_str(raw.get("phone"))
+    slug = _safe_str(row.get("slug")) or _safe_str(raw.get("slug"))
 
-    address = _extract_address(raw)
-    region = _extract_region(raw)
-    district = _extract_district(raw)
-    dong = _extract_dong(raw)
-    latitude = _extract_latitude(raw)
-    longitude = _extract_longitude(raw)
-    category = _safe_str(raw.get("category"))
-    business_hours_raw = _safe_str(raw.get("business_hours_raw"))
-    rating = raw.get("rating")
+    latitude = row.get("latitude")
+    longitude = row.get("longitude")
+    address = road_address or jibun_address
 
-    keyword_text = ", ".join(_take_non_empty(review_keywords, limit=20))
+    keywords = row.get("keywords") if isinstance(row.get("keywords"), list) else []
+    keywords = _dedupe_keep_order([_safe_str(x) for x in keywords if _safe_str(x)])
+    keyword_details = row.get("keyword_details") if isinstance(row.get("keyword_details"), dict) else {}
+    rating = _extract_rating(row, raw)
 
-    lines = [
+    keyword_text = ", ".join(_take_non_empty(keywords, limit=20))
+
+    document_lines = [
         f"빵집 이름: {place_name}",
         f"카테고리: {category}" if category else "",
         f"주소: {address}" if address else "",
-        f"지역: {' '.join([x for x in [region, district, dong] if x]).strip()}" if any([region, district, dong]) else "",
-        f"영업시간: {business_hours_raw}" if business_hours_raw else "",
-        f"평점: {rating}" if rating not in (None, "") else "",
+        f"지역구: {district}" if district else "",
+        f"평점: {rating}" if rating is not None else "",
         f"키워드: {keyword_text}" if keyword_text else "",
     ]
-    document = "\n".join([line for line in lines if line]).strip()
+    document = "\n".join([line for line in document_lines if line]).strip()
 
     item: Dict[str, Any] = {
         "id": bakery_id,
         "bakery_id": bakery_id,
         "batch_id": batch_id,
         "name": place_name,
-        "region": region,
+        "region": None,
         "district": district,
-        "dong": dong,
+        "dong": None,
         "address": address,
         "latitude": latitude,
         "longitude": longitude,
@@ -398,32 +455,23 @@ def convert_row_to_vectordb_doc(
             "bakery_id": bakery_id,
             "batch_id": batch_id,
             "name": place_name,
-            "region": region,
+            "category": category,
             "district": district,
-            "dong": dong,
             "address": address,
+            "road_address": road_address,
+            "jibun_address": jibun_address,
+            "phone": phone,
+            "slug": slug,
             "latitude": latitude,
             "longitude": longitude,
-            "category": category,
-            "business_hours_raw": business_hours_raw,
+            "float_rate": row.get("float_rate"),
+            "text_rate": row.get("text_rate"),
             "rating": rating,
-            "review_keywords": review_keywords,
+            "keywords": keywords,
+            "keyword_details": keyword_details,
+            "snapped_at": str(row.get("snapped_at") or ""),
         },
     }
-
-    for key in [
-        "road_address",
-        "jibun_address",
-        "category",
-        "phone",
-        "business_hours_raw",
-        "rating",
-        "review_count",
-        "slug",
-        "slug_en",
-    ]:
-        if key in raw and raw.get(key) is not None:
-            item[key] = raw.get(key)
 
     return item
 
@@ -440,7 +488,7 @@ def sync_bakery_snapshot_to_vectordb(rag) -> SyncResult:
     project_id = get_bq_project_id()
     dataset = get_bq_dataset()
     review_table = get_bq_review_table()
-    meta_table = get_bq_meta_table()
+    _ = get_bq_meta_table()  # 호환성 유지용. 현재 사용 안 함.
 
     latest_batch_limit = _env_int("BQ_SYNC_BATCH_LIMIT", 1)
     skip_if_batch_match = _bool_env("STARTUP_VECTOR_SYNC_SKIP_IF_BATCH_MATCH", False)

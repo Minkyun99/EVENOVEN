@@ -131,12 +131,27 @@ def _normalize_recommended_bakery_item(item: Any) -> Dict[str, Any]:
         "station_name": _pick_first(item, "station_name", "stationName"),
         "stationWalkMinutes": _safe_int(_pick_first(item, "stationWalkMinutes", "station_walk_minutes")),
         "station_walk_minutes": _safe_int(_pick_first(item, "station_walk_minutes", "stationWalkMinutes")),
+        "subwayPath": item.get("subwayPath") if isinstance(item.get("subwayPath"), list) else [],
         "transferCount": _safe_int(_pick_first(item, "transferCount", "transfer_count")),
         "transfer_count": _safe_int(_pick_first(item, "transfer_count", "transferCount")),
         "transportMode": _pick_first(item, "transportMode", "transport_mode"),
         "transport_mode": _pick_first(item, "transport_mode", "transportMode"),
+        "tripDayIndex": item.get("tripDayIndex"),
+        "visitDate": item.get("visitDate"),
+        "schedule": item.get("schedule") or {
+            "arrivalTime":     _pick_first(item, "arrivalTime", "arrival_time"),
+            "departureTime":   _pick_first(item, "nextDepartureTime", "next_departure_time"),
+            "travelMinutes":   _safe_int(_pick_first(item, "travelMinutesFromPrev")),
+            "openWaitMinutes": _safe_int(_pick_first(item, "openWaitMinutes")),
+            "waitingMinutes":  _safe_int(_pick_first(item, "waitMinutes", "waitingPrediction")),
+            "purchaseMinutes": _safe_int(_pick_first(item, "purchaseMinutes")),
+            "stayMinutes":     _safe_int(_pick_first(item, "stayMinutes")),
+            "soldoutRisk":     bool(item.get("soldoutRisk", False)),
+            "isFallback":      bool(item.get("isFallback", item.get("_schedule_fallback", False))),
+        },
         "kakaoMapUrl": _pick_first(item, "kakaoMapUrl", "kakao_map_url"),
         "kakao_map_url": _pick_first(item, "kakao_map_url", "kakaoMapUrl"),
+        "kakaoRouteUrl": _pick_first(item, "kakaoRouteUrl", "kakao_route_url"),
         "keywords": item.get("keywords") if isinstance(item.get("keywords"), list) else [],
     }
 
@@ -272,10 +287,35 @@ def create_chat_response(req: ChatRequest, result: Dict[str, Any]) -> ChatRespon
         result.get("recommendedBakeries", [])
     )
 
+    # dailySchedules: 일자별 그룹, 내부 bakeries도 normalize
+    raw_daily = result.get("dailySchedules") or []
+    daily_schedules = []
+    for group in raw_daily:
+        if not isinstance(group, dict):
+            continue
+        normalized_bakeries = _normalize_recommended_bakeries(group.get("bakeries") or [])
+        daily_schedules.append({
+            "day":      group.get("day", 1),
+            "date":     group.get("date"),
+            "label":    group.get("label", f"{group.get('day', 1)}일차"),
+            "bakeries": normalized_bakeries,
+            "summary":  group.get("summary") or {
+                "totalBakeries":      len(normalized_bakeries),
+                "totalTravelMinutes": 0,
+                "totalWaitMinutes":   0,
+                "totalStayMinutes":   0,
+                "estimatedStartTime": None,
+                "estimatedEndTime":   None,
+            },
+        })
+
+    trip_days = result.get("tripDays") or len(daily_schedules) or 1
+
     logger.info(
-        "create_chat_response | session_id=%s | recommendedBakeries=%s",
+        "create_chat_response | session_id=%s | recommendedBakeries=%s | tripDays=%s",
         req.session_id,
         len(normalized_recommended_bakeries),
+        trip_days,
     )
 
     return ChatResponse(
@@ -288,6 +328,8 @@ def create_chat_response(req: ChatRequest, result: Dict[str, Any]) -> ChatRespon
         final_query=result.get("final_query"),
         search_queries=result.get("search_queries", []),
         recommendedBakeries=normalized_recommended_bakeries,
+        dailySchedules=daily_schedules,
+        tripDays=trip_days,
     )
 
 
