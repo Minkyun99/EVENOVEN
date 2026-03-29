@@ -1093,6 +1093,14 @@ export default function ChatPage() {
 
                     return (
                       <div className="w-full max-w-[85%] space-y-4">
+                        {/* ✅ 추가: 안내 메시지 */}
+                        <div className="bg-white border-2 border-primary/20 rounded-lg px-4 py-3 text-sm text-primary">
+                          요청하신 방문 기간을 고려해서 아래와 같이 코스를 구성했습니다.
+                          <br />
+                          {parsedRoute.assumedStartTime && `${parsedRoute.assumedStartTime} 출발 기준, `}
+                          {typeof parsedRoute.totalMoveMinutes === "number" &&
+                            `총 이동시간 약 ${parsedRoute.totalMoveMinutes}분입니다.`}
+                        </div>
                         {parsedRoute.days.map((dayRoute) => {
                           const routeCardKey = `${message.id}-${dayRoute.day}`;
                           const isExpanded = !!expandedRouteKeys[routeCardKey];
@@ -1182,16 +1190,6 @@ export default function ChatPage() {
                                         </div>
 
                                         <div className="space-y-4 mb-8">
-                                          <div className="flex items-center gap-2 mb-3">
-                                            <div className="text-[10px] font-bold text-white bg-primary/70 px-2 py-0.5 rounded-full">
-                                              {dayRoute.day}일차
-                                            </div>
-                                            {dayRoute.date && (
-                                              <span className="text-[10px] font-mono text-primary/50">
-                                                {dayRoute.date.replaceAll("-", ". ")}.
-                                              </span>
-                                            )}
-                                          </div>
 
                                           {dayRoute.bakeries.map((card, idx) => {
                                             const matched = matchBakery(card, idx);
@@ -1208,7 +1206,7 @@ export default function ChatPage() {
                                             return (
                                               <div
                                                 key={`${routeCardKey}-${card.name}-${idx}`}
-                                                className="rounded-xl border border-primary/10 px-4 py-3 hover:bg-primary/5 transition"
+                                                className="rounded-md border-2 border-primary/10 px-4 py-3 hover:bg-primary/5 transition"
                                               >
                                                 <div
                                                   className="group cursor-pointer flex justify-between items-baseline"
@@ -1230,13 +1228,13 @@ export default function ChatPage() {
                                                   }}
                                                 >
                                                   <div className="flex flex-col">
-                                                    <span className="text-sm font-bold text-primary group-hover:underline">
+                                                    <span className="text-md font-bold text-primary group-hover:underline">
                                                       {card.name}
                                                     </span>
-                                                    <span className="text-[10px] text-primary/60 mt-0.5">
+                                                    <span className="text-xs text-primary/60 mt-0.5">
                                                       {matched?.address || card.address || "주소 정보 없음"}
                                                     </span>
-                                                    <span className="text-[10px] text-primary/40 mt-1">
+                                                    <span className="text-[12px] text-primary/60 mt-1">
                                                       {`도착 ${card.arrivalTime || "--:--"} · ${card.waitMinutes || 0
                                                         }분 대기 · ${card.nextDepartureTime || "--:--"
                                                         } 출발`}
@@ -1244,7 +1242,7 @@ export default function ChatPage() {
                                                   </div>
                                                   <div className="flex items-center gap-1 shrink-0 ml-2">
                                                     <span className="text-[10px] text-primary/60">★</span>
-                                                    <span className="text-[11px] font-mono font-bold text-primary">
+                                                    <span className="text-[11px] font-bold text-primary">
                                                       {card.rating ? card.rating.toFixed(1) : "0.0"}
                                                     </span>
                                                   </div>
@@ -1267,7 +1265,7 @@ export default function ChatPage() {
                                               : "bg-white text-primary border-primary hover:bg-primary/5"
                                               }`}
                                           >
-                                            {isSaved ? "ROUTE SAVED" : `${dayRoute.day}일차 저장`}
+                                            {isSaved ? "ROUTE SAVED" : `SAVE ROUTE`}
                                           </motion.button>
                                         </div>
                                       </motion.div>
