@@ -28,12 +28,38 @@ export default function Header({
     const params = new URLSearchParams(window.location.search);
     const returnTo = params.get("returnTo");
 
-    if (returnTo && returnTo.startsWith("/")) {
-      window.location.href = buildReactUrl(returnTo);
+    const handleBack = () => {
+      if (typeof window === "undefined") return;
+
+      const params = new URLSearchParams(window.location.search);
+      const returnTo = params.get("returnTo");
+
+      // detail을 chat에서 들어온 경우:
+      // 새 이동이 아니라 실제 히스토리 back을 우선 사용
+      if (returnTo && returnTo.startsWith("/")) {
+        if (window.history.length > 1) {
+          window.history.back();
+          return;
+        }
+
+        window.location.replace(buildReactUrl(returnTo));
+        return;
+      }
+
+      if (window.history.length > 1) {
+        window.history.back();
+        return;
+      }
+
+      window.location.replace(buildReactUrl("/"));
+    };
+
+    if (window.history.length > 1) {
+      window.history.back();
       return;
     }
 
-    window.location.href = buildReactUrl("/");
+    window.location.replace(buildReactUrl("/"));
   };
 
   return (

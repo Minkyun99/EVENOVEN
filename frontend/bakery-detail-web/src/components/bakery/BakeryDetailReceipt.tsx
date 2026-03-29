@@ -3,6 +3,7 @@ import type { ReviewSummary } from "@/types/review";
 import Header from "@/components/Header";
 import ReviewSection from "./ReviewSection";
 import KakaoMap from "./KakaoMap";
+import paper from "../../app/assets/paper_texture.png"
 
 type BakeryDetailReceiptProps = {
   bakery: BakeryDetail;
@@ -152,10 +153,17 @@ export default function BakeryDetailReceipt({
     <>
       <Header reactAppUrl={reactAppUrl} />
 
-      <main className="min-h-screen bg-[#f3efe8] px-4 py-8 sm:px-6 sm:py-10">
-        <div className="mx-auto w-full max-w-4xl">
+      <main
+        className="min-h-screen px-4 py-8 sm:px-6 sm:py-10 relative"
+        style={{
+          backgroundImage: `url(${paper.src || (typeof paper === 'string' ? paper : '')})`,
+          backgroundSize: "cover",
+          backgroundAttachment: "fixed",
+        }}
+      >
+        <div className="mx-auto w-full max-w-4xl relative z-10">
           <div
-            className="relative w-full max-h-none bg-[#f9f9f9] shadow-sm flex flex-col text-[#333] overflow-hidden"
+            className="relative w-full max-h-none bg-white shadow-sm flex flex-col text-[#333] overflow-hidden"
             style={{ filter: "drop-shadow(0 20px 25px rgba(0, 0, 0, 0.2))" }}
           >
             <div className="flex-1 overflow-y-auto px-6 py-10 sm:px-10 scrollbar-hide">
