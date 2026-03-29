@@ -113,6 +113,50 @@ function normalizeKeywordEntries(
     .filter((item) => item.label && item.value);
 }
 
+function toKeywordList(value: unknown): string[] {
+  if (!value) return [];
+
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => stringifyKeywordValue(item))
+      .flatMap((text) => text.split(","))
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  if (typeof value === "string") {
+    return value
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  if (typeof value === "object") {
+    const text = stringifyKeywordValue(value);
+    return text
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  return [];
+}
+
+function pickTopKeywords(
+  raw: Record<string, unknown> | null,
+  keys: string[],
+  limit: number = 5
+): string[] {
+  if (!raw) return [];
+
+  for (const key of keys) {
+    const list = toKeywordList(raw[key]).slice(0, limit);
+    if (list.length > 0) return list;
+  }
+
+  return [];
+}
+
 export default function BakeryDetailReceipt({
   bakery,
   reviews,
@@ -135,12 +179,21 @@ export default function BakeryDetailReceipt({
 
   const keywordEntries = normalizeKeywordEntries(bakery.keywordDetails);
 
+  const rawKeywordDetails =
+    bakery.keywordDetails && typeof bakery.keywordDetails === "object"
+      ? (bakery.keywordDetails as Record<string, unknown>)
+      : null;
+
+  const menuKeywordList = pickTopKeywords(rawKeywordDetails, ["menuLabels", "menulabels"], 5);
+  const storeKeywordList = pickTopKeywords(rawKeywordDetails, ["storeLabels", "storelabels"], 5);
+  const finalKeywordList = pickTopKeywords(rawKeywordDetails, ["finalKeywords", "finalkeywords"], 5);
+
   const keywordText =
-    keywordEntries.length > 0
-      ? keywordEntries
-        .map(({ label, value }) => `${label} · ${value}`)
-        .join(", ")
-      : "대표 메뉴 정보 없음";
+    finalKeywordList.length > 0
+      ? finalKeywordList.join(", ")
+      : menuKeywordList.length > 0
+        ? menuKeywordList.join(", ")
+        : "대표 메뉴 정보 없음";
 
   const waitingText =
     typeof bakery.waitingPrediction === "number"
@@ -283,23 +336,65 @@ export default function BakeryDetailReceipt({
                   </div>
                 </div>
 
-                {keywordEntries.length > 0 && (
-                  <div className="border-t border-dashed border-primary/30 my-6">
-                    <h2 className="text-lg font-black text-primary mb-4 uppercase tracking-tighter mt-4">
-                      Signature Keywords
-                    </h2>
-                    <div className="flex flex-wrap gap-2">
-                      {keywordEntries.map(({ label, value }, index) => (
-                        <span
-                          key={`${label}-${index}`}
-                          className="px-3 py-1 text-xs border border-primary/10 rounded-full text-primary"
-                        >
-                          #{label} {value}
-                        </span>
-                      ))}
+                {(menuKeywordList.length > 0 ||
+                  storeKeywordList.length > 0 ||
+                  finalKeywordList.length > 0) && (
+                    <div className="border-t border-dashed border-primary/30 my-6">
+                      <h2 className="text-lg font-black text-primary mb-4 uppercase tracking-tighter mt-4">
+                        Signature Keywords
+                      </h2>
+
+                      <div className="space-y-4">
+                        {menuKeywordList.length > 0 && (
+                          <div>
+                            <p className="text-xs font-bold text-primary/60 mb-2 uppercase">Menu</p>
+                            <div className="flex flex-wrap gap-2">
+                              {menuKeywordList.map((keyword, index) => (
+                                <span
+                                  key={`menu-${keyword}-${index}`}
+                                  className="px-3 py-1 text-xs border border-primary/10 rounded-full text-primary"
+                                >
+                                  #{keyword}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {storeKeywordList.length > 0 && (
+                          <div>
+                            <p className="text-xs font-bold text-primary/60 mb-2 uppercase">Store</p>
+                            <div className="flex flex-wrap gap-2">
+                              {storeKeywordList.map((keyword, index) => (
+                                <span
+                                  key={`store-${keyword}-${index}`}
+                                  className="px-3 py-1 text-xs border border-primary/10 rounded-full text-primary"
+                                >
+                                  #{keyword}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {finalKeywordList.length > 0 && (
+                          <div>
+                            <p className="text-xs font-bold text-primary/60 mb-2 uppercase">Final</p>
+                            <div className="flex flex-wrap gap-2">
+                              {finalKeywordList.map((keyword, index) => (
+                                <span
+                                  key={`final-${keyword}-${index}`}
+                                  className="px-3 py-1 text-xs border border-primary/10 rounded-full text-primary"
+                                >
+                                  #{keyword}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
                 <div className="border-t-2 border-primary pt-6">
                   <div className="flex items-center justify-between gap-4 mb-4">
