@@ -74,7 +74,7 @@ public record BakerySummaryResponse(
                     .roadAddress(bakery.getRoadAddress())
                     .latitude(bakery.getLatitude())
                     .longitude(bakery.getLongitude())
-                    .rating(bakery.getRating())
+                    .rating(BakeryDetailResponse.calculateBakeryRating(bakery))
                     .build();
     }
 }

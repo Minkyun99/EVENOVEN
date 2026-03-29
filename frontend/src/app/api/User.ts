@@ -41,5 +41,26 @@ export const fetchUserRecommendation = async (
   }
 
   const result = await response.json();
-  return result.data;
+  const raw = result.data;
+
+  // 백엔드 bakery rating 필드 정규화
+  // rating(통합) > userRate > textRate > floatRate 순으로 유효한 값을 사용
+  const normalizeBakeryRating = (b: any): any => {
+    const r =
+      b?.rating ??
+      b?.userRate ??
+      b?.textRate ??
+      b?.floatRate ??
+      b?.avgRating ??
+      b?.averageRating ??
+      0;
+    return { ...b, rating: Number(r) };
+  };
+
+  return {
+    ...raw,
+    bakeries: Array.isArray(raw?.bakeries)
+      ? raw.bakeries.map(normalizeBakeryRating)
+      : [],
+  };
 };

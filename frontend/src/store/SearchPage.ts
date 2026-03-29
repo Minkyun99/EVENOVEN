@@ -156,9 +156,23 @@ export const useSearchStore = create<SearchStore>((set, get) => {
 
         const data = await fetchBakeriesByKeyword(targetKeyword, targetPage, size);
 
+        // 백엔드 bakery rating 필드 정규화
+        // rating(통합) > userRate > textRate > floatRate 순으로 유효한 값을 사용
+        const normalizeBakeryRating = (b: any) => {
+          const r =
+            b?.rating ??
+            b?.userRate ??
+            b?.textRate ??
+            b?.floatRate ??
+            b?.avgRating ??
+            b?.averageRating ??
+            0;
+          return { ...b, rating: Number(r) };
+        };
+
         if (data.success && data.data) {
           set({
-            filteredBakeries: data.data.content ?? [],
+            filteredBakeries: (data.data.content ?? []).map(normalizeBakeryRating),
             serverPage: data.data.page ?? 0,
             serverTotalPages: data.data.totalPages ?? 0,
             serverTotalElements: data.data.totalElements ?? 0,
