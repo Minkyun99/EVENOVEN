@@ -232,7 +232,7 @@ export default function SearchPage() {
                               </div>
                             </div>
                             <div className="text-right">
-                              <div className="text-primary text-lg">
+                              <div className="text-primary text-md">
                                 ★ {getDisplayRating(bakery)}
                               </div>
                             </div>

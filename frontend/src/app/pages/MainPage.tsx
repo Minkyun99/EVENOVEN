@@ -19,7 +19,6 @@ import {
   getBakeryEmoji,
   getBakeryKeywordText,
 } from "../../utils/bakeries";
-import KakaoMap from "../components/KakaoMap";
 
 export default function MainPage() {
   const navigate = useNavigate();
@@ -112,7 +111,7 @@ export default function MainPage() {
 
       <main className="max-w-4xl mx-auto px-4">
         {/* SECTION 1 */}
-        <section className="h-screen snap-start flex flex-col justify-center pb-10">
+        <section className="h-screen snap-start flex flex-col justify-center pb-16">
           <motion.div
             initial={{ y: -30, opacity: 0 }}
             whileInView={{ y: 0, opacity: 1 }}
@@ -125,7 +124,7 @@ export default function MainPage() {
                 EVENOVEN
               </h1>
               <div className="h-0.5 b-1 bg-primary/20 w-full rounded-full"></div>
-              <p className="text-primary/70 mt-2 tracking-widest text-sm italic">
+              <p className="text-primary/70 mt-2 mb-6 tracking-widest text-sm italic">
                 오브니와 함께 나만의 디저트를 쌓아보세요!
               </p>
             </div>
@@ -224,13 +223,13 @@ export default function MainPage() {
               transition={{ type: "spring", stiffness: 50, damping: 20 }}
               className="space-y-16 text-primary"
             >
-              <div className="text-center mb-10">
+              <div className="text-center mb-15">
                 <div className="inline-block relative">
                   <h1 className="text-4xl font-black text-primary mb-2 uppercase tracking-tighter">
                     From OVUNI
                   </h1>
                   <div className="h-0.5 b-1 bg-primary/20 w-full rounded-full"></div>
-                  <p className="text-primary/70 mt-2 tracking-widest text-sm uppercase">
+                  <p className="text-primary/70 mt-2 mb-6 tracking-widest text-sm uppercase">
                     오브니가 키워드를 기반으로 추천해드릴게요!
                   </p>
                 </div>
@@ -278,7 +277,7 @@ export default function MainPage() {
                         </div>
 
                         <p className="text-primary/70 text-sm italic">
-                          {keywordText} · ★ {bakery.rating}
+                          {keywordText} · ★ {typeof bakery.rating === "number" ? bakery.rating.toFixed(1) : "0.0"}
                         </p>
 
                         <p className="text-primary/50 text-xs mt-1">
