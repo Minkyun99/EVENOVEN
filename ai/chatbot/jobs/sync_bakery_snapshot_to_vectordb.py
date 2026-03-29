@@ -72,9 +72,26 @@ def safe_json_loads(value: Any) -> Dict[str, Any]:
             loaded = json.loads(value)
             return loaded if isinstance(loaded, dict) else {}
         except Exception:
-            logger.warning("raw_data json parse failed", exc_info=True)
+            logger.warning("safe_json_loads failed", exc_info=True)
             return {}
     return {}
+
+
+def safe_json_loads_any(value: Any) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, (dict, list)):
+        return value
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return None
+        try:
+            return json.loads(value)
+        except Exception:
+            logger.warning("safe_json_loads_any failed", exc_info=True)
+            return None
+    return value
 
 
 def _safe_str(value: Any, default: str = "") -> str:
@@ -93,7 +110,22 @@ def _safe_float(value: Any, default: Optional[float] = None) -> Optional[float]:
     try:
         return float(value)
     except Exception:
+        try:
+            return float(str(value).replace(",", "").strip())
+        except Exception:
+            return default
+
+
+def _safe_int(value: Any, default: Optional[int] = None) -> Optional[int]:
+    if value in (None, "", "None"):
         return default
+    try:
+        return int(value)
+    except Exception:
+        try:
+            return int(float(str(value).replace(",", "").strip()))
+        except Exception:
+            return default
 
 
 def _take_non_empty(items: List[str], limit: int) -> List[str]:
@@ -105,6 +137,25 @@ def _take_non_empty(items: List[str], limit: int) -> List[str]:
         if len(result) >= limit:
             break
     return result
+
+
+def _dedupe_keep_order(items: List[str]) -> List[str]:
+    seen = set()
+    result = []
+    for item in items:
+        key = _safe_str(item)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        result.append(key)
+    return result
+
+
+def _truncate_text(text: str, limit: int = 160) -> str:
+    s = _safe_str(text)
+    if len(s) <= limit:
+        return s
+    return s[: limit - 3] + "..."
 
 
 # =========================================================
@@ -143,7 +194,6 @@ def get_bq_dataset() -> str:
 
 
 def get_bq_review_table() -> str:
-    # 호환성 유지용. snapshot-only sync에서는 실제 사용하지 않음.
     return (
         _env_str("BQ_REVIEW_TABLE", "")
         or _env_str("BIGQUERY_REVIEW_TABLE", "")
@@ -152,7 +202,6 @@ def get_bq_review_table() -> str:
 
 
 def get_bq_meta_table() -> str:
-    # 호환성 유지용. snapshot-only sync에서는 실제 사용하지 않음.
     return (
         _env_str("BQ_META_TABLE", "")
         or _env_str("BIGQUERY_META_TABLE", "")
@@ -176,7 +225,7 @@ def fetch_latest_batch_ids(
     client: bigquery.Client,
     project_id: str,
     dataset: str,
-    review_table: str,  # 호환성 유지용
+    review_table: str,
     limit: int = 1,
 ) -> List[str]:
     snapshot_table = get_bq_snapshot_table()
@@ -253,29 +302,107 @@ def _extract_keywords_from_raw(raw: Dict[str, Any]) -> List[str]:
     return _dedupe_keep_order(merged)
 
 
-def _extract_keyword_details(raw: Dict[str, Any]) -> Dict[str, Any]:
-    if not isinstance(raw, dict):
-        return {}
-    value = raw.get("keyword_details")
-    return value if isinstance(value, dict) else {}
-
-
-def _extract_review_keywords(value: Any) -> list:
+def _extract_keywords(value: Any) -> List[str]:
     """
-    review_keywords를 [{keyword, count}, ...] 형태로 정규화.
-
-    value는 다음 중 하나:
-    - BQ JSON_EXTRACT 결과 (문자열): '[{"keyword":"빵이 맛있어요","count":500},...]'
-    - 이미 파싱된 list: [{"keyword":..., "count":...}, ...]
-    - None / 빈 문자열
+    keywords를 list[str] 형태로 정규화한다.
+    - list
+    - JSON 문자열(list)
+    - dict 형태면 내부 list를 평탄화
     """
     if value is None:
         return []
 
-    # 문자열이면 JSON 파싱
+    if isinstance(value, list):
+        return _dedupe_keep_order([_safe_str(x) for x in value if _safe_str(x)])
+
     if isinstance(value, str):
         value = value.strip()
-        if not value or not value.startswith("["):
+        if not value:
+            return []
+        try:
+            loaded = json.loads(value)
+            return _extract_keywords(loaded)
+        except Exception:
+            return []
+
+    if isinstance(value, dict):
+        merged: List[str] = []
+        for v in value.values():
+            if isinstance(v, list):
+                merged.extend([_safe_str(x) for x in v if _safe_str(x)])
+        return _dedupe_keep_order(merged)
+
+    return []
+
+
+def _extract_keyword_details(value: Any) -> Dict[str, Any]:
+    """
+    keyword_details를 dict 형태로 정규화한다.
+
+    value는 다음 중 하나:
+    - raw_data 전체 dict
+    - raw_data["keyword_details"] dict
+    - BQ JSON_EXTRACT 결과 문자열
+    """
+    if value is None:
+        return {}
+
+    if isinstance(value, dict):
+        if "keyword_details" in value and isinstance(value.get("keyword_details"), dict):
+            value = value.get("keyword_details")
+
+        result: Dict[str, Any] = {}
+        for key, val in value.items():
+            if isinstance(val, list):
+                result[key] = _dedupe_keep_order([_safe_str(x) for x in val if _safe_str(x)])
+            elif isinstance(val, dict):
+                result[key] = val
+            else:
+                result[key] = val
+
+        final_keywords = result.get("final_keywords")
+        if not isinstance(final_keywords, list):
+            result["final_keywords"] = []
+        else:
+            result["final_keywords"] = _dedupe_keep_order(
+                [_safe_str(x) for x in final_keywords if _safe_str(x)]
+            )
+
+        keyword_stats = result.get("keyword_stats")
+        if not isinstance(keyword_stats, dict):
+            result["keyword_stats"] = {}
+
+        return result
+
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return {}
+        try:
+            loaded = json.loads(value)
+            return _extract_keyword_details(loaded)
+        except Exception:
+            logger.warning("keyword_details json parse failed", exc_info=True)
+            return {}
+
+    return {}
+
+
+def _extract_waiting_prediction(value: Any) -> Dict[str, Any]:
+    loaded = safe_json_loads_any(value)
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _extract_review_keywords(value: Any) -> List[Dict[str, Any]]:
+    """
+    review_keywords를 [{keyword, count}, ...] 형태로 정규화.
+    """
+    if value is None:
+        return []
+
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
             return []
         try:
             value = json.loads(value)
@@ -285,17 +412,14 @@ def _extract_review_keywords(value: Any) -> list:
     if not isinstance(value, list):
         return []
 
-    result = []
+    result: List[Dict[str, Any]] = []
     for item in value:
-        if not isinstance(item, dict) or "keyword" not in item:
+        if not isinstance(item, dict):
             continue
-        kw = _safe_str(item.get("keyword", "")).strip('"\'')
+        kw = _safe_str(item.get("keyword")).strip('"\'')
         if not kw:
             continue
-        try:
-            cnt = int(float(item.get("count") or 0))
-        except Exception:
-            cnt = 0
+        cnt = _safe_int(item.get("count"), 0) or 0
         result.append({"keyword": kw, "count": cnt})
     return result
 
@@ -325,21 +449,8 @@ def _extract_rating(row: Dict[str, Any], raw: Dict[str, Any]) -> Optional[float]
     return None
 
 
-def _dedupe_keep_order(items: List[str]) -> List[str]:
-    seen = set()
-    result = []
-    for item in items:
-        key = _safe_str(item)
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        result.append(key)
-    return result
-
-
-
 # =========================================================
-# view_for_vector 직접 조회 (review_keywords 포함)
+# view_for_vector 직접 조회
 # =========================================================
 
 def fetch_view_for_vector_rows(
@@ -349,11 +460,9 @@ def fetch_view_for_vector_rows(
     view_name: str = "view_for_vector",
 ) -> List[Dict[str, Any]]:
     """
-    view_for_vector를 직접 조회해서 review_keywords를 포함한 전체 데이터를 가져온다.
-
-    view_for_vector는:
-    - latest_pg_sync(pg_sync_ 배치)에서 기본 정보 + keywords/keyword_details
-    - latest_batch(최신 일반 배치)에서 review_keywords (LEFT JOIN)
+    view_for_vector를 직접 조회해서
+    keywords / keyword_details / review_keywords / waiting_prediction 을
+    top-level 컬럼에서 우선 읽는다.
     """
     query = f"""
     SELECT *
@@ -363,43 +472,86 @@ def fetch_view_for_vector_rows(
     try:
         rows = client.query(query).result()
     except Exception:
-        logger.exception("fetch_view_for_vector_rows failed | view=%s.%s.%s", project_id, dataset, view_name)
+        logger.exception(
+            "fetch_view_for_vector_rows failed | view=%s.%s.%s",
+            project_id,
+            dataset,
+            view_name,
+        )
         return []
 
     final_data: List[Dict[str, Any]] = []
+
     for row in rows:
         row_dict = dict(row.items())
 
         raw = safe_json_loads(row_dict.get("raw_data"))
-        keywords = _extract_keywords_from_raw(raw)
-        keyword_details = _extract_keyword_details(raw)
 
-        # review_keywords: view에서 JSON_EXTRACT 결과(문자열)를 파싱
+        # view top-level 컬럼 우선
+        keyword_details = _extract_keyword_details(row_dict.get("keyword_details"))
+        keywords = _extract_keywords(row_dict.get("keywords"))
+        waiting_prediction = _extract_waiting_prediction(row_dict.get("waiting_prediction"))
         review_keywords = _extract_review_keywords(row_dict.get("review_keywords"))
-        rk_total = sum(rk.get("count") or 0 for rk in review_keywords)
 
-        final_data.append({
-            "bakery_id":      _safe_str(row_dict.get("id")),
-            "place_name":     _safe_str(row_dict.get("name")),
-            "batch_id":       _safe_str(row_dict.get("batch_id")),
-            "category":       _safe_str(row_dict.get("category")),
-            "district":       _safe_str(row_dict.get("district")),
-            "road_address":   _safe_str(row_dict.get("road_address")),
-            "jibun_address":  _safe_str(row_dict.get("jibun_address")),
-            "phone":          _safe_str(row_dict.get("phone")),
-            "slug":           _safe_str(row_dict.get("slug") or raw.get("slug")),
-            "latitude":       _safe_float(row_dict.get("latitude")),
-            "longitude":      _safe_float(row_dict.get("longitude")),
-            "float_rate":     row_dict.get("float_rate"),
-            "text_rate":      row_dict.get("text_rate"),
-            "snapped_at":     row_dict.get("snapped_at"),
-            "raw_data":       raw,
-            "keywords":       keywords,
-            "keyword_details": keyword_details,
-            # ── 핵심 필드 ──────────────────────────────────────────────────
-            "review_keywords": review_keywords,   # [{keyword, count}, ...]
-            "review_count":    rk_total,          # count 합계
-        })
+        # fallback
+        if not keyword_details:
+            keyword_details = _extract_keyword_details(raw)
+
+        if not keywords:
+            keywords = _extract_keywords_from_raw(raw)
+
+        if not keywords and isinstance(keyword_details, dict):
+            final_keywords = keyword_details.get("final_keywords")
+            if isinstance(final_keywords, list):
+                keywords = _dedupe_keep_order([_safe_str(x) for x in final_keywords if _safe_str(x)])
+
+        if not waiting_prediction:
+            waiting_prediction = _extract_waiting_prediction(raw.get("waiting_prediction"))
+
+        if not review_keywords:
+            review_keywords = _extract_review_keywords(raw.get("review_keywords"))
+
+        rk_total = sum(rk.get("count") or 0 for rk in review_keywords if isinstance(rk, dict))
+
+        merged_raw = dict(raw) if isinstance(raw, dict) else {}
+        merged_raw["keywords"] = keywords
+        merged_raw["keyword_details"] = keyword_details
+        merged_raw["review_keywords"] = review_keywords
+        merged_raw["waiting_prediction"] = waiting_prediction
+        merged_raw["category"] = _safe_str(row_dict.get("category"))
+        merged_raw["district"] = _safe_str(row_dict.get("district"))
+        merged_raw["road_address"] = _safe_str(row_dict.get("road_address"))
+        merged_raw["jibun_address"] = _safe_str(row_dict.get("jibun_address"))
+        merged_raw["phone"] = _safe_str(row_dict.get("phone"))
+        merged_raw["latitude"] = _safe_float(row_dict.get("latitude"))
+        merged_raw["longitude"] = _safe_float(row_dict.get("longitude"))
+        merged_raw["float_rate"] = row_dict.get("float_rate")
+        merged_raw["text_rate"] = row_dict.get("text_rate")
+
+        final_data.append(
+            {
+                "bakery_id": _safe_str(row_dict.get("id")),
+                "place_name": _safe_str(row_dict.get("name")),
+                "batch_id": _safe_str(row_dict.get("batch_id")),
+                "category": _safe_str(row_dict.get("category")),
+                "district": _safe_str(row_dict.get("district")),
+                "road_address": _safe_str(row_dict.get("road_address")),
+                "jibun_address": _safe_str(row_dict.get("jibun_address")),
+                "phone": _safe_str(row_dict.get("phone")),
+                "slug": _safe_str(row_dict.get("slug") or merged_raw.get("slug")),
+                "latitude": _safe_float(row_dict.get("latitude")),
+                "longitude": _safe_float(row_dict.get("longitude")),
+                "float_rate": row_dict.get("float_rate"),
+                "text_rate": row_dict.get("text_rate"),
+                "snapped_at": row_dict.get("snapped_at"),
+                "raw_data": merged_raw,
+                "keywords": keywords,
+                "keyword_details": keyword_details,
+                "review_keywords": review_keywords,
+                "review_count": rk_total if rk_total > 0 else None,
+                "waiting_prediction": waiting_prediction,
+            }
+        )
 
     logger.info(
         "fetch_view_for_vector_rows completed | view=%s | rows=%s",
@@ -407,6 +559,7 @@ def fetch_view_for_vector_rows(
         len(final_data),
     )
     return final_data
+
 
 # =========================================================
 # Snapshot fetch
@@ -474,15 +627,29 @@ def fetch_bakery_snapshot_rows(
     final_data: List[Dict[str, Any]] = []
     for row in rows:
         raw = safe_json_loads(row.raw_data)
+
         keywords = _extract_keywords_from_raw(raw)
         keyword_details = _extract_keyword_details(raw)
+        review_keywords = _extract_review_keywords(raw.get("review_keywords"))
+        waiting_prediction = _extract_waiting_prediction(raw.get("waiting_prediction"))
 
-        # review_keywords: BQ JOIN 컬럼 우선, 없으면 raw_data에서 추출
-        rk_json = getattr(row, "review_keywords_json", None)
-        review_keywords = _extract_review_keywords(rk_json) or _extract_review_keywords(raw.get("review_keywords"))
-
-        # review_count: review_keywords count 합계 (인기도 계산 핵심)
         rk_total = sum(int(rk.get("count") or 0) for rk in review_keywords if isinstance(rk, dict))
+
+        merged_raw = dict(raw) if isinstance(raw, dict) else {}
+        merged_raw["keywords"] = keywords
+        merged_raw["keyword_details"] = keyword_details
+        merged_raw["review_keywords"] = review_keywords
+        merged_raw["waiting_prediction"] = waiting_prediction
+        merged_raw["category"] = _safe_str(row.category)
+        merged_raw["district"] = _safe_str(row.district)
+        merged_raw["road_address"] = _safe_str(row.road_address)
+        merged_raw["jibun_address"] = _safe_str(row.jibun_address)
+        merged_raw["phone"] = _safe_str(row.phone)
+        merged_raw["slug"] = _safe_str(row.slug)
+        merged_raw["latitude"] = _safe_float(row.latitude)
+        merged_raw["longitude"] = _safe_float(row.longitude)
+        merged_raw["float_rate"] = row.float_rate
+        merged_raw["text_rate"] = row.text_rate
 
         final_data.append(
             {
@@ -500,11 +667,12 @@ def fetch_bakery_snapshot_rows(
                 "float_rate": row.float_rate,
                 "text_rate": row.text_rate,
                 "snapped_at": row.snapped_at,
-                "raw_data": raw,
+                "raw_data": merged_raw,
                 "keywords": keywords,
                 "keyword_details": keyword_details,
                 "review_keywords": review_keywords,
                 "review_count": rk_total if rk_total > 0 else None,
+                "waiting_prediction": waiting_prediction,
             }
         )
 
@@ -514,6 +682,95 @@ def fetch_bakery_snapshot_rows(
         target_batch_id,
     )
     return final_data
+
+
+# =========================================================
+# Debug / stats
+# =========================================================
+
+def log_row_field_stats(rows: List[Dict[str, Any]], label: str) -> None:
+    total = len(rows)
+    if total <= 0:
+        logger.info("[%s] no rows", label)
+        return
+
+    with_keywords = 0
+    with_keyword_details = 0
+    with_final_keywords = 0
+    with_keyword_stats = 0
+    with_review_keywords = 0
+    with_waiting_prediction = 0
+
+    samples = []
+
+    for row in rows:
+        keywords = row.get("keywords") if isinstance(row.get("keywords"), list) else []
+        keyword_details = row.get("keyword_details") if isinstance(row.get("keyword_details"), dict) else {}
+        final_keywords = keyword_details.get("final_keywords") if isinstance(keyword_details.get("final_keywords"), list) else []
+        keyword_stats = keyword_details.get("keyword_stats") if isinstance(keyword_details.get("keyword_stats"), dict) else {}
+        review_keywords = row.get("review_keywords") if isinstance(row.get("review_keywords"), list) else []
+        waiting_prediction = row.get("waiting_prediction") if isinstance(row.get("waiting_prediction"), dict) else {}
+
+        if keywords:
+            with_keywords += 1
+        if keyword_details:
+            with_keyword_details += 1
+        if final_keywords:
+            with_final_keywords += 1
+        if keyword_stats:
+            with_keyword_stats += 1
+        if review_keywords:
+            with_review_keywords += 1
+        if waiting_prediction:
+            with_waiting_prediction += 1
+
+        if len(samples) < 5:
+            samples.append(
+                {
+                    "bakery_id": row.get("bakery_id"),
+                    "name": row.get("place_name"),
+                    "keywords_count": len(keywords),
+                    "final_keywords_count": len(final_keywords),
+                    "keyword_stats_count": len(keyword_stats),
+                    "review_keywords_count": len(review_keywords),
+                    "waiting_prediction_keys": list(waiting_prediction.keys())[:5] if isinstance(waiting_prediction, dict) else [],
+                }
+            )
+
+    logger.info(
+        "[%s] rows=%s | keywords=%s | keyword_details=%s | final_keywords=%s | keyword_stats=%s | review_keywords=%s | waiting_prediction=%s",
+        label,
+        total,
+        with_keywords,
+        with_keyword_details,
+        with_final_keywords,
+        with_keyword_stats,
+        with_review_keywords,
+        with_waiting_prediction,
+    )
+    logger.info("[%s] sample=%s", label, samples)
+
+
+def log_vector_item_stats(items: List[Dict[str, Any]], batch_id: str) -> None:
+    samples = []
+
+    for item in items[:5]:
+        meta = item.get("metadata", {}) if isinstance(item.get("metadata"), dict) else {}
+        kd = meta.get("keyword_details", {}) if isinstance(meta.get("keyword_details"), dict) else {}
+        samples.append(
+            {
+                "id": item.get("id"),
+                "name": item.get("name"),
+                "keywords_count": len(meta.get("keywords", []) or []),
+                "final_keywords_count": len(kd.get("final_keywords", []) or []),
+                "keyword_stats_count": len(kd.get("keyword_stats", {}) or {}),
+                "review_keywords_count": len(meta.get("review_keywords", []) or []),
+                "document": _truncate_text(item.get("document", ""), 200),
+            }
+        )
+
+    logger.info("[VectorItemStats] batch_id=%s | total=%d", batch_id, len(items))
+    logger.info("[VectorItemStats] sample=%s", samples)
 
 
 # =========================================================
@@ -543,10 +800,23 @@ def convert_row_to_vectordb_doc(
 
     keywords = row.get("keywords") if isinstance(row.get("keywords"), list) else []
     keywords = _dedupe_keep_order([_safe_str(x) for x in keywords if _safe_str(x)])
+
     keyword_details = row.get("keyword_details") if isinstance(row.get("keyword_details"), dict) else {}
+    review_keywords = row.get("review_keywords") if isinstance(row.get("review_keywords"), list) else []
+    waiting_prediction = row.get("waiting_prediction") if isinstance(row.get("waiting_prediction"), dict) else {}
+
     rating = _extract_rating(row, raw)
 
+    final_keywords = keyword_details.get("final_keywords") if isinstance(keyword_details.get("final_keywords"), list) else []
     keyword_text = ", ".join(_take_non_empty(keywords, limit=20))
+    final_keyword_text = ", ".join(_take_non_empty(final_keywords, limit=20))
+    review_keyword_text = ", ".join(
+        [
+            f"{rk.get('keyword')}:{rk.get('count', 0)}"
+            for rk in review_keywords
+            if isinstance(rk, dict) and _safe_str(rk.get("keyword"))
+        ]
+    )
 
     document_lines = [
         f"빵집 이름: {place_name}",
@@ -555,6 +825,8 @@ def convert_row_to_vectordb_doc(
         f"지역구: {district}" if district else "",
         f"평점: {rating}" if rating is not None else "",
         f"키워드: {keyword_text}" if keyword_text else "",
+        f"최종 키워드: {final_keyword_text}" if final_keyword_text else "",
+        f"리뷰 키워드: {review_keyword_text}" if review_keyword_text else "",
     ]
     document = "\n".join([line for line in document_lines if line]).strip()
 
@@ -589,9 +861,9 @@ def convert_row_to_vectordb_doc(
             "rating": rating,
             "keywords": keywords,
             "keyword_details": keyword_details,
-            # review_keywords: [{keyword, count}, ...] — 인기도 랭킹 핵심 필드
-            "review_keywords": row.get("review_keywords") or [],
+            "review_keywords": review_keywords,
             "review_count": row.get("review_count") or 0,
+            "waiting_prediction": waiting_prediction,
             "snapped_at": str(row.get("snapped_at") or ""),
         },
     }
@@ -611,7 +883,7 @@ def sync_bakery_snapshot_to_vectordb(rag) -> SyncResult:
     project_id = get_bq_project_id()
     dataset = get_bq_dataset()
     review_table = get_bq_review_table()
-    _ = get_bq_meta_table()  # 호환성 유지용. 현재 사용 안 함.
+    _ = get_bq_meta_table()
 
     latest_batch_limit = _env_int("BQ_SYNC_BATCH_LIMIT", 1)
     skip_if_batch_match = _bool_env("STARTUP_VECTOR_SYNC_SKIP_IF_BATCH_MATCH", False)
@@ -660,7 +932,6 @@ def sync_bakery_snapshot_to_vectordb(rag) -> SyncResult:
             skip_reason="latest pg_sync batch_id already loaded in pgvector; sync skipped",
         )
 
-    # view_for_vector 직접 조회 (review_keywords 포함)
     bq_view = _env_str("BQ_VECTOR_VIEW", "view_for_vector")
     rows = fetch_view_for_vector_rows(
         client=client,
@@ -669,7 +940,6 @@ def sync_bakery_snapshot_to_vectordb(rag) -> SyncResult:
         view_name=bq_view,
     )
 
-    # view 조회 실패 시 기존 방식으로 fallback
     if not rows:
         logger.warning(
             "fetch_view_for_vector_rows returned empty, falling back to fetch_bakery_snapshot_rows"
@@ -692,10 +962,14 @@ def sync_bakery_snapshot_to_vectordb(rag) -> SyncResult:
             skip_reason="view_for_vector 및 snapshot 조회 결과가 모두 비어 있습니다.",
         )
 
+    log_row_field_stats(rows, "SnapshotFieldStats")
+
     items: List[Dict[str, Any]] = [
         convert_row_to_vectordb_doc(row=row, fallback_batch_id=latest_batch_id)
         for row in rows
     ]
+
+    log_vector_item_stats(items, latest_batch_id)
 
     deleted_count = rag.vector_store.delete_all_documents()
     logger.info(
