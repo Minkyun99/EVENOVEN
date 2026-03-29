@@ -63,6 +63,25 @@ const extractRouteList = (data: any): RouteItem[] => {
 
 // ─── API 함수 ─────────────────────────────────────────────────────────────────
 
+export interface RoutePageResponse {
+  items: RouteItem[];
+  page: number;
+  totalPages: number;
+  totalElements: number;
+  hasNext: boolean;
+}
+
+const extractRoutePage = (data: any): RoutePageResponse => {
+  const content = Array.isArray(data?.data?.content) ? data.data.content : [];
+  return {
+    items: normalizeRouteList(content),
+    page: data?.data?.page ?? 0,
+    totalPages: data?.data?.totalPages ?? 1,
+    totalElements: data?.data?.totalElements ?? content.length,
+    hasNext: data?.data?.hasNext ?? false,
+  };
+};
+
 /** 루트 저장 (POST /api/v1/routes) — 인증 필요 */
 export const saveRoute = async (payload: {
   title: string;
@@ -83,31 +102,56 @@ export const saveRoute = async (payload: {
 };
 
 /** 내 루트 목록 (GET /api/v1/users/me/routes) — 인증 필요 */
-export const getMyRoutes = async (): Promise<RouteItem[]> => {
-  const response = await apiFetchWithAuth("/api/v1/users/me/routes", {
-    method: "GET",
-  });
+export const getMyRoutes = async (
+  page: number = 0,
+  size: number = 5
+): Promise<RoutePageResponse> => {
+  const response = await apiFetchWithAuth(
+    `/api/v1/users/me/routes?page=${page}&size=${size}`,
+    { method: "GET" }
+  );
 
   if (!response.ok) throw new Error("내 루트 목록 조회 실패");
 
   const text = await response.text();
-  if (!text.trim()) return [];
+  if (!text.trim()) {
+    return {
+      items: [],
+      page: 0,
+      totalPages: 1,
+      totalElements: 0,
+      hasNext: false,
+    };
+  }
 
-  return extractRouteList(JSON.parse(text));
+  return extractRoutePage(JSON.parse(text));
 };
 
 /** 특정 유저의 루트 목록 (GET /api/v1/users/{userId}/routes) */
-export const getUserRoutes = async (userId: string | number): Promise<RouteItem[]> => {
-  const response = await apiFetchWithAuth(`/api/v1/users/${userId}/routes`, {
-    method: "GET",
-  });
+export const getUserRoutes = async (
+  userId: string | number,
+  page: number = 0,
+  size: number = 5
+): Promise<RoutePageResponse> => {
+  const response = await apiFetchWithAuth(
+    `/api/v1/users/${userId}/routes?page=${page}&size=${size}`,
+    { method: "GET" }
+  );
 
   if (!response.ok) throw new Error("유저 루트 목록 조회 실패");
 
   const text = await response.text();
-  if (!text.trim()) return [];
+  if (!text.trim()) {
+    return {
+      items: [],
+      page: 0,
+      totalPages: 1,
+      totalElements: 0,
+      hasNext: false,
+    };
+  }
 
-  return extractRouteList(JSON.parse(text));
+  return extractRoutePage(JSON.parse(text));
 };
 
 /** 루트 상세 (GET /api/v1/routes/{routeId}) */
@@ -134,7 +178,10 @@ export const updateRoute = async (
     body: JSON.stringify(payload),
   });
 
-  if (!response.ok) throw new Error("루트 수정 실패");
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(`루트 수정 실패 (${response.status})${text ? ": " + text : ""}`);
+  }
 
   const text = await response.text();
   return text ? JSON.parse(text) : null;
