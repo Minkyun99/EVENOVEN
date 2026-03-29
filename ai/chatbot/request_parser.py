@@ -31,7 +31,6 @@ from region_config import (
 # =========================================================
 # Gemini 기반 message 파싱
 # =========================================================
-
 _GEMINI_URL = (
     "https://gms.ssafy.io/gmsapi/generativelanguage.googleapis.com"
     "/v1beta/models/gemini-2.0-flash-lite:generateContent"
@@ -43,7 +42,7 @@ _GEMINI_PARSE_PROMPT = """\
 
 추출 규칙:
 - location_query: 위치/장소 표현을 도시명을 포함하여 추출.
-  예) "부산시 서면 근처" → "부산 서면", "대전역 근처" → "대전역", "서울시 강남구" → "서울 강남구", "홍대 근처" → "홍대"
+  예) "부산시 서면 근처" → "부산 서면", "대전역 근처" → "대전역", "서울시 강남구" → "서울 강남구"
   "근처/주변/인근" 같은 수식어는 제외. 도시가 명시됐으면 반드시 포함. 없으면 null
 - transport: 이동수단 (walk/subway/bus/car/transit_mixed) — 언급 없으면 null
 - date_hint: 날짜 표현 (예: "오늘", "내일", "3월 30일") — 없으면 null
@@ -51,7 +50,7 @@ _GEMINI_PARSE_PROMPT = """\
   아래 목록에서만 선택(목록에 없으면 제외):
   메뉴: 개성주악,까눌레,꽈배기,도넛,롤케이크,마들렌,마카롱,맘모스빵,머핀,몽블랑,바게트,버터떡,베이글,브라우니,뺑오쇼콜라,산도,상하이 버터떡,샌드베이글,샌드위치,서울버터떡,소금빵,수플레,슈,스콘,식빵,앙버터,에그타르트,쫀득빵,쫀득쿠키,초코바게트,치아바타,케이크,쿠키,크로와상,크루키,크룽지,타르트,파운드,파이,페스츄리,푸딩,프레첼,프렌치토스트,휘낭시에,두쫀쿠
   식감: 겉바속쫀,겉바속촉,결이 살아있는,구운,꾸덕,꾸덕한,눅진,말랑,바삭,바삭한,부드러운,부들부들,쫀득,쫀득한,쫄깃,쫄깃한,촉촉한,파사삭,폭신한,흐물한
-  맛: 건강한,고소꼬소,고소한,꿀조합,단짠,달달한,달콤한,담백한,매콤한,상큼한,새콤달콤한,새콤한,씁쓸한,은은한,진득한,진한,진한 초콜릿,짭짤한,향긋한
+  맛: 건강한,고소꼬소,고소한,꿀조합,단짠,달달한,달콤한,담백한,매콤한,상큼한,새콤달콤한,새콤한,씁쓸한,은은한,진득한,진한,향긋한,짭짤한
   토핑: 감자,고구마,귤,그릭 요거트,단호박,딸기,땅콩,레몬,마늘,마시멜로우,말차,말차초코,말차크림,망고,메밀,메이플,모찌,무화과,바나나,바닐라,바질,밤,블루베리,사과,샤인머스캣,소시지,쏠티카라멜,앙버터,얼그레이,오렌지,올리브,우유 크림,우유크림,자몽,체리,초코,초코크림,초콜릿,치즈,카다이프,커스터드,코코아 번,크림,크림치즈,티코,팥,포도,피스타치오,피스타치오 크림,피스타치오 페이스트,피칸,헤이즐넛
   편의/분위기: SNS 감성,SNS 화제,가성비 좋아요,감성,넓은 좌석 공간,분위기 좋아요,사진 예뻐요,애견동반,웨이팅,인기,인스타그래머블,재방문 의사,주차 가능,쾌적한 공간,트렌드,핫플레이스
   없으면 []
@@ -140,7 +139,7 @@ def _apply_gemini_result(
         if dt_constraint:
             logs.append(f"🤖 Gemini 날짜 힌트: '{date_hint}'")
 
-    # 키워드 — alias 역방향 정규화 포함
+    # 키워드 — alias 정규화 포함
     menu_keywords: List[str] = []
     raw_kws = gemini.get("keywords") or []
     if isinstance(raw_kws, list):
@@ -149,12 +148,10 @@ def _apply_gemini_result(
             kw = str(kw).strip()
             if not kw:
                 continue
-            # alias → canonical 정규화
-            kw = alias_map.get(kw, kw)
+            kw = alias_map.get(kw, kw)  # alias → canonical
             if kw in all_kw_set:
                 menu_keywords.append(kw)
             else:
-                # 부분 매칭 (예: "바삭한 크로와상" → "크로와상")
                 for candidate in sorted(all_kw_set, key=len, reverse=True):
                     if candidate in kw or kw in candidate:
                         if candidate not in menu_keywords:
@@ -167,7 +164,6 @@ def _apply_gemini_result(
 
 
 def _message_has_location_hint(message: str) -> bool:
-    """message에 위치 단서가 있으면 True — keyword 위치 무시 판단에 사용"""
     text = (message or "").strip()
     if not text:
         return False
@@ -389,7 +385,6 @@ def resolve_request_context(
     logs.extend(kw_menu_logs)
 
     # ── 3) 우선순위 결정 ─────────────────────────────────────
-    # 원칙: message에 있으면 message 사용, 없을 때만 keyword 사용
     msg_has_location_hint = _message_has_location_hint(message)
 
     if msg_loc is not None:
@@ -479,6 +474,10 @@ def resolve_request_context(
         intent_flags=intent_flags,
         logs=logs,
     )
+
+    # 1) message 우선 파싱
+    msg_loc, msg_loc_logs = _parse_location_from_message(message)
+    logs.extend(msg_loc_logs)
 
     msg_transport, msg_transport_logs = _parse_transport_from_message(message)
     logs.extend(msg_transport_logs)

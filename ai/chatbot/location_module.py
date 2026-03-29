@@ -6,7 +6,7 @@ import math
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
 
 from copy import deepcopy
@@ -20,7 +20,6 @@ logger = logging.getLogger("evenoven.ai.location_module")
 KAKAO_REST_API_KEY = os.getenv("KAKAO_REST_API_KEY", "").strip()
 
 BASE_DIR = Path(__file__).resolve().parent
-
 def _find_subway_json_path() -> Path:
     """subway_transfer_grouped.json 우선, 구버전 파일명 fallback"""
     candidates = [
@@ -203,9 +202,16 @@ def _extract_city_candidates(text: str) -> List[str]:
 
 
 def _extract_district_candidates(text: str) -> List[str]:
+    # CITY_ALIASES에 포함된 토큰(서울시, 부산시, 대전 등)은
+    # district가 아닌 city이므로 GU_PATTERN 매칭 결과에서 제외한다.
+    # "서울시 강남구" → district=['강남구'] (서울시 제외)
+    city_tokens: Set[str] = {alias for aliases in CITY_ALIASES.values() for alias in aliases}
+
     found = []
     for m in GU_PATTERN.finditer(text):
         val = m.group(1).strip()
+        if val in city_tokens:
+            continue
         if val not in found:
             found.append(val)
     for dist in DEFAULT_DISTRICT_CANDIDATES:
@@ -468,14 +474,23 @@ def _try_kakao_point_search(
     city_candidates = _extract_city_candidates(text)
     district_candidates = _extract_district_candidates(text)
 
+    # 역 이름 anchor는 단독 쿼리를 맨 앞에 배치
+    # "대전역"에서 city="대전"이 prefix로 붙으면 "대전 대전역" → 오염 방지
+    is_station = anchor.endswith("역")
+
     query_candidates: List[str] = []
-    for city in city_candidates:
+    if is_station:
+        query_candidates.append(anchor)  # 단독 먼저
+        for city in city_candidates:
+            query_candidates.append(f"{city} {anchor}")
+    else:
+        for city in city_candidates:
+            for district in district_candidates:
+                query_candidates.append(f"{city} {district} {anchor}")
+            query_candidates.append(f"{city} {anchor}")
         for district in district_candidates:
-            query_candidates.append(f"{city} {district} {anchor}")
-        query_candidates.append(f"{city} {anchor}")
-    for district in district_candidates:
-        query_candidates.append(f"{district} {anchor}")
-    query_candidates.append(anchor)
+            query_candidates.append(f"{district} {anchor}")
+        query_candidates.append(anchor)
 
     seen = set()
     dedup_queries = []
@@ -559,16 +574,11 @@ def load_daejeon_subway_stations_from_json() -> List[Dict[str, Any]]:
     seen_names: set = set()
     for item in items:
         name = (item.get("station_name") or item.get("name") or "").strip()
-        if not name:
-            continue
-
-        # 같은 이름 역이 여러 노선에 있을 수 있으므로 첫 번째만 사용
-        if name in seen_names:
+        if not name or name in seen_names:
             continue
         seen_names.add(name)
 
         address = (item.get("address") or "").strip()
-
         lat = item.get("lat")
         lon = item.get("lon") or item.get("lng")
 
@@ -581,7 +591,6 @@ def load_daejeon_subway_stations_from_json() -> List[Dict[str, Any]]:
                 lat_f = lon_f = None
 
         if lat_f is None or lon_f is None:
-            # 좌표 없으면 Kakao로 보완
             for q in [name, address]:
                 if not q:
                     continue
@@ -593,14 +602,7 @@ def load_daejeon_subway_stations_from_json() -> List[Dict[str, Any]]:
         if lat_f is None or lon_f is None:
             continue
 
-        stations.append(
-            {
-                "name": name,
-                "address": address,
-                "lat": float(lat_f),
-                "lon": float(lon_f),
-            }
-        )
+        stations.append({"name": name, "address": address, "lat": float(lat_f), "lon": float(lon_f)})
 
     logger.info("🚇 전국 지하철역 데이터 로드: %d개 (파일: %s)", len(stations), SUBWAY_JSON_PATH.name)
     return stations
