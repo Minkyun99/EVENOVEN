@@ -58,38 +58,92 @@ _THIS_DIR = Path(__file__).resolve().parent
 DEFAULT_BASE_KEYWORDS_PATH = str(_THIS_DIR / "base_keywords.json")
 DEFAULT_ALIAS_KEYWORDS_PATH = str(_THIS_DIR / "alias_keywords.json")
 
+# =========================================================
+# 인라인 fallback 키워드
+# base_keywords.json을 찾지 못할 때 사용한다.
+# base_keywords.json + alias_keywords.json 내용 기반.
+# =========================================================
+_FALLBACK_ALL_KEYWORDS: List[str] = [
+    # menu
+    "개성주악","까눌레","꽈배기","도넛","롤케이크","마들렌","마카롱","맘모스빵","머핀","몽블랑",
+    "바게트","버터떡","베이글","브라우니","뺑오쇼콜라","산도","상하이 버터떡","샌드베이글",
+    "샌드위치","서울버터떡","소금빵","수플레","슈","스콘","식빵","앙버터","에그타르트",
+    "쫀득빵","쫀득쿠키","초코바게트","치아바타","케이크","쿠키","크로와상","크루키","크룽지",
+    "타르트","파운드","파이","페스츄리","푸딩","프레첼","프렌치토스트","휘낭시에","두쫀쿠",
+    # taste
+    "건강한","고소꼬소","고소한","꿀조합","단짠","달달한","달콤한","담백한","매콤한","상큼한",
+    "새콤달콤한","새콤한","씁쓸한","은은한","진득한","진한","진한 초콜릿","짭짤한","향긋한",
+    # texture
+    "겉바속쫀","겉바속촉","결이 살아있는","구운","꾸덕","꾸덕한","눅진","말랑","바삭","바삭한",
+    "부드러운","부들부들","쫀득","쫀득한","쫄깃","쫄깃한","촉촉한","파사삭","폭신한","흐물한",
+    # topping
+    "감자","고구마","귤","그릭 요거트","단호박","딸기","땅콩","레몬","마늘","마시멜로우",
+    "말차","말차초코","말차크림","망고","메밀","메이플","모찌","무화과","바나나","바닐라",
+    "바질","밤","블루베리","사과","샤인머스캣","소시지","쏠티카라멜","앙버터","얼그레이",
+    "오렌지","올리브","우유 크림","우유크림","자몽","체리","초코","초코크림","초콜릿","치즈",
+    "카다이프","커스터드","코코아 번","크림","크림치즈","티코","팥","포도","피스타치오",
+    "피스타치오 크림","피스타치오 페이스트","피칸","헤이즐넛",
+    # store
+    "SNS 감성","SNS 화제","가성비 좋아요","감성","넓은 좌석 공간","분위기 좋아요","사진 예뻐요",
+    "애견동반","웨이팅","인기","인스타그래머블","재방문 의사","주차 가능","쾌적한 공간",
+    "트렌드","핫플레이스",
+]
+
+_FALLBACK_ALIAS_MAP: Dict[str, str] = {
+    # menu aliases
+    "상하이버터떡": "상하이 버터떡", "버터 떡": "상하이 버터떡",
+    "두바이 쫀득 쿠키": "두쫀쿠",
+    "크루아상": "크로와상", "크로아상": "크로와상", "크롸상": "크로와상",
+    "패스츄리": "페스츄리", "패스추리": "페스츄리",
+    # taste aliases
+    "달달한": "달콤한", "새콤한": "상큼한", "새콤달콤": "새콤달콤한", "고소": "고소한",
+    # texture aliases
+    "쫄깃": "쫄깃한", "쫄깃쫄깃": "쫄깃한",
+    "쫀득": "쫀득한", "쫀득쫀득": "쫀득한",
+    "바삭": "바삭한", "파사삭": "바삭한", "파삭한": "바삭한",
+    "꾸덕": "꾸덕한", "촉촉": "촉촉한", "폭신": "폭신한",
+    "부드러움": "부드러운", "부드럽": "부드러운",
+    # topping aliases
+    "우유크림": "우유 크림", "그릭요거트": "그릭 요거트",
+    "마시멜로": "마시멜로우", "마쉬멜로": "마시멜로우", "마쉬멜로우": "마시멜로우",
+    "말차크림": "말차", "초콜릿": "초코", "코누 초코": "초코", "초코 가루": "초코",
+    "크림 치즈": "크림치즈", "피스타치오 페이스트": "피스타치오",
+    # store aliases
+    "사진잘나옴": "사진 예뻐요", "사진 잘 나옴": "사진 예뻐요",
+    "주차가능": "주차 가능", "주차가능함": "주차 가능",
+    "친절함": "친절해요", "쾌적함": "쾌적한 공간", "애견 동반": "애견동반",
+}
+
 
 def _load_alias_reverse_map(alias_path: str) -> Dict[str, str]:
     """
-    alias_keywords.json을 읽어 {alias → canonical} 역방향 매핑을 반환한다.
-    예) "바삭" → "바삭한", "크루아상" → "크로와상"
-
-    구조:
-      { "category": { "canonical": ["alias1", "alias2", ...], ... }, ... }
+    alias_keywords.json → {alias: canonical} 역방향 매핑 반환.
+    파일 로드 실패 시 인라인 fallback 사용.
     """
-    result: Dict[str, str] = {}
-    if not alias_path or not os.path.exists(alias_path):
-        return result
-    try:
-        with open(alias_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict):
+    if alias_path and os.path.exists(alias_path):
+        try:
+            with open(alias_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            result: Dict[str, str] = {}
+            if isinstance(data, dict):
+                for _cat, mapping in data.items():
+                    if not isinstance(mapping, dict):
+                        continue
+                    for canonical, aliases in mapping.items():
+                        canonical = str(canonical).strip()
+                        if not canonical or not isinstance(aliases, list):
+                            continue
+                        for alias in aliases:
+                            alias = str(alias).strip()
+                            if alias:
+                                result[alias] = canonical
+            logger.info("alias_keywords 로드 완료: %d개 alias", len(result))
             return result
-        for _cat, mapping in data.items():
-            if not isinstance(mapping, dict):
-                continue
-            for canonical, aliases in mapping.items():
-                canonical = str(canonical).strip()
-                if not canonical:
-                    continue
-                if isinstance(aliases, list):
-                    for alias in aliases:
-                        alias = str(alias).strip()
-                        if alias:
-                            result[alias] = canonical
-    except Exception as e:
-        logger.warning("alias_keywords 로드 실패: %s", e)
-    return result
+        except Exception as e:
+            logger.warning("alias_keywords 로드 실패 — fallback 사용: %s", e)
+
+    logger.info("alias_keywords fallback 사용: %d개", len(_FALLBACK_ALIAS_MAP))
+    return dict(_FALLBACK_ALIAS_MAP)
 
 GENERIC_NON_MENU_TOKENS = {
     "추천", "추천해줘", "추천해주세요", "추천해 주세요",
@@ -144,23 +198,23 @@ class BakeryExpertRAG:
         }
 
         self.base_keywords: Dict[str, List[str]] = self._load_base_keywords_from_file()
-        # alias_keywords.json: {alias → canonical} 역방향 매핑
+        # alias_keywords → {alias: canonical} 역방향 매핑 (파일 없으면 인라인 fallback)
         self.alias_reverse_map: Dict[str, str] = _load_alias_reverse_map(self.alias_keywords_path)
-        # menu_keywords_set: all_keywords 전체 + alias 원문도 포함
-        # 이렇게 해야 "바삭", "크루아상" 같은 alias 표현도 매칭된다.
-        base_kws: Set[str] = set(
+        # menu_keywords_set: all_keywords 전체 + alias 원문 + 인라인 fallback 보장
+        _base_kws: Set[str] = set(
             self.base_keywords.get("all_keywords", [])
-            or [
-                kw
-                for cat in ["menu", "taste", "texture", "topping", "store"]
-                for kw in self.base_keywords.get(cat, [])
-            ]
+            or [kw for cat in ["menu","taste","texture","topping","store"]
+                for kw in self.base_keywords.get(cat, [])]
         )
-        alias_kws: Set[str] = set(self.alias_reverse_map.keys())
-        self.menu_keywords_set: Set[str] = base_kws | alias_kws
+        # base_keywords가 비어 있으면 인라인 fallback 사용
+        if not _base_kws:
+            _base_kws = set(_FALLBACK_ALL_KEYWORDS)
+            logger.info("base_keywords fallback 사용: %d개", len(_base_kws))
+        _alias_kws: Set[str] = set(self.alias_reverse_map.keys())
+        self.menu_keywords_set: Set[str] = _base_kws | _alias_kws
         logger.info(
             "키워드 로드 완료: base=%d, alias=%d, total=%d",
-            len(base_kws), len(alias_kws), len(self.menu_keywords_set),
+            len(_base_kws), len(_alias_kws), len(self.menu_keywords_set),
         )
 
         self.vector_store = PGVectorStore(self.pgvector_config)
@@ -260,8 +314,7 @@ class BakeryExpertRAG:
             compact = kw.replace(" ", "")
             if compact in generic_compacts:
                 continue
-            # alias가 들어오면 canonical로 정규화
-            # 예) "바삭" → "바삭한", "크루아상" → "크로와상"
+            # alias → canonical 정규화 (예: "바삭" → "바삭한", "크루아상" → "크로와상")
             kw = self.alias_reverse_map.get(kw, kw)
             if kw not in self.menu_keywords_set:
                 continue
@@ -609,14 +662,7 @@ class BakeryExpertRAG:
     # =========================================================
 
     def _load_base_keywords_from_file(self) -> Dict[str, List[str]]:
-        default = {
-            "menu": [],
-            "taste": [],
-            "texture": [],
-            "topping": [],
-            "store": [],
-            "all_keywords": [],
-        }
+        default = {"menu": [], "taste": [], "texture": [], "topping": [], "store": [], "all_keywords": []}
 
         path = self.base_keywords_path
         if not path or not os.path.exists(path):
@@ -633,15 +679,11 @@ class BakeryExpertRAG:
             result: Dict[str, List[str]] = {}
             for key in ["menu", "taste", "texture", "topping", "store", "all_keywords"]:
                 value = data.get(key) or []
-                if isinstance(value, list):
-                    result[key] = [str(x).strip() for x in value if str(x).strip()]
-                else:
-                    result[key] = []
+                result[key] = [str(x).strip() for x in value if str(x).strip()] if isinstance(value, list) else []
 
             # all_keywords가 없으면 각 카테고리를 합쳐서 생성
             if not result.get("all_keywords"):
-                merged = []
-                seen = set()
+                merged, seen = [], set()
                 for cat in ["menu", "taste", "texture", "topping", "store"]:
                     for kw in result.get(cat, []):
                         if kw not in seen:
@@ -649,6 +691,7 @@ class BakeryExpertRAG:
                             seen.add(kw)
                 result["all_keywords"] = merged
 
+            logger.info("base_keywords 로드 완료: all_keywords=%d개", len(result.get("all_keywords", [])))
             return result
         except Exception:
             logger.exception("failed to load base keywords")
@@ -657,19 +700,17 @@ class BakeryExpertRAG:
     def reload_base_keywords_from_source(self) -> int:
         self.base_keywords = self._load_base_keywords_from_file()
         self.alias_reverse_map = _load_alias_reverse_map(self.alias_keywords_path)
-        base_kws: Set[str] = set(
+        _base_kws: Set[str] = set(
             self.base_keywords.get("all_keywords", [])
-            or [
-                kw
-                for cat in ["menu", "taste", "texture", "topping", "store"]
-                for kw in self.base_keywords.get(cat, [])
-            ]
+            or [kw for cat in ["menu","taste","texture","topping","store"]
+                for kw in self.base_keywords.get(cat, [])]
         )
-        alias_kws: Set[str] = set(self.alias_reverse_map.keys())
-        self.menu_keywords_set = base_kws | alias_kws
-        total = len(self.menu_keywords_set)
-        logger.info("키워드 재로드 완료: total=%d", total)
-        return total
+        if not _base_kws:
+            _base_kws = set(_FALLBACK_ALL_KEYWORDS)
+        _alias_kws: Set[str] = set(self.alias_reverse_map.keys())
+        self.menu_keywords_set = _base_kws | _alias_kws
+        logger.info("키워드 재로드: base=%d, alias=%d, total=%d", len(_base_kws), len(_alias_kws), len(self.menu_keywords_set))
+        return len(self.menu_keywords_set)
 
     def _build_runtime_indexes(self, bakeries: List[Dict[str, Any]]) -> None:
         annotate_admin_areas(bakeries, debug=False)
