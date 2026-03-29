@@ -99,6 +99,23 @@ KNOWLEDGE_HINTS = (
     "칼로리", "보관", "역사", "정의", "알려줘",
 )
 
+# 빵집과 무관한 일상/개인 질문 토큰
+OFF_TOPIC_HINTS = (
+    "넌 누구", "너는 누구", "누구야", "누구니", "누구세요",
+    "이름이 뭐", "이름이뭐", "뭘 할 수 있", "뭘할수있",
+    "어떤 ai", "어떤ai", "어떤 모델", "gpt", "claude", "chatgpt", "챗gpt",
+    "날씨", "주식", "환율", "뉴스", "영화 추천", "노래 추천", "책 추천", "게임 추천",
+    "안녕", "하이", "헬로", "hello", "hi",
+    "심심해", "오늘 뭐해", "테스트", "test",
+)
+
+# 베이커리 관련 키워드 (있으면 off_topic 제외)
+BAKERY_HINTS = (
+    "빵", "베이커리", "케이크", "디저트", "소금빵", "크로와상",
+    "에그타르트", "마카롱", "타르트", "도넛", "쿠키", "스콘",
+    "바게트", "휘낭시에", "마들렌", "까눌레", "추천", "맛집", "방문", "코스",
+)
+
 CAR_TOKENS = ("자차", "차로", "자동차", "운전", "주차", "렌트", "렌터카", "car")
 WALK_TOKENS = ("도보", "걸어", "걸어서", "산책", "walk")
 BUS_TOKENS = ("버스",)
@@ -184,7 +201,12 @@ def resolve_request_context(
     logs.extend(kw_menu_logs)
 
     # 3) precedence: message 우선, 없으면 keyword
-    loc_filter = msg_loc if msg_loc is not None else kw_loc
+    if msg_loc is not None:
+        loc_filter = msg_loc
+    elif kw_loc is not None:
+        loc_filter = kw_loc
+    else:
+        loc_filter = None
     transport_mode = msg_transport if msg_transport is not None else kw_transport
     dt_constraint = _merge_datetime_constraint(primary=msg_dt, fallback=kw_dt)
     menu_keywords = msg_menu if msg_menu else kw_menu
@@ -368,6 +390,56 @@ def _extract_point_location_from_message(message: str) -> tuple[Optional[Locatio
     if point_logs:
         for line in point_logs:
             logs.append(line)
+
+    if point_filter and getattr(point_filter, "kind", None) == "point":
+        logs.append(
+            "📍 message 위치 파싱: "
+            f"kind=point, city={getattr(point_filter, 'city', None)}, "
+            f"district={getattr(point_filter, 'district', None)}, "
+            f"name={getattr(point_filter, 'name', None)}, "
+            f"lat={getattr(point_filter, 'lat', None)}, lon={getattr(point_filter, 'lon', None)}, "
+            f"radius_km={getattr(point_filter, 'radius_km', None)}"
+        )
+        return point_filter, logs
+
+    return None, logs
+
+
+
+def _sanitize_text_for_location_parse(text: str) -> str:
+    cleaned = str(text or "")
+    for pat in BLOCKED_DONG_CONTEXT_PATTERNS:
+        cleaned = pat.sub(" ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def _is_blocked_dong_candidate(token: Optional[str]) -> bool:
+    token = _safe_text(token)
+    if not token:
+        return False
+    compact = re.sub(r"\s+", "", token)
+    if compact in GENERIC_DONG_BLOCKLIST:
+        return True
+    if compact.endswith("이동") and compact in GENERIC_DONG_BLOCKLIST:
+        return True
+    return False
+
+
+def _extract_point_location_from_message(message: str) -> tuple[Optional[LocationFilter], List[str]]:
+    logs: List[str] = []
+    text = (message or "").strip()
+    if not text:
+        return None, logs
+
+    try:
+        point_filter, point_logs = extract_location_from_query(text)
+    except Exception as e:
+        logs.append(f"⚠️ message point 위치 파싱 실패: {e}")
+        return None, logs
+
+    if point_logs:
+        logs.extend(point_logs)
 
     if point_filter and getattr(point_filter, "kind", None) == "point":
         logs.append(
@@ -817,6 +889,19 @@ def _extract_keyword_menu_list(keyword_dict: Dict[str, Any]) -> tuple[List[str],
 
 def _infer_query_type(message: str, menu_keywords: Sequence[str]) -> str:
     text = (message or "").strip()
+    compact = text.replace(" ", "").lower()
+
+    # 베이커리 관련 토큰이 있으면 off_topic 아님
+    has_bakery = any(token in text for token in BAKERY_HINTS)
+
+    if not has_bakery:
+        # off_topic 패턴 감지
+        if any(token in text for token in OFF_TOPIC_HINTS):
+            return "off_topic"
+        # 메뉴 키워드도 없고, 베이커리 관련 단어도 없고, 5자 이하 짧은 질문
+        if len(compact) <= 5 and not menu_keywords:
+            return "off_topic"
+
     if any(token in text for token in KNOWLEDGE_HINTS) and not _contains_recommendation_words(text):
         return "knowledge"
     return "recommendation"

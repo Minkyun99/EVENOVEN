@@ -111,7 +111,9 @@ public class ChatSessionService {
                 sessionId,
                 message,
                 aiResponse.answer(),
-                List.of(),
+                aiResponse.recommendedBakeries() != null ? aiResponse.recommendedBakeries() : List.of(),
+                aiResponse.dailySchedules() != null ? aiResponse.dailySchedules() : List.of(),
+                aiResponse.tripDays() != null ? aiResponse.tripDays() : 1,
                 LocalDateTime.now()
         );
     }
