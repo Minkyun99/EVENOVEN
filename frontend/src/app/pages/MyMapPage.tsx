@@ -189,6 +189,8 @@ export default function MyMapPage() {
 
     // 검색 결과 빵집들을 담을 상태 추가
     const [searchedBakeries, setSearchedBakeries] = useState<Bakery[]>([]);
+    const [serverTotalPages, setServerTotalPages] = useState(1);
+    const [serverTotalElements, setServerTotalElements] = useState(0);
 
     useEffect(() => {
         if (isOtherUser) return;
@@ -220,17 +222,34 @@ export default function MyMapPage() {
 
     const { handlePointerDown, dragState } = useDragReorder(orderedBakeries, setOrderedBakeries, bakeryListRef);
 
-    useEffect(() => {
-        const loadInitialRoutes = async () => {
-            try {
-                const routes = await getMyRoutes();
-                setAllRoutes(routes);
-            } catch (err) {
-                console.error("루트 불러오기 실패:", err);
+    const fetchRoutesPage = async (page: number) => {
+        try {
+            if (isOtherUser && viewedUser?.userId) {
+                const response = await getUserRoutes(
+                    viewedUser.userId,
+                    page - 1,
+                    ROUTES_PER_PAGE
+                );
+                setAllRoutes(response.items);
+                setServerTotalPages(response.totalPages || 1);
+                setServerTotalElements(response.totalElements || 0);
+            } else {
+                const response = await getMyRoutes(page - 1, ROUTES_PER_PAGE);
+                setAllRoutes(response.items);
+                setServerTotalPages(response.totalPages || 1);
+                setServerTotalElements(response.totalElements || 0);
             }
-        };
-        loadInitialRoutes();
-    }, []);
+        } catch (err) {
+            console.error("루트 불러오기 실패:", err);
+            setAllRoutes([]);
+            setServerTotalPages(1);
+            setServerTotalElements(0);
+        }
+    };
+
+    useEffect(() => {
+        void fetchRoutesPage(currentPage);
+    }, [currentPage, isOtherUser, viewedUser?.userId]);
 
     const lastRouteId = useRef<number | string | null>(null);
     useEffect(() => {
@@ -355,8 +374,10 @@ export default function MyMapPage() {
             setSearchSubmitted(false);
             setCurrentPage(1);
             try {
-                const routes = await getMyRoutes();
-                setAllRoutes(routes);
+                const response = await getMyRoutes(0, ROUTES_PER_PAGE);
+                setAllRoutes(response.items);
+                setServerTotalPages(response.totalPages || 1);
+                setServerTotalElements(response.totalElements || 0);
             } catch (err) {
                 console.error("내 루트 조회 실패:", err);
             }
@@ -372,27 +393,56 @@ export default function MyMapPage() {
 
         try {
             if (targetUser.userId !== user?.userId) {
-                const routes = await getUserRoutes(targetUser.userId);
-                setAllRoutes(routes);
+                const response = await getUserRoutes(targetUser.userId, 0, ROUTES_PER_PAGE);
+                setAllRoutes(response.items);
+                setServerTotalPages(response.totalPages || 1);
+                setServerTotalElements(response.totalElements || 0);
             } else {
-                const routes = await getMyRoutes();
-                setAllRoutes(routes);
+                const response = await getMyRoutes(0, ROUTES_PER_PAGE);
+                setAllRoutes(response.items);
+                setServerTotalPages(response.totalPages || 1);
+                setServerTotalElements(response.totalElements || 0);
             }
         } catch (err) {
             console.error("유저 루트 조회 실패:", err);
             setAllRoutes([]);
+            setServerTotalPages(1);
+            setServerTotalElements(0);
         }
     };
 
     const toggleVisibility = async (routeId: number | string) => {
         if (isOtherUser) return;
-        const target = allRoutes.find(r => r.id === routeId);
+
+        const target = allRoutes.find((r) => String(r.id) === String(routeId));
         if (!target) return;
 
         try {
-            await updateRoute(routeId, { isPublic: !target.isPublic });
-            const updated = allRoutes.map(r => r.id === routeId ? { ...r, isPublic: !r.isPublic } : r);
+            const bakeryIds = target.bakeries
+                .map((b) => b.id)
+                .filter(Boolean);
+
+            await updateRoute(routeId, {
+                title: target.title,
+                isPublic: !target.isPublic,
+                bakeryIds,
+            });
+
+            const updated = allRoutes.map((r) =>
+                String(r.id) === String(routeId)
+                    ? { ...r, isPublic: !r.isPublic }
+                    : r
+            );
+
             setAllRoutes(updated);
+
+            // 상세 화면 열려있는 루트도 같이 동기화
+            if (selectedRoute && String(selectedRoute.id) === String(routeId)) {
+                setSelectedRoute({
+                    ...selectedRoute,
+                    isPublic: !target.isPublic,
+                });
+            }
         } catch (err) {
             console.error("루트 공개 여부 변경 실패:", err);
             alert("변경에 실패했습니다.");
@@ -495,8 +545,8 @@ export default function MyMapPage() {
     };
 
     // 페이지네이션 계산
-    const totalPages = Math.ceil(activeRoutes.length / ROUTES_PER_PAGE);
-    const pagedRoutes = activeRoutes.slice((currentPage - 1) * ROUTES_PER_PAGE, currentPage * ROUTES_PER_PAGE);
+    const totalPages = serverTotalPages;
+    const pagedRoutes = activeRoutes;
 
     return (
         <div className="min-h-screen bg-transparent flex flex-col">
@@ -606,7 +656,7 @@ export default function MyMapPage() {
                                                     onClick={(e) => { e.stopPropagation(); navigate("/profile"); }}
                                                 >
                                                     <div className="text-xs font-bold text-primary mb-1">내 루트</div>
-                                                    <div className="text-xl font-black text-primary">{activeRoutes.length}</div>
+                                                    <div className="text-xl font-black text-primary">{serverTotalElements}</div>
                                                 </div>
                                             </div>
                                         )}
@@ -627,7 +677,7 @@ export default function MyMapPage() {
                                 </div> */}
 
                                 {/* ── From OVUNI 스타일 루트 목록 ── */}
-                                {activeRoutes.length === 0 ? (
+                                {serverTotalElements === 0 ? (
                                     <div className="text-center py-20 opacity-40">
                                         <p>{isOtherUser ? "공개된 루트가 없습니다." : "저장된 루트가 없습니다."}</p>
                                     </div>
