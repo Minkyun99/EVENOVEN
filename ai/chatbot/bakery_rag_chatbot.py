@@ -3,7 +3,8 @@ import logging
 import os
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from pgvector_config import PGVectorConfig
 from pgvector_store import PGVectorStore
@@ -19,7 +20,9 @@ from location_module import (
     annotate_admin_areas,
     extract_location_from_query,
     filter_bakeries_by_location,
+    filter_bakeries_by_location_with_auto_expand,
     detect_transport_mode,
+    haversine,
     find_nearest_subway_station,
     build_kakao_place_url,
     build_kakao_route_url,
@@ -50,9 +53,43 @@ from visit_scheduler_module import schedule_bakery_visits
 
 logger = logging.getLogger("evenoven.ai.bakery_rag_chatbot")
 
-DEFAULT_BASE_KEYWORDS_PATH = (
-    r"C:\Users\SSAFY\Desktop\특화pjt\evenoven\keyword_model_server\artifacts\keywords\base_keywords.json"
-)
+# base_keywords.json / alias_keywords.json 은 이 파일과 같은 디렉터리에 있다.
+_THIS_DIR = Path(__file__).resolve().parent
+DEFAULT_BASE_KEYWORDS_PATH = str(_THIS_DIR / "base_keywords.json")
+DEFAULT_ALIAS_KEYWORDS_PATH = str(_THIS_DIR / "alias_keywords.json")
+
+
+def _load_alias_reverse_map(alias_path: str) -> Dict[str, str]:
+    """
+    alias_keywords.json을 읽어 {alias → canonical} 역방향 매핑을 반환한다.
+    예) "바삭" → "바삭한", "크루아상" → "크로와상"
+
+    구조:
+      { "category": { "canonical": ["alias1", "alias2", ...], ... }, ... }
+    """
+    result: Dict[str, str] = {}
+    if not alias_path or not os.path.exists(alias_path):
+        return result
+    try:
+        with open(alias_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return result
+        for _cat, mapping in data.items():
+            if not isinstance(mapping, dict):
+                continue
+            for canonical, aliases in mapping.items():
+                canonical = str(canonical).strip()
+                if not canonical:
+                    continue
+                if isinstance(aliases, list):
+                    for alias in aliases:
+                        alias = str(alias).strip()
+                        if alias:
+                            result[alias] = canonical
+    except Exception as e:
+        logger.warning("alias_keywords 로드 실패: %s", e)
+    return result
 
 GENERIC_NON_MENU_TOKENS = {
     "추천", "추천해줘", "추천해주세요", "추천해 주세요",
@@ -79,6 +116,10 @@ class BakeryExpertRAG:
             or os.getenv("BASE_KEYWORDS_PATH")
             or DEFAULT_BASE_KEYWORDS_PATH
         )
+        self.alias_keywords_path = (
+            os.getenv("ALIAS_KEYWORDS_PATH")
+            or DEFAULT_ALIAS_KEYWORDS_PATH
+        )
 
         self.vectordb_path = vectordb_path
         self.collection_name = collection_name
@@ -103,7 +144,24 @@ class BakeryExpertRAG:
         }
 
         self.base_keywords: Dict[str, List[str]] = self._load_base_keywords_from_file()
-        self.menu_keywords_set = set(self.base_keywords.get("menu", []))
+        # alias_keywords.json: {alias → canonical} 역방향 매핑
+        self.alias_reverse_map: Dict[str, str] = _load_alias_reverse_map(self.alias_keywords_path)
+        # menu_keywords_set: all_keywords 전체 + alias 원문도 포함
+        # 이렇게 해야 "바삭", "크루아상" 같은 alias 표현도 매칭된다.
+        base_kws: Set[str] = set(
+            self.base_keywords.get("all_keywords", [])
+            or [
+                kw
+                for cat in ["menu", "taste", "texture", "topping", "store"]
+                for kw in self.base_keywords.get(cat, [])
+            ]
+        )
+        alias_kws: Set[str] = set(self.alias_reverse_map.keys())
+        self.menu_keywords_set: Set[str] = base_kws | alias_kws
+        logger.info(
+            "키워드 로드 완료: base=%d, alias=%d, total=%d",
+            len(base_kws), len(alias_kws), len(self.menu_keywords_set),
+        )
 
         self.vector_store = PGVectorStore(self.pgvector_config)
         self._embedding_client = self._build_optional_embedding_client()
@@ -148,6 +206,7 @@ class BakeryExpertRAG:
             message=message,
             keyword=keyword,
             menu_keywords_set=self.menu_keywords_set,
+            alias_reverse_map=self.alias_reverse_map,
         )
 
         logger.info(
@@ -201,6 +260,9 @@ class BakeryExpertRAG:
             compact = kw.replace(" ", "")
             if compact in generic_compacts:
                 continue
+            # alias가 들어오면 canonical로 정규화
+            # 예) "바삭" → "바삭한", "크루아상" → "크로와상"
+            kw = self.alias_reverse_map.get(kw, kw)
             if kw not in self.menu_keywords_set:
                 continue
             if kw in seen:
@@ -232,15 +294,24 @@ class BakeryExpertRAG:
     def _build_location_hint_phrases(self, loc_filter: Optional[LocationFilter]) -> List[str]:
         if loc_filter is None:
             return []
+
         city = str(getattr(loc_filter, "city", "") or "").strip()
         district = str(getattr(loc_filter, "district", "") or "").strip()
+        name = str(getattr(loc_filter, "name", "") or "").strip()
+        kind = str(getattr(loc_filter, "kind", "") or "").strip().lower()
+
         phrases: List[str] = []
+
         if city and district:
             phrases.append(f"{city} {district}")
         elif city:
             phrases.append(city)
         elif district:
             phrases.append(district)
+
+        if kind == "point" and name:
+            phrases.insert(0, name)
+
         out: List[str] = []
         seen = set()
         for p in phrases:
@@ -334,35 +405,149 @@ class BakeryExpertRAG:
                 score += min(ratio, 1.0) * 8.0
         return score, total_pos_count, max_ratio, matched_count
 
-    def _prefilter_candidates_by_menu_keywords(self, candidates: List[Dict[str, Any]], menu_keywords: List[str], logs: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-        """
-        메뉴 키워드 기반 소프트 사전 필터.
-        keyword_stats 매칭 점수가 있는 빵집을 상위에 배치하되,
-        매칭이 없어도 벡터 검색 결과(위치 기반)이므로 전부 유지한다.
-        → 위치 필터 이후 후보가 너무 적어지는 것을 방지.
-        """
+    def _prefilter_candidates_by_menu_keywords(
+        self,
+        candidates: List[Dict[str, Any]],
+        menu_keywords: List[str],
+        logs: Optional[List[str]] = None,
+        *,
+        strict: bool = True,
+    ) -> List[Dict[str, Any]]:
         if not candidates or not menu_keywords:
             return candidates
 
         scored = []
         for bakery in candidates:
-            score, total_pos_count, max_ratio, matched_count = self._extract_candidate_menu_signal(bakery, menu_keywords)
+            score, total_pos_count, max_ratio, matched_count = self._extract_candidate_menu_signal(
+                bakery, menu_keywords
+            )
             scored.append((score, total_pos_count, max_ratio, matched_count, bakery))
 
-        # 점수 있는 것을 앞에, 없는 것을 뒤에 배치 (탈락시키지 않음)
         strong = [row for row in scored if row[0] > 0 or row[1] > 0 or row[2] > 0 or row[3] > 0]
-        weak   = [row for row in scored if row[0] <= 0 and row[1] <= 0 and row[2] <= 0 and row[3] <= 0]
+        weak = [row for row in scored if row[0] <= 0 and row[1] <= 0 and row[2] <= 0 and row[3] <= 0]
 
         strong.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
 
-        # strong 결과를 앞에 두고, weak(keyword_stats 없는 빵집)를 뒤에 유지
-        result = [row[4] for row in strong] + [row[4] for row in weak]
+        if strict:
+            if strong:
+                result = [row[4] for row in strong]
+                if logs is not None:
+                    logs.append(
+                        f"🍞 메뉴 하드 필터 적용: 총 {len(candidates)}개 → {len(result)}개 유지 "
+                        f"(weak={len(weak)} 제거)"
+                    )
+                return result
 
+            if logs is not None:
+                logs.append(
+                    f"⚠️ 메뉴 키워드 일치 후보가 없어 전체 후보를 fallback으로 유지합니다. "
+                    f"(총 {len(candidates)}개)"
+                )
+            return candidates
+
+        result = [row[4] for row in strong] + [row[4] for row in weak]
         if logs is not None:
             logs.append(
                 f"🍞 keyword_stats 기반 정렬: 총 {len(candidates)}개 "
                 f"(strong={len(strong)}, weak={len(weak)})"
             )
+        return result
+
+    def _should_expand_location_filter(
+        self,
+        *,
+        loc_filter: Optional[LocationFilter],
+        transport_mode: Any,
+        original_query: str,
+        current_count: int,
+        needed_count: int,
+    ) -> bool:
+        if loc_filter is None:
+            return False
+
+        kind = str(getattr(loc_filter, "kind", "") or "").lower()
+        query_text = str(original_query or "")
+        transport_text = str(getattr(transport_mode, "value", transport_mode) or "").lower()
+
+        near_tokens = ("근처", "주변", "인근", "부근", "역", "출구")
+        has_near_constraint = any(token in query_text for token in near_tokens)
+        is_walk = transport_text in {"walk", "도보"}
+
+        if current_count >= needed_count:
+            return False
+        if kind == "district":
+            if current_count > 0:
+                return False
+            if is_walk or has_near_constraint:
+                return False
+        if kind == "point":
+            if has_near_constraint or is_walk:
+                return current_count <= 0
+        if kind == "dong":
+            if current_count > 0 and (is_walk or has_near_constraint):
+                return False
+        return True
+
+    def _build_schedule_fallback_from_candidates(
+        self,
+        candidates: List[Dict[str, Any]],
+        dt_constraint: DateTimeConstraint,
+        *,
+        per_day: int,
+        trip_days: int,
+        base_travel_minutes: int = 18,
+    ) -> List[Dict[str, Any]]:
+        if not candidates:
+            return []
+
+        trip_dates: List[str] = []
+        try:
+            from visit_scheduler_module import infer_trip_dates
+            trip_dates = [d.isoformat() for d in infer_trip_dates(dt_constraint)]
+        except Exception:
+            trip_dates = []
+
+        total_limit = min(len(candidates), max(1, per_day * max(1, trip_days)))
+        result: List[Dict[str, Any]] = []
+
+        current_day = 1
+        current_time_min = 10 * 60
+        count_in_day = 0
+
+        for idx, bakery in enumerate(candidates[:total_limit], start=1):
+            if count_in_day >= per_day:
+                current_day += 1
+                if current_day > trip_days:
+                    break
+                current_time_min = 10 * 60
+                count_in_day = 0
+
+            travel_min = self._safe_int(round(self._safe_float(bakery.get("_route_travel_min"), 0.0)), base_travel_minutes)
+            if travel_min <= 0:
+                travel_min = base_travel_minutes
+
+            arrival_min = current_time_min + travel_min
+            stay_min = self.avg_purchase_minutes
+            depart_min = arrival_min + stay_min
+
+            item = dict(bakery)
+            item["_trip_day_index"] = current_day
+            if current_day - 1 < len(trip_dates):
+                item["_visit_date"] = trip_dates[current_day - 1]
+            item["_arrival_time_min"] = arrival_min
+            item["_stay_min"] = stay_min
+            item["_depart_time_min"] = depart_min
+            item["_expected_wait_min"] = self._safe_int(item.get("_expected_wait_min"), 0)
+            item["_wait_open_min"] = 0
+            item["_schedule_fallback"] = True
+            item["_schedule_fallback_reason"] = "route_or_rank_fallback"
+            if item.get("_route_order") is None:
+                item["_route_order"] = idx
+            result.append(item)
+
+            current_time_min = depart_min + 10
+            count_in_day += 1
+
         return result
 
     # =========================================================
@@ -430,6 +615,7 @@ class BakeryExpertRAG:
             "texture": [],
             "topping": [],
             "store": [],
+            "all_keywords": [],
         }
 
         path = self.base_keywords_path
@@ -445,12 +631,23 @@ class BakeryExpertRAG:
                 return default
 
             result: Dict[str, List[str]] = {}
-            for key in ["menu", "taste", "texture", "topping", "store"]:
+            for key in ["menu", "taste", "texture", "topping", "store", "all_keywords"]:
                 value = data.get(key) or []
                 if isinstance(value, list):
                     result[key] = [str(x).strip() for x in value if str(x).strip()]
                 else:
                     result[key] = []
+
+            # all_keywords가 없으면 각 카테고리를 합쳐서 생성
+            if not result.get("all_keywords"):
+                merged = []
+                seen = set()
+                for cat in ["menu", "taste", "texture", "topping", "store"]:
+                    for kw in result.get(cat, []):
+                        if kw not in seen:
+                            merged.append(kw)
+                            seen.add(kw)
+                result["all_keywords"] = merged
 
             return result
         except Exception:
@@ -459,8 +656,20 @@ class BakeryExpertRAG:
 
     def reload_base_keywords_from_source(self) -> int:
         self.base_keywords = self._load_base_keywords_from_file()
-        self.menu_keywords_set = set(self.base_keywords.get("menu", []))
-        return sum(len(v) for v in self.base_keywords.values())
+        self.alias_reverse_map = _load_alias_reverse_map(self.alias_keywords_path)
+        base_kws: Set[str] = set(
+            self.base_keywords.get("all_keywords", [])
+            or [
+                kw
+                for cat in ["menu", "taste", "texture", "topping", "store"]
+                for kw in self.base_keywords.get(cat, [])
+            ]
+        )
+        alias_kws: Set[str] = set(self.alias_reverse_map.keys())
+        self.menu_keywords_set = base_kws | alias_kws
+        total = len(self.menu_keywords_set)
+        logger.info("키워드 재로드 완료: total=%d", total)
+        return total
 
     def _build_runtime_indexes(self, bakeries: List[Dict[str, Any]]) -> None:
         annotate_admin_areas(bakeries, debug=False)
@@ -1702,7 +1911,9 @@ class BakeryExpertRAG:
             retrieved_candidates,
             menu_keywords,
             logs,
+            strict=bool(menu_keywords),
         )
+        logs.append(f"🍞 메뉴 사전 필터 후 후보 수: {len(prefiltered_candidates)}개")
 
         available_candidates: List[Dict[str, Any]] = []
         availability_error_count = 0
@@ -1710,12 +1921,44 @@ class BakeryExpertRAG:
 
         for expand_step in range(3):
             expanded_filter = self._expand_loc_filter(loc_filter, step=expand_step)
-            used_loc_filter = expanded_filter
+            effective_loc_filter = expanded_filter or LocationFilter(kind="none")
+            used_loc_filter = effective_loc_filter
 
-            filtered_candidates = filter_bakeries_by_location(
-                bakeries=prefiltered_candidates,
-                loc_filter=expanded_filter or LocationFilter(kind="none"),
+            if getattr(effective_loc_filter, "kind", None) == "point":
+                filtered_candidates, auto_expanded_filter, expand_logs = (
+                    filter_bakeries_by_location_with_auto_expand(
+                        bakeries=prefiltered_candidates,
+                        loc_filter=effective_loc_filter,
+                        min_results=2,
+                        max_radius_km=2.4,
+                        debug=True,
+                    )
+                )
+
+                for line in expand_logs:
+                    logs.append(line)
+
+                if getattr(auto_expanded_filter, "radius_km", None) != getattr(effective_loc_filter, "radius_km", None):
+                    logs.append(
+                        f"📍 point 반경 자동 확장: "
+                        f"{getattr(effective_loc_filter, 'radius_km', None)}km -> "
+                        f"{getattr(auto_expanded_filter, 'radius_km', None)}km"
+                    )
+
+                effective_loc_filter = auto_expanded_filter
+                used_loc_filter = auto_expanded_filter
+            else:
+                filtered_candidates = filter_bakeries_by_location(
+                    bakeries=prefiltered_candidates,
+                    loc_filter=effective_loc_filter,
+                )
+
+            logs.append(
+                f"📍 위치 필터 적용 후: {len(filtered_candidates)}개 "
+                f"(kind={getattr(effective_loc_filter, 'kind', None)}, "
+                f"radius_km={getattr(effective_loc_filter, 'radius_km', None)})"
             )
+
             if expand_step == 0:
                 logs.append(f"📍 위치 필터 적용 후: {len(filtered_candidates)}개")
             else:
@@ -1725,6 +1968,7 @@ class BakeryExpertRAG:
 
             step_available: List[Dict[str, Any]] = []
             step_error = 0
+
             for bakery in filtered_candidates:
                 try:
                     if is_available_in_period(
@@ -1736,10 +1980,15 @@ class BakeryExpertRAG:
                 except Exception:
                     step_error += 1
                     step_available.append(bakery)
+
             availability_error_count += step_error
 
-            existing_ids = {str(b.get("bakery_id") or b.get("id") or b.get("name") or id(b)).strip() for b in available_candidates}
+            existing_ids = {
+                str(b.get("bakery_id") or b.get("id") or b.get("name") or id(b)).strip()
+                for b in available_candidates
+            }
             existing_names = {str(b.get("name") or "").strip() for b in available_candidates}
+
             for b in step_available:
                 uid = str(b.get("bakery_id") or b.get("id") or b.get("name") or id(b)).strip()
                 nm = str(b.get("name") or "").strip()
@@ -1753,21 +2002,41 @@ class BakeryExpertRAG:
                 if expand_step > 0:
                     logs.append(f"✅ 위치 확장으로 후보 확보: {len(available_candidates)}개")
                 break
-            elif expand_step < 2:
-                logs.append(f"⚠️ 후보 {len(available_candidates)}개 < 필요 {min_needed}개 → 반경 확장")
+
+            if expand_step < 2:
+                should_expand = self._should_expand_location_filter(
+                    loc_filter=effective_loc_filter,
+                    transport_mode=transport_mode,
+                    original_query=message,
+                    current_count=len(available_candidates),
+                    needed_count=min_needed,
+                )
+                if should_expand:
+                    logs.append(f"⚠️ 후보 {len(available_candidates)}개 < 필요 {min_needed}개 → 반경 확장")
+                else:
+                    logs.append(
+                        f"🛑 위치 범위 유지: 후보 {len(available_candidates)}개 / 필요 {min_needed}개 "
+                        f"(근처·도보·행정구역 요청은 city 확장 생략)"
+                    )
+                    break
+
+        loc_filter = used_loc_filter
 
         logs.append(f"🕒 영업 가능 매장: {len(available_candidates)}개")
-        logger.info("[AfterAvailabilityFilter] count=%d | availability_error_count=%d", len(available_candidates), availability_error_count)
+        logger.info(
+            "[AfterAvailabilityFilter] count=%d | availability_error_count=%d",
+            len(available_candidates),
+            availability_error_count,
+        )
 
-        user_lat, user_lon = self._resolve_route_start_point(used_loc_filter or loc_filter)
-        # trip_days에 비례해 충분한 후보를 랭킹에 올림 (당일=20, 1박2일=25, 2박3일=30)
+        user_lat, user_lon = self._resolve_route_start_point(loc_filter)
         rank_top_k = min(50, max(20, trip_days_needed * per_day + 10))
 
         rank_result = rank_bakeries(
             user_query=effective_query,
             candidates=available_candidates,
             menu_keywords=menu_keywords,
-            loc_filter=used_loc_filter or loc_filter or LocationFilter(kind="none"),
+            loc_filter=loc_filter or LocationFilter(kind="none"),
             user_lat=user_lat,
             user_lon=user_lon,
             transport_mode=transport_mode,
@@ -1782,10 +2051,12 @@ class BakeryExpertRAG:
         else:
             ranked_list = rank_result
 
+        if not ranked_list and len(available_candidates) == 1:
+            ranked_list = [(available_candidates[0], 0.0)]
+            logs.append("⚠️ 랭킹 결과가 0건이라 단일 후보를 fallback으로 유지합니다.")
+
         if self.llm_client is not None and ranked_list:
-            # trip_days에 맞게 리랭킹 후보 수 조정
-            # 당일=8, 다일정=trip_days*per_day 만큼 유지
-            rerank_max = (trip_days_needed * per_day) if trip_days_needed > 1 else 8
+            rerank_max = max(trip_days_needed * per_day, per_day + 4)
             ranked_list = self._rerank_with_llm(
                 effective_query,
                 ranked_list,
@@ -1796,10 +2067,11 @@ class BakeryExpertRAG:
             ranked_bakeries_only = [bakery for bakery, _score in ranked_list]
         else:
             ranked_bakeries_only = [b for b in ranked_list if isinstance(b, dict)]
+
         ranked_bakeries_only = self._dedup_candidates(ranked_bakeries_only)
         logs.append(f"🏅 랭킹 후 후보 수 (중복제거): {len(ranked_bakeries_only)}개")
         logger.info("[AfterRank] count=%d", len(ranked_bakeries_only))
-        
+
         route_planned_bakeries: List[Dict[str, Any]] = list(ranked_bakeries_only)
 
         if route_planned_bakeries:
@@ -1827,31 +2099,34 @@ class BakeryExpertRAG:
         logs.append(f"🗓️ 방문 스케줄링 후 후보 수: {len(scheduled_bakeries)}개")
         logger.info("[AfterVisitSchedule] count=%d", len(scheduled_bakeries))
 
-        if route_planned_bakeries and not scheduled_bakeries:
-            logs.append("⚠️ 스케줄링 결과가 0건이라 경로 최적화 결과를 fallback으로 사용합니다.")
-            logger.warning(
-                "[ScheduleFallback] route_count=%d schedule_count=%d query=%s",
-                len(route_planned_bakeries),
-                len(scheduled_bakeries),
-                effective_query,
+        if route_planned_bakeries and len(scheduled_bakeries) < min(len(route_planned_bakeries), min_needed):
+            fallback_seed = self._dedup_candidates(list(route_planned_bakeries) + list(ranked_bakeries_only))
+            fallback_scheduled = self._build_schedule_fallback_from_candidates(
+                fallback_seed,
+                dt_constraint,
+                per_day=per_day,
+                trip_days=trip_days_needed,
             )
-            # fallback 시: _stay_min / _trip_day_index / _visit_date 보장
-            trip_dates_fb = []
-            try:
-                from visit_scheduler_module import infer_trip_dates
-                trip_dates_fb = infer_trip_dates(dt_constraint)
-            except Exception:
-                pass
+            if len(fallback_scheduled) > len(scheduled_bakeries):
+                if scheduled_bakeries:
+                    logs.append(
+                        f"⚠️ 스케줄러 결과가 부족하여 fallback 일정으로 보강합니다: "
+                        f"{len(scheduled_bakeries)}개 → {len(fallback_scheduled)}개"
+                    )
+                else:
+                    logs.append("⚠️ 스케줄링 결과가 0건이라 route/rank 기반 fallback 일정으로 대체합니다.")
+                logger.warning(
+                    "[ScheduleFallback] route_count=%d schedule_count=%d fallback_count=%d query=%s",
+                    len(route_planned_bakeries),
+                    len(scheduled_bakeries),
+                    len(fallback_scheduled),
+                    effective_query,
+                )
+                scheduled_bakeries = fallback_scheduled
 
-            per_day_fb = 5 if trip_days_needed > 1 else 8
-            for fb_idx, fb_bakery in enumerate(route_planned_bakeries):
-                if not fb_bakery.get("_stay_min"):
-                    fb_bakery["_stay_min"] = self.avg_purchase_minutes
-                if fb_bakery.get("_trip_day_index") is None:
-                    day_idx_fb = (fb_idx // per_day_fb) + 1
-                    fb_bakery["_trip_day_index"] = day_idx_fb
-                    if trip_dates_fb and day_idx_fb <= len(trip_dates_fb):
-                        fb_bakery["_visit_date"] = trip_dates_fb[day_idx_fb - 1].isoformat()
+        if scheduled_bakeries:
+            ranked_bakeries_only = scheduled_bakeries
+        elif route_planned_bakeries:
             ranked_bakeries_only = route_planned_bakeries
         else:
             ranked_bakeries_only = scheduled_bakeries
@@ -1907,7 +2182,6 @@ class BakeryExpertRAG:
             "dailySchedules": daily_schedules,
             "tripDays": len(daily_schedules) if daily_schedules else 1,
         }
-
     def _format_route_header(self, transport_mode: TransportMode) -> str:
         if transport_mode == TransportMode.SUBWAY:
             return "지하철 기준으로 동선을 한 방향에 가깝게 정리했습니다."

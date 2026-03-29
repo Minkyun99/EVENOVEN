@@ -631,10 +631,29 @@ def rank_bakeries(
         if menu_count > max_menu_count:
             max_menu_count = menu_count
 
+
     logs.append(
         f"📊 메뉴 포커스 여부: {has_menu_focus}, 최대 메뉴 언급 수: {max_menu_count}, 전처리 후보 수: {len(precomputed)}"
     )
 
+    if has_menu_focus:
+        before_menu_filter = len(precomputed)
+        menu_matched = [
+            row for row in precomputed
+            if row["menu_count"] > 0
+            or row["menu_ratio"] > 0
+            or row["menu_match_cnt"] > 0
+        ]
+
+        if menu_matched:
+            precomputed = menu_matched
+            logs.append(
+                f"🍞 메뉴 2차 하드 필터 적용: {before_menu_filter} → {len(precomputed)}개"
+            )
+        else:
+            logs.append(
+                "⚠️ 메뉴 키워드와 직접 매칭되는 후보가 없어 메뉴 2차 하드 필터는 생략합니다."
+            )
     with_business_hours = [row for row in precomputed if row["has_business_hours"]]
     if with_business_hours:
         logs.append(f"🕒 businessHours 보유 매장만 추천 대상으로 유지: {len(precomputed)} → {len(with_business_hours)}개")
