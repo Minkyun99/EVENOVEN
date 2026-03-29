@@ -260,6 +260,46 @@ def _extract_keyword_details(raw: Dict[str, Any]) -> Dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _extract_review_keywords(value: Any) -> list:
+    """
+    review_keywords를 [{keyword, count}, ...] 형태로 정규화.
+
+    value는 다음 중 하나:
+    - BQ JSON_EXTRACT 결과 (문자열): '[{"keyword":"빵이 맛있어요","count":500},...]'
+    - 이미 파싱된 list: [{"keyword":..., "count":...}, ...]
+    - None / 빈 문자열
+    """
+    if value is None:
+        return []
+
+    # 문자열이면 JSON 파싱
+    if isinstance(value, str):
+        value = value.strip()
+        if not value or not value.startswith("["):
+            return []
+        try:
+            value = json.loads(value)
+        except Exception:
+            return []
+
+    if not isinstance(value, list):
+        return []
+
+    result = []
+    for item in value:
+        if not isinstance(item, dict) or "keyword" not in item:
+            continue
+        kw = _safe_str(item.get("keyword", "")).strip('"\'')
+        if not kw:
+            continue
+        try:
+            cnt = int(float(item.get("count") or 0))
+        except Exception:
+            cnt = 0
+        result.append({"keyword": kw, "count": cnt})
+    return result
+
+
 def _extract_rating(row: Dict[str, Any], raw: Dict[str, Any]) -> Optional[float]:
     float_rate = row.get("float_rate")
     if float_rate not in (None, "", "None"):
@@ -296,6 +336,77 @@ def _dedupe_keep_order(items: List[str]) -> List[str]:
         result.append(key)
     return result
 
+
+
+# =========================================================
+# view_for_vector 직접 조회 (review_keywords 포함)
+# =========================================================
+
+def fetch_view_for_vector_rows(
+    client: bigquery.Client,
+    project_id: str,
+    dataset: str,
+    view_name: str = "view_for_vector",
+) -> List[Dict[str, Any]]:
+    """
+    view_for_vector를 직접 조회해서 review_keywords를 포함한 전체 데이터를 가져온다.
+
+    view_for_vector는:
+    - latest_pg_sync(pg_sync_ 배치)에서 기본 정보 + keywords/keyword_details
+    - latest_batch(최신 일반 배치)에서 review_keywords (LEFT JOIN)
+    """
+    query = f"""
+    SELECT *
+    FROM `{project_id}.{dataset}.{view_name}`
+    """
+
+    try:
+        rows = client.query(query).result()
+    except Exception:
+        logger.exception("fetch_view_for_vector_rows failed | view=%s.%s.%s", project_id, dataset, view_name)
+        return []
+
+    final_data: List[Dict[str, Any]] = []
+    for row in rows:
+        row_dict = dict(row.items())
+
+        raw = safe_json_loads(row_dict.get("raw_data"))
+        keywords = _extract_keywords_from_raw(raw)
+        keyword_details = _extract_keyword_details(raw)
+
+        # review_keywords: view에서 JSON_EXTRACT 결과(문자열)를 파싱
+        review_keywords = _extract_review_keywords(row_dict.get("review_keywords"))
+        rk_total = sum(rk.get("count") or 0 for rk in review_keywords)
+
+        final_data.append({
+            "bakery_id":      _safe_str(row_dict.get("id")),
+            "place_name":     _safe_str(row_dict.get("name")),
+            "batch_id":       _safe_str(row_dict.get("batch_id")),
+            "category":       _safe_str(row_dict.get("category")),
+            "district":       _safe_str(row_dict.get("district")),
+            "road_address":   _safe_str(row_dict.get("road_address")),
+            "jibun_address":  _safe_str(row_dict.get("jibun_address")),
+            "phone":          _safe_str(row_dict.get("phone")),
+            "slug":           _safe_str(row_dict.get("slug") or raw.get("slug")),
+            "latitude":       _safe_float(row_dict.get("latitude")),
+            "longitude":      _safe_float(row_dict.get("longitude")),
+            "float_rate":     row_dict.get("float_rate"),
+            "text_rate":      row_dict.get("text_rate"),
+            "snapped_at":     row_dict.get("snapped_at"),
+            "raw_data":       raw,
+            "keywords":       keywords,
+            "keyword_details": keyword_details,
+            # ── 핵심 필드 ──────────────────────────────────────────────────
+            "review_keywords": review_keywords,   # [{keyword, count}, ...]
+            "review_count":    rk_total,          # count 합계
+        })
+
+    logger.info(
+        "fetch_view_for_vector_rows completed | view=%s | rows=%s",
+        view_name,
+        len(final_data),
+    )
+    return final_data
 
 # =========================================================
 # Snapshot fetch
@@ -366,6 +477,13 @@ def fetch_bakery_snapshot_rows(
         keywords = _extract_keywords_from_raw(raw)
         keyword_details = _extract_keyword_details(raw)
 
+        # review_keywords: BQ JOIN 컬럼 우선, 없으면 raw_data에서 추출
+        rk_json = getattr(row, "review_keywords_json", None)
+        review_keywords = _extract_review_keywords(rk_json) or _extract_review_keywords(raw.get("review_keywords"))
+
+        # review_count: review_keywords count 합계 (인기도 계산 핵심)
+        rk_total = sum(int(rk.get("count") or 0) for rk in review_keywords if isinstance(rk, dict))
+
         final_data.append(
             {
                 "bakery_id": _safe_str(row.bakery_id),
@@ -385,6 +503,8 @@ def fetch_bakery_snapshot_rows(
                 "raw_data": raw,
                 "keywords": keywords,
                 "keyword_details": keyword_details,
+                "review_keywords": review_keywords,
+                "review_count": rk_total if rk_total > 0 else None,
             }
         )
 
@@ -469,6 +589,9 @@ def convert_row_to_vectordb_doc(
             "rating": rating,
             "keywords": keywords,
             "keyword_details": keyword_details,
+            # review_keywords: [{keyword, count}, ...] — 인기도 랭킹 핵심 필드
+            "review_keywords": row.get("review_keywords") or [],
+            "review_count": row.get("review_count") or 0,
             "snapped_at": str(row.get("snapped_at") or ""),
         },
     }
@@ -537,12 +660,26 @@ def sync_bakery_snapshot_to_vectordb(rag) -> SyncResult:
             skip_reason="latest pg_sync batch_id already loaded in pgvector; sync skipped",
         )
 
-    rows = fetch_bakery_snapshot_rows(
+    # view_for_vector 직접 조회 (review_keywords 포함)
+    bq_view = _env_str("BQ_VECTOR_VIEW", "view_for_vector")
+    rows = fetch_view_for_vector_rows(
         client=client,
         project_id=project_id,
         dataset=dataset,
-        batch_ids=[latest_batch_id],
+        view_name=bq_view,
     )
+
+    # view 조회 실패 시 기존 방식으로 fallback
+    if not rows:
+        logger.warning(
+            "fetch_view_for_vector_rows returned empty, falling back to fetch_bakery_snapshot_rows"
+        )
+        rows = fetch_bakery_snapshot_rows(
+            client=client,
+            project_id=project_id,
+            dataset=dataset,
+            batch_ids=[latest_batch_id],
+        )
 
     if not rows:
         return SyncResult(
@@ -552,7 +689,7 @@ def sync_bakery_snapshot_to_vectordb(rag) -> SyncResult:
             batch_id=latest_batch_id,
             collection_name=getattr(rag, "collection_name", "bakery_collection"),
             skipped=True,
-            skip_reason="해당 최신 pg_sync batch의 snapshot 조회 결과가 비어 있습니다.",
+            skip_reason="view_for_vector 및 snapshot 조회 결과가 모두 비어 있습니다.",
         )
 
     items: List[Dict[str, Any]] = [

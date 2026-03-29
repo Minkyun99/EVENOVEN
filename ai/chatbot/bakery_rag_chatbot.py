@@ -555,22 +555,42 @@ class BakeryExpertRAG:
     # =========================================================
 
     def _infer_query_type(self, query: str) -> str:
-        compact = (query or "").replace(" ", "")
+        compact = (query or "").replace(" ", "").lower()
+
+        # ── 빵/베이커리 관련 키워드 (있으면 off_topic 제외) ──────────────────
+        bakery_tokens = [
+            "빵", "베이커리", "케이크", "디저트", "소금빵", "크로와상",
+            "에그타르트", "마카롱", "타르트", "도넛", "쿠키", "스콘",
+            "바게트", "브리오슈", "뱅쇼", "까눌레", "휘낭시에", "마들렌",
+            "추천", "방문", "코스", "루트", "일정", "맛집",
+        ]
+
+        # ── 명백한 off_topic 키워드 (빵 무관 일상/개인 질문) ──────────────────
+        off_topic_tokens = [
+            "넌누구", "너는누구", "누구야", "누구니", "이름이뭐야", "이름이뭐",
+            "뭘할수있어", "뭘할수있니", "어떤ai", "어떤모델", "gpt", "claude",
+            "챗gpt", "chatgpt", "openai", "anthropic", "ai야", "로봇이야",
+            "날씨", "주식", "환율", "뉴스", "스포츠", "정치", "연예",
+            "게임추천", "영화추천", "노래추천", "책추천",
+            "오늘뭐해", "심심해", "안녕", "하이", "헬로", "ㅎㅇ",
+            "테스트", "test", "hello", "hi",
+        ]
+
+        # 빵 관련 토큰이 있으면 무조건 recommendation/knowledge 처리
+        if any(token in compact for token in bakery_tokens):
+            pass  # fall through to knowledge/recommendation check
+        else:
+            # 빵 관련 토큰이 없고 off_topic 토큰이 있으면 off_topic
+            if any(token in compact for token in off_topic_tokens):
+                return "off_topic"
+            # 빵 관련 토큰도 없고, 아주 짧은 질문 (5자 이하)이면서 추천 의도 없으면 off_topic
+            if len(compact) <= 5 and not any(kw in compact for kw in ["추천", "맛집", "어디", "빵집", "위치"]):
+                return "off_topic"
+
         knowledge_tokens = [
-            "무슨뜻",
-            "뜻",
-            "설명",
-            "차이",
-            "비교",
-            "유래",
-            "역사",
-            "정의",
-            "종류",
-            "어떻게만들",
-            "제법",
-            "레시피",
-            "왜",
-            "무엇",
+            "무슨뜻", "뜻", "설명", "차이", "비교", "유래",
+            "역사", "정의", "종류", "어떻게만들", "제법",
+            "레시피", "왜", "무엇",
         ]
         if any(token in compact for token in knowledge_tokens):
             return "knowledge"
@@ -679,6 +699,76 @@ class BakeryExpertRAG:
             if name:
                 seen_names.add(name)
             result.append(b)
+        return result
+
+    def _build_daily_schedules(
+        self,
+        recommended_bakeries: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """flat recommendedBakeries → 일자별 그룹 배열로 변환."""
+        if not recommended_bakeries:
+            return []
+        groups: Dict[int, Dict[str, Any]] = {}
+        for bakery in recommended_bakeries:
+            day = bakery.get("tripDayIndex")
+            if not isinstance(day, int) or day < 1:
+                day = 1
+            if day not in groups:
+                groups[day] = {"day": day, "date": bakery.get("visitDate"), "bakeries": []}
+            groups[day]["bakeries"].append(bakery)
+        result: List[Dict[str, Any]] = []
+        for day in sorted(groups.keys()):
+            group = groups[day]
+            bakeries = group["bakeries"]
+            bakeries.sort(key=lambda b: (b.get("routeOrder") or 999))
+            date_str = group.get("date") or ""
+            label = f"{day}일차"
+            if date_str:
+                try:
+                    from datetime import date as _date
+                    d = _date.fromisoformat(date_str)
+                    label = f"{day}일차 ({d.month}/{d.day})"
+                except Exception:
+                    label = f"{day}일차 ({date_str})"
+            total_travel = sum(
+                int((b.get("schedule") or {}).get("travelMinutes")
+                    or b.get("travelMinutesFromPrev") or b.get("_route_travel_min") or 0)
+                for b in bakeries
+            )
+            total_wait = sum(
+                int((b.get("schedule") or {}).get("waitingMinutes")
+                    or b.get("waitMinutes") or b.get("_expected_wait_min") or 0)
+                for b in bakeries
+            )
+            total_stay = sum(
+                int((b.get("schedule") or {}).get("stayMinutes")
+                    or b.get("stayMinutes") or b.get("_stay_min") or 0)
+                for b in bakeries
+            )
+            start_time = next(
+                ((b.get("schedule") or {}).get("arrivalTime") or b.get("arrivalTime")
+                 for b in bakeries
+                 if (b.get("schedule") or {}).get("arrivalTime") or b.get("arrivalTime")),
+                None,
+            )
+            end_time = next(
+                ((b.get("schedule") or {}).get("departureTime") or b.get("nextDepartureTime")
+                 for b in reversed(bakeries)
+                 if (b.get("schedule") or {}).get("departureTime") or b.get("nextDepartureTime")),
+                None,
+            )
+            result.append({
+                "day": day, "date": date_str or None, "label": label,
+                "bakeries": bakeries,
+                "summary": {
+                    "totalBakeries": len(bakeries),
+                    "totalTravelMinutes": total_travel,
+                    "totalWaitMinutes": total_wait,
+                    "totalStayMinutes": total_stay,
+                    "estimatedStartTime": start_time,
+                    "estimatedEndTime": end_time,
+                },
+            })
         return result
 
     def _build_bakery_lookup(self) -> Dict[str, Dict[str, Any]]:
@@ -928,6 +1018,7 @@ class BakeryExpertRAG:
         transport_mode: TransportMode,
         loc_filter: Optional[LocationFilter],
         logs: Optional[List[str]] = None,
+        trip_days: int = 1,
     ) -> List[Dict[str, Any]]:
         """
         - SUBWAY 모드: subway_route_planner 기반 전국 지하철 그래프 최적화
@@ -953,6 +1044,12 @@ class BakeryExpertRAG:
         start_lat, start_lng = self._resolve_route_start_point_enhanced(loc_filter, bakeries)
 
         try:
+            # trip_days에 맞게 max_results 계산:
+            # 당일=8, 1박2일=10, 2박3일=15, 3박4일+=20
+            per_day_route = 5 if trip_days > 1 else 8
+            needed = trip_days * per_day_route
+            route_max = min(len(bakeries), max(needed, 8))
+
             ordered_bakeries, route_steps = optimize_transit_bakery_route(
                 ranked_bakeries=bakeries,
                 subway_json_path=subway_json,
@@ -961,7 +1058,7 @@ class BakeryExpertRAG:
                 score_key="final_score",
                 max_walk_min=15.0,
                 max_leg_min=20.0,
-                max_results=min(len(bakeries), 10),
+                max_results=route_max,
             )
 
             enriched = self._apply_subway_route_steps(ordered_bakeries, route_steps)
@@ -1518,6 +1615,40 @@ class BakeryExpertRAG:
             ),
         )
 
+        if query_type == "off_topic":
+            off_topic_answer = (
+                "저는 빵집 추천 전문 챗봇이에요! 🥖\n\n"
+                "빵집 추천, 방문 코스, 메뉴 정보 등 베이커리와 관련된 질문을 해주시면 "
+                "최선을 다해 도와드릴게요.\n\n"
+                "예시) '대전 중구에서 소금빵 맛집 추천해줘', '이번 주말 빵집 투어 코스 짜줘'"
+            )
+            resolved_normalized_keyword = self._build_resolved_normalized_keyword(
+                ctx=ctx,
+                loc_filter=loc_filter,
+                dt_constraint=dt_constraint,
+                transport_mode=transport_mode,
+                menu_keywords=menu_keywords,
+            )
+            new_short_memory = self._build_short_memory(
+                message=message,
+                final_query=effective_query,
+                normalized_keyword=resolved_normalized_keyword,
+                answer_summary="사용자가 빵집 무관 질문을 했다. 안내 메시지를 전달했다.",
+                recommended_bakeries=[],
+                prev_short_memory=short_memory,
+            )
+            return {
+                "answer": off_topic_answer,
+                "normalized_keyword": resolved_normalized_keyword,
+                "final_query": effective_query,
+                "answer_summary": "빵집 무관 질문 → 안내",
+                "short_memory": new_short_memory,
+                "search_queries": search_queries,
+                "recommendedBakeries": [],
+                "dailySchedules": [],
+                "tripDays": 1,
+            }
+
         if query_type == "knowledge":
             answer_text = self._answer_knowledge_query_with_llm(effective_query)
             answer_summary = (
@@ -1550,6 +1681,8 @@ class BakeryExpertRAG:
                 "short_memory": new_short_memory,
                 "search_queries": search_queries,
                 "recommendedBakeries": recommended_bakeries,
+                "dailySchedules": [],
+                "tripDays": 1,
             }
 
         self.ensure_runtime_indexes_loaded()
@@ -1627,7 +1760,8 @@ class BakeryExpertRAG:
         logger.info("[AfterAvailabilityFilter] count=%d | availability_error_count=%d", len(available_candidates), availability_error_count)
 
         user_lat, user_lon = self._resolve_route_start_point(used_loc_filter or loc_filter)
-        rank_top_k = min(30, max(20, (trip_days_needed if "trip_days_needed" in dir() else 1) * per_day if "per_day" in dir() else 20))
+        # trip_days에 비례해 충분한 후보를 랭킹에 올림 (당일=20, 1박2일=25, 2박3일=30)
+        rank_top_k = min(50, max(20, trip_days_needed * per_day + 10))
 
         rank_result = rank_bakeries(
             user_query=effective_query,
@@ -1649,10 +1783,13 @@ class BakeryExpertRAG:
             ranked_list = rank_result
 
         if self.llm_client is not None and ranked_list:
+            # trip_days에 맞게 리랭킹 후보 수 조정
+            # 당일=8, 다일정=trip_days*per_day 만큼 유지
+            rerank_max = (trip_days_needed * per_day) if trip_days_needed > 1 else 8
             ranked_list = self._rerank_with_llm(
                 effective_query,
                 ranked_list,
-                max_items=min(5, len(ranked_list)),
+                max_items=min(rerank_max, len(ranked_list)),
             )
 
         if ranked_list and isinstance(ranked_list[0], tuple):
@@ -1671,6 +1808,7 @@ class BakeryExpertRAG:
                 transport_mode=transport_mode,
                 loc_filter=loc_filter,
                 logs=logs,
+                trip_days=trip_days_needed,
             )
 
         logs.append(f"🛣️ 경로 최적화 후 후보 수: {len(route_planned_bakeries)}개")
@@ -1747,6 +1885,7 @@ class BakeryExpertRAG:
         )
 
         recommended_bakeries = self._build_recommended_bakeries(ranked_bakeries_only)
+        daily_schedules = self._build_daily_schedules(recommended_bakeries)
 
         new_short_memory = self._build_short_memory(
             message=message,
@@ -1765,6 +1904,8 @@ class BakeryExpertRAG:
             "short_memory": new_short_memory,
             "search_queries": search_queries,
             "recommendedBakeries": recommended_bakeries,
+            "dailySchedules": daily_schedules,
+            "tripDays": len(daily_schedules) if daily_schedules else 1,
         }
 
     def _format_route_header(self, transport_mode: TransportMode) -> str:
@@ -1978,6 +2119,47 @@ class BakeryExpertRAG:
                     if visit_date:
                         lines.append(f"- 방문 날짜: {visit_date}")
 
+                    # ── 일차별 코스 요약 설명 ─────────────────────────────
+                    day_bakeries = [
+                        b for b in ranked_bakeries
+                        if (b.get("_trip_day_index") or 1) == bakery_day_index
+                    ]
+                    day_count = len(day_bakeries)
+                    day_travel = sum(
+                        self._safe_float(b.get("_route_travel_min"), 0.0)
+                        for b in day_bakeries
+                    )
+                    day_stay = sum(
+                        self._safe_float(b.get("_stay_min"), 18.0)
+                        for b in day_bakeries
+                    )
+                    day_districts = list(dict.fromkeys(
+                        b.get("_district") or b.get("district") or ""
+                        for b in day_bakeries
+                        if b.get("_district") or b.get("district")
+                    ))[:2]
+
+                    # 상위 키워드 수집 (일차 내 빵집들의 키워드 합산)
+                    kw_counter: Dict[str, int] = {}
+                    for b in day_bakeries:
+                        for kw in (b.get("final_keywords") or b.get("keywords") or [])[:3]:
+                            kw = str(kw).strip()
+                            if kw:
+                                kw_counter[kw] = kw_counter.get(kw, 0) + 1
+                    top_kws = sorted(kw_counter, key=lambda k: -kw_counter[k])[:3]
+
+                    summary_parts = [f"총 {day_count}곳"]
+                    if day_travel > 0:
+                        summary_parts.append(f"예상 이동 {int(round(day_travel))}분")
+                    if day_stay > 0:
+                        summary_parts.append(f"체류 {int(round(day_stay))}분")
+                    if day_districts:
+                        summary_parts.append(" · ".join(day_districts) + " 중심")
+
+                    lines.append(f"📍 {' / '.join(summary_parts)}")
+                    if top_kws:
+                        lines.append(f"🏷 주요 키워드: {', '.join(top_kws)}")
+
             name = (
                 bakery.get("name")
                 or bakery.get("bakery_name")
@@ -2099,7 +2281,6 @@ class BakeryExpertRAG:
             lines.append("- 왕복 동선보다 한 방향 흐름에 가깝게 정렬해 불필요한 되돌아감을 줄였습니다.")
 
         # ── 일정 부족 안내 ─────────────────────────────────────────────────────
-        # 요청한 일수보다 실제 배정된 일수가 적을 때 안내 문구 추가
         actual_days = len({
             b.get("_trip_day_index") or 1
             for b in ranked_bakeries
@@ -2107,7 +2288,10 @@ class BakeryExpertRAG:
         if trip_days > 1 and actual_days < trip_days:
             lines.append("")
             missing_days = trip_days - actual_days
-            day_label = {1: "1일", 2: "2일", 3: "3일"}.get(missing_days, f"{missing_days}일")
+            # 없는 일차 번호 목록 (예: 3일 요청 중 1·2일차만 있으면 → "3일차")
+            missing_day_nums = list(range(actual_days + 1, trip_days + 1))
+            missing_label = ", ".join(f"{d}일차" for d in missing_day_nums)
+
             if actual_days == 0:
                 lines.append(
                     "😢 아쉽게도 현재 조건에 맞는 빵집을 충분히 찾지 못했습니다. "
@@ -2115,8 +2299,8 @@ class BakeryExpertRAG:
                 )
             else:
                 lines.append(
-                    f"😊 {actual_days}일차까지의 코스를 구성했습니다. "
-                    f"아쉽게도 {day_label} 치 추가 빵집이 부족해 {missing_days}일차 일정은 포함되지 않았습니다."
+                    f"😊 {actual_days}일치 코스를 구성했습니다. "
+                    f"아쉽게도 해당 지역의 빵집이 부족해 {missing_label} 일정은 포함되지 않았습니다."
                 )
                 lines.append(
                     "   → 인근 지역까지 범위를 넓히거나 다른 키워드로 검색하시면 "
