@@ -16,6 +16,7 @@ from ranking_utils import (
     _clamp,
     _get_review_stats,
     _extract_menu_match_stats,
+    _parse_review_keywords_raw,
     _parse_waiting_time_minutes,
     _parse_opening_time_minutes,
     _recommended_arrival_time,
@@ -150,15 +151,18 @@ def _build_keyword_count_map_from_bakery(bakery: Dict[str, Any]) -> Tuple[int, D
     변경된 스냅샷 구조를 기준으로 키워드 통계를 만든다.
 
     우선순위:
-    1) keyword_details.keyword_stats[pos_count]
-    2) keywords/final_keywords 목록만 있으면 키워드별 1회로 간주
-    3) 마지막 fallback으로 review_keywords
+    1) keyword_details.keyword_stats[pos_count]  — 가장 정확한 메뉴별 언급수
+    2) keywords/final_keywords 목록              — 키워드 존재 여부만 (count=1)
+    3) review_keywords (네이버 스타일 문장)
+       - keyword_stats 없으면 count 그대로 사용
+       - 문장 안에서 이미 kw_counts에 있는 키워드 부분매칭으로 언급수 보강
     """
     total = 0
     kw_counts: Dict[str, int] = {}
 
     final_keywords, kw_stats = _get_keywords(bakery)
 
+    # 1) keyword_details.keyword_stats
     if isinstance(kw_stats, dict) and kw_stats:
         for kw, stat in kw_stats.items():
             kw_name = str(kw or "").strip().strip('"')
@@ -170,6 +174,7 @@ def _build_keyword_count_map_from_bakery(bakery: Dict[str, Any]) -> Tuple[int, D
             kw_counts[kw_name] = kw_counts.get(kw_name, 0) + cnt
             total += cnt
 
+    # 2) final_keywords fallback
     if not kw_counts and final_keywords:
         for kw in final_keywords:
             kw_name = str(kw or "").strip().strip('"')
@@ -178,8 +183,12 @@ def _build_keyword_count_map_from_bakery(bakery: Dict[str, Any]) -> Tuple[int, D
             kw_counts[kw_name] = kw_counts.get(kw_name, 0) + 1
             total += 1
 
-    if not kw_counts:
-        for rk in bakery.get("review_keywords") or []:
+    # 3) review_keywords
+    review_kws = _parse_review_keywords_raw(bakery)
+
+    if not kw_counts and review_kws:
+        # 3a) keyword_stats 없는 매장: review_keywords count 그대로 사용
+        for rk in review_kws:
             kw = str((rk or {}).get("keyword") or "").strip().strip('"')
             cnt = _to_int((rk or {}).get("count"), 0)
             if not kw:
@@ -188,6 +197,99 @@ def _build_keyword_count_map_from_bakery(bakery: Dict[str, Any]) -> Tuple[int, D
                 cnt = 1
             kw_counts[kw] = kw_counts.get(kw, 0) + cnt
             total += cnt
+
+    # 3b) review_keywords 문장 부분매칭으로 기존 키워드 언급수 보강
+    #     예) "소금빵이 맛있어요" count=50, kw_counts에 "소금빵" 있으면
+    #         kw_counts["소금빵"] += 50//2 = 25
+    if review_kws and kw_counts:
+        for rk in review_kws:
+            sentence = str((rk or {}).get("keyword") or "").strip()
+            cnt = _to_int((rk or {}).get("count"), 0)
+            if not sentence or cnt <= 0:
+                continue
+            for kw_name in list(kw_counts.keys()):
+                if sentence == kw_name:
+                    continue
+                if kw_name in sentence:
+                    boost = max(1, cnt // 2)
+                    kw_counts[kw_name] = kw_counts.get(kw_name, 0) + boost
+                    total += boost
+
+    return total, kw_counts
+    """
+    변경된 스냅샷 구조를 기준으로 키워드 통계를 만든다.
+
+    우선순위:
+    1) keyword_details.keyword_stats[pos_count]  — 가장 정확한 메뉴별 언급수
+    2) keywords/final_keywords 목록              — 키워드 존재 여부만 (count=1)
+    3) review_keywords (네이버 스타일 문장)        — 항상 시도, 문장 안에서 메뉴 키워드 부분매칭
+
+    keyword_stats가 비어 있는 매장이 많으므로
+    review_keywords는 1)과 병합(중복 합산)하지 않고
+    keyword_stats가 없을 때만 count를 채우는 용도로 사용한다.
+    단, 부분매칭으로 추출한 메뉴 키워드는 항상 추가한다.
+    """
+    total = 0
+    kw_counts: Dict[str, int] = {}
+
+    final_keywords, kw_stats = _get_keywords(bakery)
+
+    # 1) keyword_details.keyword_stats — ratio와 pos_count 모두 활용
+    if isinstance(kw_stats, dict) and kw_stats:
+        for kw, stat in kw_stats.items():
+            kw_name = str(kw or "").strip().strip('"')
+            if not kw_name:
+                continue
+            cnt = _to_int((stat or {}).get("pos_count"), 0)
+            if cnt <= 0:
+                cnt = 1
+            kw_counts[kw_name] = kw_counts.get(kw_name, 0) + cnt
+            total += cnt
+
+    # 2) final_keywords만 있을 때 fallback
+    if not kw_counts and final_keywords:
+        for kw in final_keywords:
+            kw_name = str(kw or "").strip().strip('"')
+            if not kw_name:
+                continue
+            kw_counts[kw_name] = kw_counts.get(kw_name, 0) + 1
+            total += 1
+
+    # 3) review_keywords — 두 가지 방식으로 활용
+    #    a) keyword_stats가 완전히 비어 있으면 review_keywords의 count 그대로 사용
+    #    b) review_keywords 문장 안에서 메뉴 키워드 부분매칭 → 언급수 보강
+    review_kws = _parse_review_keywords_raw(bakery)
+
+    if not kw_counts and review_kws:
+        # 3a) keyword_stats 없는 매장: review_keywords count 그대로 사용
+        for rk in review_kws:
+            kw = str((rk or {}).get("keyword") or "").strip().strip('"')
+            cnt = _to_int((rk or {}).get("count"), 0)
+            if not kw:
+                continue
+            if cnt <= 0:
+                cnt = 1
+            kw_counts[kw] = kw_counts.get(kw, 0) + cnt
+            total += cnt
+
+    # 3b) review_keywords 문장 안 부분매칭으로 메뉴 키워드 언급수 보강
+    #     예) "소금빵이 맛있어요" count=50 → kw_counts["소금빵"] += 50
+    #     이렇게 하면 keyword_stats가 없어도 review_keywords에서 메뉴 신호를 얻는다.
+    if review_kws:
+        for rk in review_kws:
+            sentence = str((rk or {}).get("keyword") or "").strip()
+            cnt = _to_int((rk or {}).get("count"), 0)
+            if not sentence or cnt <= 0:
+                continue
+            for kw_name in list(kw_counts.keys()):
+                # 이미 exact key로 있는 경우는 스킵 (중복 방지)
+                if sentence == kw_name:
+                    continue
+                if kw_name in sentence:
+                    # 부분매칭 가중치: review count의 절반 (중복 과장 방지)
+                    boost = max(1, cnt // 2)
+                    kw_counts[kw_name] = kw_counts.get(kw_name, 0) + boost
+                    total += boost
 
     return total, kw_counts
 
