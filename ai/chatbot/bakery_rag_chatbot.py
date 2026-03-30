@@ -2105,6 +2105,11 @@ class BakeryExpertRAG:
                     loc_filter=effective_loc_filter,
                 )
 
+            filtered_candidates = self._hard_filter_to_original_city(
+                filtered_candidates,
+                loc_filter,
+            )
+
             logs.append(
                 f"📍 위치 필터 적용 후: {len(filtered_candidates)}개 "
                 f"(kind={getattr(effective_loc_filter, 'kind', None)}, "
@@ -2132,6 +2137,11 @@ class BakeryExpertRAG:
                 except Exception:
                     step_error += 1
                     step_available.append(bakery)
+
+            step_available = self._hard_filter_to_original_city(
+                step_available,
+                loc_filter,
+            )
 
             availability_error_count += step_error
 
@@ -2270,6 +2280,11 @@ class BakeryExpertRAG:
                 per_day=per_day,
                 trip_days=trip_days_needed,
             )
+            fallback_scheduled = self._hard_filter_to_original_city(
+                fallback_scheduled,
+                loc_filter,
+            )
+
             if len(fallback_scheduled) > len(scheduled_bakeries):
                 if scheduled_bakeries:
                     logs.append(
@@ -2350,6 +2365,7 @@ class BakeryExpertRAG:
             "dailySchedules": daily_schedules,
             "tripDays": len(daily_schedules) if daily_schedules else 1,
         }
+    
     def _format_route_header(self, transport_mode: TransportMode) -> str:
         if transport_mode == TransportMode.SUBWAY:
             return "지하철 기준으로 동선을 한 방향에 가깝게 정리했습니다."
