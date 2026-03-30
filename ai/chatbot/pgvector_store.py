@@ -518,6 +518,9 @@ class PGVectorStore:
                     "review_keywords_count": len(meta.get("review_keywords") or []),
                     "keywords_count": len(meta.get("keywords") or []),
                     "final_keywords_count": len(kd.get("final_keywords") or []),
+                    "review_keywords_preview": (meta.get("review_keywords") or [])[:3],
+                    "keywords_preview": (meta.get("keywords") or [])[:10],
+                    "keyword_details_keys": sorted(list(kd.keys())),
                 }
             )
         logger.info("[PGVectorUpsertSample] %s", sample_logs)

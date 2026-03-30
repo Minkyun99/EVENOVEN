@@ -2105,6 +2105,11 @@ class BakeryExpertRAG:
                     loc_filter=effective_loc_filter,
                 )
 
+            filtered_candidates = self._hard_filter_to_original_city(
+                filtered_candidates,
+                loc_filter,
+            )
+
             logs.append(
                 f"📍 위치 필터 적용 후: {len(filtered_candidates)}개 "
                 f"(kind={getattr(effective_loc_filter, 'kind', None)}, "
@@ -2132,6 +2137,11 @@ class BakeryExpertRAG:
                 except Exception:
                     step_error += 1
                     step_available.append(bakery)
+
+            step_available = self._hard_filter_to_original_city(
+                step_available,
+                loc_filter,
+            )
 
             availability_error_count += step_error
 
@@ -2173,6 +2183,35 @@ class BakeryExpertRAG:
                     break
 
         loc_filter = used_loc_filter
+
+        # 영업시간 필터 후 후보가 없으면: 위치 필터 통과한 전체 후보를 fallback으로 사용
+        # (예: 요청 날짜가 월요일인데 해당 지역 매장이 모두 월요일 휴무인 경우)
+        if not available_candidates:
+            all_location_filtered: List[Dict[str, Any]] = []
+            for expand_step in range(3):
+                expanded_filter = self._expand_loc_filter(loc_filter if loc_filter else used_loc_filter, step=expand_step)
+                effective_fb_filter = expanded_filter or LocationFilter(kind="none")
+                if getattr(effective_fb_filter, "kind", "none") == "point":
+                    fb_candidates, _, _ = filter_bakeries_by_location_with_auto_expand(
+                        bakeries=prefiltered_candidates,
+                        loc_filter=effective_fb_filter,
+                        min_results=2,
+                        max_radius_km=2.4,
+                        debug=False,
+                    )
+                else:
+                    fb_candidates = filter_bakeries_by_location(
+                        bakeries=prefiltered_candidates,
+                        loc_filter=effective_fb_filter,
+                    )
+                all_location_filtered.extend(fb_candidates)
+                if len(all_location_filtered) >= min_needed:
+                    break
+            if all_location_filtered:
+                available_candidates = all_location_filtered
+                logs.append(
+                    f"⚠️ 영업 가능 매장 없음 — 영업시간 필터 해제 후 위치 기준 {len(available_candidates)}개 사용"
+                )
 
         logs.append(f"🕒 영업 가능 매장: {len(available_candidates)}개")
         logger.info(
@@ -2270,6 +2309,11 @@ class BakeryExpertRAG:
                 per_day=per_day,
                 trip_days=trip_days_needed,
             )
+            fallback_scheduled = self._hard_filter_to_original_city(
+                fallback_scheduled,
+                loc_filter,
+            )
+
             if len(fallback_scheduled) > len(scheduled_bakeries):
                 if scheduled_bakeries:
                     logs.append(
@@ -2350,6 +2394,7 @@ class BakeryExpertRAG:
             "dailySchedules": daily_schedules,
             "tripDays": len(daily_schedules) if daily_schedules else 1,
         }
+    
     def _format_route_header(self, transport_mode: TransportMode) -> str:
         if transport_mode == TransportMode.SUBWAY:
             return "지하철 기준으로 동선을 한 방향에 가깝게 정리했습니다."
