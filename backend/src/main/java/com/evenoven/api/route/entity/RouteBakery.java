@@ -3,6 +3,8 @@ package com.evenoven.api.route.entity;
 import com.evenoven.api.bakery.entity.Bakery;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.OnDelete;
+import org.hibernate.annotations.OnDeleteAction;
 
 @Entity
 @Table(name = "route_bakeries")
@@ -22,6 +24,7 @@ public class RouteBakery {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "bakery_id", nullable = false)
+    @OnDelete(action = OnDeleteAction.CASCADE)
     private Bakery bakery;
 
     @Column(name = "sequence", nullable = false)
