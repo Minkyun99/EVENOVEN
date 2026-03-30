@@ -24,26 +24,49 @@ class PGVectorStore:
         if self._conn is not None and not self._conn.closed:
             return self._conn
 
-        self._conn = psycopg.connect(
-            host=self.config.host,
-            port=self.config.port,
-            dbname=self.config.db,
-            user=self.config.user,
-            password=self.config.password,
-            autocommit=False,
-            connect_timeout=self.config.connect_timeout,
-        )
-        register_vector(self._conn)
-
         logger.info(
-            "pgvector connected | host=%s | port=%s | db=%s | user=%s | table=%s",
+            "pgvector connect try | host=%s | port=%s | db=%s | user=%s | table=%s | connect_timeout=%s",
             self.config.host,
             self.config.port,
             self.config.db,
             self.config.user,
             self.config.table,
+            self.config.connect_timeout,
         )
-        return self._conn
+
+        try:
+            self._conn = psycopg.connect(
+                host=self.config.host,
+                port=self.config.port,
+                dbname=self.config.db,
+                user=self.config.user,
+                password=self.config.password,
+                autocommit=False,
+                connect_timeout=self.config.connect_timeout,
+            )
+            register_vector(self._conn)
+
+            logger.info(
+                "pgvector connected | host=%s | port=%s | db=%s | user=%s | table=%s",
+                self.config.host,
+                self.config.port,
+                self.config.db,
+                self.config.user,
+                self.config.table,
+            )
+            return self._conn
+        except Exception:
+            logger.exception(
+                "pgvector connect failed | host=%s | port=%s | db=%s | user=%s | table=%s | connect_timeout=%s",
+                self.config.host,
+                self.config.port,
+                self.config.db,
+                self.config.user,
+                self.config.table,
+                self.config.connect_timeout,
+            )
+            self._conn = None
+            raise
 
     def close(self) -> None:
         if self._conn is not None and not self._conn.closed:
@@ -63,6 +86,7 @@ class PGVectorStore:
     # =========================================================
 
     def ensure_extension(self) -> None:
+        logger.info("ensure_extension start | table=%s", self.config.table)
         conn = self.get_conn()
 
         try:
@@ -623,11 +647,41 @@ class PGVectorStore:
     ) -> Dict[str, Any]:
         bakery: Dict[str, Any] = {}
 
+        def _safe_list(value: Any) -> List[Any]:
+            if isinstance(value, list):
+                return value
+            if isinstance(value, str):
+                value = value.strip()
+                if not value:
+                    return []
+                try:
+                    loaded = json.loads(value)
+                    return loaded if isinstance(loaded, list) else []
+                except Exception:
+                    return []
+            return []
+
+        def _safe_dict(value: Any) -> Dict[str, Any]:
+            if isinstance(value, dict):
+                return value
+            if isinstance(value, str):
+                value = value.strip()
+                if not value:
+                    return {}
+                try:
+                    loaded = json.loads(value)
+                    return loaded if isinstance(loaded, dict) else {}
+                except Exception:
+                    return {}
+            return {}
+
         if doc:
             try:
                 parsed = json.loads(doc)
                 if isinstance(parsed, dict):
                     bakery.update(parsed)
+                else:
+                    bakery["document"] = doc
             except Exception:
                 bakery["document"] = doc
 
@@ -645,17 +699,10 @@ class PGVectorStore:
                 or "이름 없는 빵집"
             )
 
-        # keywords 기본값 보장
-        if "keywords" not in bakery or not isinstance(bakery.get("keywords"), list):
-            bakery["keywords"] = []
-
-        # review_keywords 기본값 보장
-        if "review_keywords" not in bakery or not isinstance(bakery.get("review_keywords"), list):
-            bakery["review_keywords"] = []
-
-        # keyword_details 기본값 보장
-        if "keyword_details" not in bakery or not isinstance(bakery.get("keyword_details"), dict):
-            bakery["keyword_details"] = {"final_keywords": []}
+        bakery["keywords"] = _safe_list(bakery.get("keywords"))
+        bakery["review_keywords"] = _safe_list(bakery.get("review_keywords"))
+        bakery["keyword_details"] = _safe_dict(bakery.get("keyword_details"))
+        bakery["waiting_prediction"] = _safe_dict(bakery.get("waiting_prediction"))
 
         if not isinstance(bakery["keyword_details"].get("final_keywords"), list):
             bakery["keyword_details"]["final_keywords"] = []
@@ -663,11 +710,9 @@ class PGVectorStore:
         if not isinstance(bakery["keyword_details"].get("keyword_stats"), dict):
             bakery["keyword_details"]["keyword_stats"] = {}
 
-        # keywords가 비어 있고 final_keywords가 있으면 fallback
         if not bakery["keywords"] and bakery["keyword_details"]["final_keywords"]:
             bakery["keywords"] = list(bakery["keyword_details"]["final_keywords"])
 
-        # rating fallback 보정
         if bakery.get("rating") in (None, "", "None"):
             if bakery.get("float_rate") not in (None, "", "None"):
                 bakery["rating"] = bakery.get("float_rate")

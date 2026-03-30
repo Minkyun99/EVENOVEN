@@ -1,0 +1,81 @@
+project:
+  root_dir: "."
+  python_bin: "python"
+
+gcp:
+  credentials: "secrets/evenoven-d66f623187ed.json"
+  project_id: "evenoven"
+  bucket_name: "evenoven-crawler"
+  dataset: "evenoven_dataset"
+  review_table: "bakery_review"
+  meta_table: "bakery_meta_history"
+  limit_batches: 100
+
+paths:
+  jobs_dir: "jobs"
+
+  scripts:
+    extract_script: "scripts/extract_new_keyword.py"
+    rebuild_script: "scripts/rebuild_train_from_reviews.py"
+    train_script: "scripts/model3.py"
+
+  data:
+    raw_output_dir: "data/raw"
+    raw_input: "data/raw/bakery_reviews_latest.jsonl"
+    train_runs_dir: "data/train_runs"
+
+  artifacts:
+    base_keywords: "artifacts/keywords/base_keywords.json"
+    alias_keywords: "artifacts/keywords/alias_keywords.json"
+    new_keywords_output: "artifacts/keywords/new_keyword.json"
+
+    reports:
+      pipeline: "artifacts/reports/pipeline"
+      sync: "artifacts/reports/sync"
+      retrain: "artifacts/reports/retrain"
+      evaluation: "artifacts/reports/evaluation"
+
+    logs:
+      pipeline: "artifacts/logs/run_pipeline.log"
+      sync: "artifacts/logs/sync_reviews.log"
+      detect: "artifacts/logs/detect_new_keywords.log"
+      retrain: "artifacts/logs/run_retraining.log"
+      promote: "artifacts/logs/promote_model.log"
+
+  models:
+    candidate_dir: "models/candidates"
+    production_dir: "models/production"
+    archive_dir: "models/archive"
+    candidate_checkpoint_name: "keyword_model_candidate.pth"
+
+  state_dir: "state"
+
+detect:
+  run_extract: true
+  allow_same_hash: false
+  min_total_new: 3
+  min_menu_new: 2
+  min_trigger_score: 6
+  extract_extra_args: []
+
+train:
+  init_checkpoint: ""
+  min_label_freq: 3
+  save_metrics_json: true
+  clear_retrain_request_on_success: true
+  rebuild_extra_args: []
+  train_extra_args: []
+
+promote:
+  min_candidate_macro_f1: 0.0
+  max_macro_drop: 0.01
+  allow_promote_without_production: true
+  use_micro_as_tiebreaker: true
+  require_candidate_checkpoint: true
+
+upload:
+  enable_keywords_results_upload: true
+
+keywords:
+  merge_new_into_base_on_promote: true
+  delete_new_keyword_on_promote: true

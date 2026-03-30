@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def _safe_str(value: Any, default: str = "") -> str:
@@ -40,6 +39,7 @@ def _safe_int(value: Any, default: Optional[int] = None) -> Optional[int]:
 def _safe_dict(value: Any) -> Dict[str, Any]:
     if isinstance(value, dict):
         return value
+
     if isinstance(value, str):
         value = value.strip()
         if not value:
@@ -49,16 +49,31 @@ def _safe_dict(value: Any) -> Dict[str, Any]:
             return loaded if isinstance(loaded, dict) else {}
         except Exception:
             return {}
+
     return {}
 
 
 def _safe_list(value: Any) -> List[Any]:
     if isinstance(value, list):
         return value
+
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return []
+        try:
+            loaded = json.loads(value)
+            return loaded if isinstance(loaded, list) else []
+        except Exception:
+            return []
+
     return []
 
 
-def _clean_text_tokens(items: List[Any]) -> List[str]:
+def _clean_text_tokens(items: Optional[List[Any]]) -> List[str]:
+    if not items:
+        return []
+
     result: List[str] = []
     seen = set()
     for item in items:
@@ -73,10 +88,12 @@ def _clean_text_tokens(items: List[Any]) -> List[str]:
 
 
 def _dedupe_preserve_order(items: List[str]) -> List[str]:
+    result: List[str] = []
     seen = set()
-    result = []
     for item in items:
-        if not item or item in seen:
+        if not item:
+            continue
+        if item in seen:
             continue
         seen.add(item)
         result.append(item)
@@ -128,7 +145,9 @@ def _normalize_keywords(value: Any) -> List[str]:
         for v in value.values():
             if isinstance(v, list):
                 merged.extend([_safe_str(x) for x in v])
-        return _dedupe_preserve_order([x for x in merged if x])
+            elif isinstance(v, str):
+                merged.extend(_safe_list(v))
+        return _dedupe_preserve_order([x for x in _clean_text_tokens(merged) if x])
 
     return _clean_text_tokens(_safe_list(value))
 
@@ -143,14 +162,22 @@ def _normalize_keyword_details(value: Any) -> Dict[str, Any]:
         elif isinstance(val, dict):
             result[key] = val
         else:
-            s = _safe_str(val)
-            result[key] = s if s else val
+            parsed_list = _safe_list(val)
+            parsed_dict = _safe_dict(val)
 
-    if "final_keywords" not in result:
+            if parsed_list:
+                result[key] = _clean_text_tokens(parsed_list)
+            elif parsed_dict:
+                result[key] = parsed_dict
+            else:
+                s = _safe_str(val)
+                result[key] = s if s else val
+
+    if "final_keywords" not in result or not isinstance(result.get("final_keywords"), list):
         result["final_keywords"] = []
 
-    if not isinstance(result["final_keywords"], list):
-        result["final_keywords"] = []
+    if "keyword_stats" not in result or not isinstance(result.get("keyword_stats"), dict):
+        result["keyword_stats"] = {}
 
     result["final_keywords"] = _clean_text_tokens(result["final_keywords"])
     return result
@@ -282,6 +309,79 @@ def _pick_jibun_address(raw: Dict[str, Any]) -> str:
     )
 
 
+def _split_region_district_from_snapshot_district(value: Any) -> Tuple[str, str]:
+    """
+    snapshot top-level district가 '부산광역시 사하구'처럼 들어오는 경우 분리.
+    """
+    s = _safe_str(value)
+    if not s:
+        return "", ""
+
+    parts = s.split()
+    if len(parts) >= 2:
+        return parts[0], parts[1]
+
+    return "", s
+
+
+def _derive_region_from_addresses(road_address: str, jibun_address: str) -> str:
+    for src in [road_address, jibun_address]:
+        s = _safe_str(src)
+        if not s:
+            continue
+        parts = s.split()
+        if len(parts) >= 1:
+            return parts[0]
+    return ""
+
+
+def _derive_district_from_addresses(road_address: str, jibun_address: str) -> str:
+    for src in [road_address, jibun_address]:
+        s = _safe_str(src)
+        if not s:
+            continue
+        parts = s.split()
+        if len(parts) >= 2:
+            return parts[1]
+    return ""
+
+
+def _derive_dong_from_addresses(road_address: str, jibun_address: str) -> str:
+    for src in [road_address, jibun_address]:
+        s = _safe_str(src)
+        if not s:
+            continue
+        parts = s.split()
+        for token in parts:
+            if token.endswith(("동", "읍", "면", "리", "가")):
+                return token
+    return ""
+
+
+def _merge_seed_and_raw(seed: Dict[str, Any], raw: Dict[str, Any]) -> Dict[str, Any]:
+    merged = dict(raw or {})
+
+    for k, v in (seed or {}).items():
+        if v not in (None, "", [], {}, "None"):
+            merged[k] = v
+        elif k not in merged:
+            merged[k] = v
+
+    embedded_raw = _safe_dict(merged.get("raw_data"))
+    if embedded_raw:
+        for field_name in ("review_keywords", "keywords", "keyword_details", "waiting_prediction", "waiting"):
+            if merged.get(field_name) in (None, "", [], {}, "None") and embedded_raw.get(field_name) not in (
+                None,
+                "",
+                [],
+                {},
+                "None",
+            ):
+                merged[field_name] = embedded_raw.get(field_name)
+
+    return merged
+
+
 @dataclass
 class CanonicalBakeryRecord:
     bakery_id: str = ""
@@ -325,22 +425,25 @@ class CanonicalBakeryRecord:
 
     review_keywords: List[Dict[str, Any]] = field(default_factory=list)
     keywords: List[str] = field(default_factory=list)
-    keyword_details: Dict[str, Any] = field(default_factory=lambda: {"final_keywords": []})
+    keyword_details: Dict[str, Any] = field(default_factory=lambda: {"final_keywords": [], "keyword_stats": {}})
     waiting_prediction: Dict[str, Any] = field(default_factory=dict)
 
     final_keywords: List[str] = field(default_factory=list)
-
     raw_data: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
-        # alias fields used by existing code
         data["_doc_id"] = self.id or self.bakery_id
         data["lat"] = self.latitude
         data["lon"] = self.longitude
         data["lng"] = self.longitude
         data["_city"] = self.region
         data["_district"] = self.district
+        data["bakeryId"] = self.bakery_id
+        data["roadAddress"] = self.road_address
+        data["jibunAddress"] = self.jibun_address
+        data["reviewCount"] = self.review_count
+        data["waitingPrediction"] = self.waiting_prediction
         return data
 
     def to_metadata(self) -> Dict[str, Any]:
@@ -357,25 +460,28 @@ class CanonicalBakeryRecord:
 
         keyword_text = ", ".join(self.keywords)
         final_keyword_text = ", ".join(self.final_keywords)
+        waiting_text = json.dumps(self.waiting_prediction, ensure_ascii=False) if self.waiting_prediction else ""
+
+        area_text = " ".join([x for x in [self.region, self.district, self.dong] if _safe_str(x)]).strip()
 
         lines = [
-            f"빵집 이름: {self.name}",
+            f"빵집 이름: {self.name}" if self.name else "",
             f"카테고리: {self.category}" if self.category else "",
             f"주소: {self.address}" if self.address else "",
             f"도로명주소: {self.road_address}" if self.road_address else "",
             f"지번주소: {self.jibun_address}" if self.jibun_address else "",
-            f"지역: {' '.join([x for x in [self.region, self.district, self.dong] if x]).strip()}" if any([self.region, self.district, self.dong]) else "",
+            f"지역구: {area_text}" if area_text else "",
             f"영업시간: {self.business_hours_raw}" if self.business_hours_raw else "",
             f"평점: {self.rating}" if self.rating is not None else "",
             f"리뷰수: {self.review_count}" if self.review_count is not None else "",
-            f"리뷰 키워드: {review_keyword_text}" if review_keyword_text else "",
             f"키워드: {keyword_text}" if keyword_text else "",
             f"최종 키워드: {final_keyword_text}" if final_keyword_text else "",
+            f"리뷰 키워드: {review_keyword_text}" if review_keyword_text else "",
+            f"대기 예측: {waiting_text}" if waiting_text else "",
         ]
         return "\n".join([line for line in lines if line]).strip()
 
     def to_vector_item(self) -> Dict[str, Any]:
-        data = self.to_dict()
         return {
             "id": self.id or self.bakery_id,
             "bakery_id": self.bakery_id or self.id,
@@ -390,72 +496,8 @@ class CanonicalBakeryRecord:
             "latitude": self.latitude,
             "longitude": self.longitude,
             "document": self.to_document_text(),
-            "metadata": data,
+            "metadata": self.to_metadata(),
         }
-
-
-def _merge_seed_and_raw(seed: Dict[str, Any], raw: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    top-level snapshot 컬럼(seed)을 우선으로 하고,
-    raw_data는 비어 있는 필드 보강 + 키워드/구조화 필드 보존에 사용한다.
-    """
-    merged = dict(raw or {})
-
-    for k, v in (seed or {}).items():
-        if v not in (None, "", [], {}, "None"):
-            merged[k] = v
-
-    return merged
-
-
-def _split_region_district_from_snapshot_district(value: Any) -> tuple[str, str]:
-    """
-    snapshot top-level district가 '부산광역시 사하구'처럼 들어오는 경우 분리.
-    """
-    s = _safe_str(value)
-    if not s:
-        return "", ""
-
-    parts = s.split()
-    if len(parts) >= 2:
-        return parts[0], parts[1]
-
-    return "", s
-
-
-def _derive_region_from_addresses(road_address: str, jibun_address: str) -> str:
-    for src in [road_address, jibun_address]:
-        s = _safe_str(src)
-        if not s:
-            continue
-        parts = s.split()
-        if len(parts) >= 1:
-            return parts[0]
-    return ""
-
-
-def _derive_district_from_addresses(road_address: str, jibun_address: str) -> str:
-    for src in [road_address, jibun_address]:
-        s = _safe_str(src)
-        if not s:
-            continue
-        parts = s.split()
-        if len(parts) >= 2:
-            return parts[1]
-    return ""
-
-
-def _derive_dong_from_addresses(road_address: str, jibun_address: str) -> str:
-    candidates = [road_address, jibun_address]
-    for src in candidates:
-        s = _safe_str(src)
-        if not s:
-            continue
-        parts = s.split()
-        for token in parts:
-            if token.endswith(("동", "읍", "면", "리", "가")):
-                return token
-    return ""
 
 
 def normalize_bakery_record(
@@ -471,43 +513,79 @@ def normalize_bakery_record(
     seed_data = _safe_dict(seed)
     merged = _merge_seed_and_raw(seed_data, raw)
 
-    review_keywords = _normalize_review_keywords(merged.get("review_keywords"))
-    keywords = _normalize_keywords(merged.get("keywords"))
-    keyword_details = _normalize_keyword_details(merged.get("keyword_details"))
-    waiting_prediction = _normalize_waiting_prediction(merged.get("waiting_prediction"))
-
-    final_keywords = _clean_text_tokens(
-        _safe_list(keyword_details.get("final_keywords"))
-        + keywords
-        + [item.get("keyword") for item in review_keywords if isinstance(item, dict)]
+    review_keywords = _normalize_review_keywords(
+        _first_non_empty(
+            merged.get("review_keywords"),
+            _get_nested(merged, "raw_data", "review_keywords"),
+        )
+    )
+    keywords = _normalize_keywords(
+        _first_non_empty(
+            merged.get("keywords"),
+            _get_nested(merged, "raw_data", "keywords"),
+        )
+    )
+    keyword_details = _normalize_keyword_details(
+        _first_non_empty(
+            merged.get("keyword_details"),
+            _get_nested(merged, "raw_data", "keyword_details"),
+        )
+    )
+    waiting_prediction = _normalize_waiting_prediction(
+        _first_non_empty(
+            merged.get("waiting_prediction"),
+            merged.get("waiting"),
+            _get_nested(merged, "raw_data", "waiting_prediction"),
+            _get_nested(merged, "raw_data", "waiting"),
+        )
     )
 
-    bakery_id_str = _safe_str(bakery_id)
-    name = _safe_str(_first_non_empty(place_name, merged.get("name"), merged.get("bakery_name")))
+    raw_final_keywords = _safe_list(keyword_details.get("final_keywords"))
+
+    review_keyword_tokens: List[str] = []
+    for item in review_keywords:
+        if not isinstance(item, dict):
+            continue
+        kw = _safe_str(item.get("keyword"))
+        if kw:
+            review_keyword_tokens.append(kw)
+
+    final_keywords = _clean_text_tokens(
+        list(raw_final_keywords or [])
+        + list(keywords or [])
+        + review_keyword_tokens
+    )
+
+    bakery_id_str = _safe_str(_first_non_empty(bakery_id, merged.get("bakery_id"), merged.get("bakeryId"), merged.get("id")))
+    name = _safe_str(_first_non_empty(place_name, merged.get("name"), merged.get("bakery_name"), merged.get("bakeryName"), merged.get("title")))
 
     seed_region, seed_district = _split_region_district_from_snapshot_district(seed_data.get("district"))
-    road_address = _safe_str(_first_non_empty(seed_data.get("road_address"), merged.get("road_address")))
-    jibun_address = _safe_str(_first_non_empty(seed_data.get("jibun_address"), merged.get("jibun_address")))
+
+    road_address = _safe_str(_first_non_empty(seed_data.get("road_address"), merged.get("road_address"), _pick_road_address(merged)))
+    jibun_address = _safe_str(_first_non_empty(seed_data.get("jibun_address"), merged.get("jibun_address"), _pick_jibun_address(merged)))
 
     region = _safe_str(
         _first_non_empty(
             merged.get("region"),
             seed_region,
+            _pick_region(merged),
             _derive_region_from_addresses(road_address, jibun_address),
         )
     )
+
     district = _safe_str(
         _first_non_empty(
             merged.get("district"),
             seed_district,
+            _pick_district(merged),
             _derive_district_from_addresses(road_address, jibun_address),
         )
     )
+
     dong = _safe_str(
         _first_non_empty(
             merged.get("dong"),
-            merged.get("emd"),
-            merged.get("legal_dong"),
+            _pick_dong(merged),
             _derive_dong_from_addresses(road_address, jibun_address),
         )
     )
@@ -517,42 +595,16 @@ def normalize_bakery_record(
             merged.get("address"),
             road_address,
             jibun_address,
+            _pick_address(merged),
         )
     )
 
-    latitude = _safe_float(
-        _first_non_empty(
-            seed_data.get("latitude"),
-            merged.get("latitude"),
-            merged.get("lat"),
-            merged.get("y"),
-            _get_nested(merged, "location", "latitude"),
-            _get_nested(merged, "location", "lat"),
-            _get_nested(merged, "location", "y"),
-        ),
-        None,
-    )
-    longitude = _safe_float(
-        _first_non_empty(
-            seed_data.get("longitude"),
-            merged.get("longitude"),
-            merged.get("lng"),
-            merged.get("lon"),
-            merged.get("x"),
-            _get_nested(merged, "location", "longitude"),
-            _get_nested(merged, "location", "lng"),
-            _get_nested(merged, "location", "lon"),
-            _get_nested(merged, "location", "x"),
-        ),
-        None,
-    )
+    latitude = _pick_lat(merged)
+    longitude = _pick_lon(merged)
 
     rating = _safe_float(
         _first_non_empty(
             merged.get("rating"),
-            seed_data.get("rating"),
-            seed_data.get("float_rate"),
-            seed_data.get("text_rate"),
             merged.get("float_rate"),
             merged.get("text_rate"),
         ),
@@ -562,7 +614,7 @@ def normalize_bakery_record(
     review_count = _safe_int(
         _first_non_empty(
             merged.get("review_count"),
-            seed_data.get("review_count"),
+            merged.get("reviewCount"),
         ),
         None,
     )
@@ -570,12 +622,12 @@ def normalize_bakery_record(
     record = CanonicalBakeryRecord(
         bakery_id=bakery_id_str,
         id=bakery_id_str,
-        batch_id=_safe_str(batch_id),
-        source=source,
+        batch_id=_safe_str(_first_non_empty(batch_id, merged.get("batch_id"))),
+        source=_safe_str(source, "bigquery_snapshot"),
 
         name=name,
-        bakery_name=_safe_str(_first_non_empty(merged.get("bakery_name"), name)),
-        category=_safe_str(_first_non_empty(seed_data.get("category"), merged.get("category"))),
+        bakery_name=_safe_str(_first_non_empty(merged.get("bakery_name"), merged.get("bakeryName"), name)),
+        category=_safe_str(merged.get("category")),
 
         region=region,
         district=district,
@@ -588,20 +640,19 @@ def normalize_bakery_record(
         latitude=latitude,
         longitude=longitude,
 
-        phone=_safe_str(_first_non_empty(seed_data.get("phone"), merged.get("phone"))),
-        url=_safe_str(_first_non_empty(seed_data.get("url"), merged.get("url"))),
-        slug=_safe_str(_first_non_empty(seed_data.get("slug"), merged.get("slug"))),
-        slug_en=_safe_str(_first_non_empty(seed_data.get("slug_en"), merged.get("slug_en"))),
-        slug_ko=_safe_str(_first_non_empty(seed_data.get("slug_ko"), merged.get("slug_ko"))),
+        phone=_safe_str(merged.get("phone")),
+        url=_safe_str(merged.get("url")),
+        slug=_safe_str(merged.get("slug")),
+        slug_en=_safe_str(merged.get("slug_en")),
+        slug_ko=_safe_str(merged.get("slug_ko")),
 
         business_hours_raw=_safe_str(
             _first_non_empty(
-                seed_data.get("business_hours_raw"),
                 merged.get("business_hours_raw"),
                 merged.get("businessHoursRaw"),
             )
         ),
-        businessHours=merged.get("businessHours"),
+        businessHours=_first_non_empty(merged.get("businessHours"), merged.get("business_hours")),
         monday=_safe_str(_first_non_empty(seed_data.get("monday"), merged.get("monday"))),
         tuesday=_safe_str(_first_non_empty(seed_data.get("tuesday"), merged.get("tuesday"))),
         wednesday=_safe_str(_first_non_empty(seed_data.get("wednesday"), merged.get("wednesday"))),
@@ -641,7 +692,6 @@ def flatten_canonical_metadata(
         source=_safe_str(data.get("source"), "pgvector"),
     ).to_dict()
 
-    # metadata에 있는 필드를 canonical 위에 다시 덮어서 보존
     for k, v in data.items():
         if record.get(k) in (None, "", [], {}):
             record[k] = v
@@ -655,3 +705,50 @@ def flatten_canonical_metadata(
         record["_similarity"] = float(score)
 
     return record
+
+
+def normalize_vector_upload_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    업로드 payload가 아래 둘 중 어느 형태여도 canonical vector item으로 변환한다.
+
+    1) {"id","document","metadata"} 중심 형태
+    2) BigQuery row/view_for_vector row 그대로 들어온 형태
+    """
+    payload = item if isinstance(item, dict) else {}
+
+    metadata = payload.get("metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+    merged_source = dict(payload)
+    merged_source.update(metadata)
+
+    record = normalize_bakery_record(
+        raw_data=merged_source,
+        bakery_id=_first_non_empty(
+            payload.get("id"),
+            payload.get("bakery_id"),
+            payload.get("bakeryId"),
+            metadata.get("id"),
+            metadata.get("bakery_id"),
+            metadata.get("bakeryId"),
+        ),
+        batch_id=_first_non_empty(payload.get("batch_id"), metadata.get("batch_id")),
+        place_name=_first_non_empty(payload.get("name"), metadata.get("name"), metadata.get("bakery_name")),
+        source=_safe_str(_first_non_empty(payload.get("source"), metadata.get("source"), "upload_api")),
+        seed=payload,
+    )
+
+    vector_item = record.to_vector_item()
+
+    incoming_document = _safe_str(payload.get("document"))
+    if incoming_document:
+        vector_item["document"] = incoming_document
+
+    vector_item["metadata"]["review_keywords"] = record.review_keywords
+    vector_item["metadata"]["keywords"] = record.keywords
+    vector_item["metadata"]["keyword_details"] = record.keyword_details
+    vector_item["metadata"]["waiting_prediction"] = record.waiting_prediction
+    vector_item["metadata"]["final_keywords"] = record.final_keywords
+
+    return vector_item
