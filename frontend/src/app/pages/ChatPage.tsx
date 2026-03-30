@@ -1092,7 +1092,7 @@ export default function ChatPage() {
                     };
 
                     return (
-                      <div className="w-full max-w-[85%] space-y-4">
+                      <div className="max-w-[85%] space-y-4">
                         {/* ✅ 추가: 안내 메시지 */}
                         <div className="bg-white border-2 border-primary/20 rounded-lg px-4 py-3 text-sm text-primary">
                           요청하신 방문 기간을 고려해서 아래와 같이 코스를 구성했습니다.
