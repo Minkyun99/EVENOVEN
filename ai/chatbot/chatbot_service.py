@@ -13,6 +13,7 @@ import redis
 from dotenv import load_dotenv
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
+from canonical_bakery_schema import normalize_vector_upload_item
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -27,6 +28,19 @@ from bakery_rag_chatbot import BakeryExpertRAG
 from schemas_api import ChatRequest, ChatResponse
 
 logger = logging.getLogger("evenoven.ai.chatbot_service")
+
+
+def _mask_secret(value: Optional[str], visible: int = 2) -> str:
+    if not value:
+        return ""
+    value = str(value)
+    if len(value) <= visible * 2:
+        return "*" * len(value)
+    return value[:visible] + "*" * (len(value) - visible * 2) + value[-visible:]
+
+
+def _summarize_env_file(path: Path) -> str:
+    return str(path) if path.exists() else f"{path} (missing)"
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -186,6 +200,26 @@ class AIContainer:
             logger.info("AIContainer already loaded - skip")
             return
 
+        logger.info(
+            "AIContainer load env | BASE_DIR=%s | APP_ENV=%s | env_file=%s | env_local=%s | env_prod=%s",
+            BASE_DIR,
+            os.getenv("APP_ENV"),
+            _summarize_env_file(BASE_DIR / ".env"),
+            _summarize_env_file(BASE_DIR / ".env.local"),
+            _summarize_env_file(BASE_DIR / ".env.prod"),
+        )
+        logger.info(
+            "AIContainer load config | BASE_KEYWORDS_PATH=%s | VECTORDB_PATH=%s | PGVECTOR_HOST=%s | PGVECTOR_PORT=%s | PGVECTOR_DB=%s | PGVECTOR_USER=%s | PGVECTOR_TABLE=%s | LOAD_MODEL_ON_API=%s",
+            os.getenv("BASE_KEYWORDS_PATH"),
+            os.getenv("VECTORDB_PATH", "./bakery_vectordb_tuned"),
+            os.getenv("PGVECTOR_HOST"),
+            os.getenv("PGVECTOR_PORT"),
+            os.getenv("PGVECTOR_DB"),
+            os.getenv("PGVECTOR_USER"),
+            os.getenv("PGVECTOR_TABLE", "bakery_embedding"),
+            os.getenv("LOAD_MODEL_ON_API"),
+        )
+
         try:
             self.rag = BakeryExpertRAG(
                 base_keywords_path=os.getenv("BASE_KEYWORDS_PATH"),
@@ -198,7 +232,15 @@ class AIContainer:
         except Exception as e:
             self.loaded = False
             self.load_error = str(e)
-            logger.exception("AIContainer load failed")
+            logger.exception(
+                "AIContainer load failed | BASE_KEYWORDS_PATH=%s | PGVECTOR_HOST=%s | PGVECTOR_PORT=%s | PGVECTOR_DB=%s | PGVECTOR_USER=%s | PGVECTOR_TABLE=%s",
+                os.getenv("BASE_KEYWORDS_PATH"),
+                os.getenv("PGVECTOR_HOST"),
+                os.getenv("PGVECTOR_PORT"),
+                os.getenv("PGVECTOR_DB"),
+                os.getenv("PGVECTOR_USER"),
+                os.getenv("PGVECTOR_TABLE", "bakery_embedding"),
+            )
             raise
 
 
@@ -258,7 +300,37 @@ class VectorDBService:
                 f"AI 모델이 로드되지 않았습니다. load_error={self.container.load_error}"
             )
 
-        items = [item.model_dump() for item in req.items]
+        raw_items = [item.model_dump() for item in req.items]
+        items = [normalize_vector_upload_item(item) for item in raw_items]
+
+        logger.info(
+            "VectorDB upload normalized | requested=%s | normalized=%s | raw_sample=%s | normalized_sample=%s",
+            len(raw_items),
+            len(items),
+            [
+                {
+                    "id": x.get("id"),
+                    "name": x.get("name"),
+                    "review_keywords_raw": x.get("review_keywords"),
+                    "keywords_raw": x.get("keywords"),
+                    "keyword_details_raw": x.get("keyword_details"),
+                    "waiting_prediction_raw": x.get("waiting_prediction"),
+                }
+                for x in raw_items[:3]
+            ],
+            [
+                {
+                    "id": x.get("id"),
+                    "name": x.get("name"),
+                    "keywords_count": len((x.get("metadata") or {}).get("keywords") or []),
+                    "review_keywords_count": len((x.get("metadata") or {}).get("review_keywords") or []),
+                    "final_keywords_count": len((((x.get("metadata") or {}).get("keyword_details") or {}).get("final_keywords") or [])),
+                    "keyword_details_keys": sorted(list((((x.get("metadata") or {}).get("keyword_details") or {}).keys()))),
+                }
+                for x in items[:3]
+            ],
+        )
+
         uploaded_count = self.container.rag.upsert_documents(items)
         return {"uploaded_count": uploaded_count}
 
@@ -366,7 +438,6 @@ class RedisQueueManager:
             socket_timeout=self.config.socket_timeout_sec,
             socket_connect_timeout=self.config.socket_connect_timeout_sec,
             health_check_interval=30,
-            retry_on_timeout=True,
         )
 
     def reconnect(self) -> None:
@@ -631,7 +702,14 @@ class ChatbotWorker:
                 self.queue_manager.release_dedupe_lock(dedupe_key)
 
     def run_forever(self) -> None:
-        logger.info("worker bootstrap started | worker_name=%s", self.worker_name)
+        logger.info(
+            "worker bootstrap started | worker_name=%s | redis_host=%s | redis_port=%s | redis_db=%s | queue=%s",
+            self.worker_name,
+            self.queue_manager.config.host,
+            self.queue_manager.config.port,
+            self.queue_manager.config.db,
+            self.queue_manager.config.queue_name,
+        )
 
         if not self.queue_manager.ping():
             raise RuntimeError("Redis 연결 실패")

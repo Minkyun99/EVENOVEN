@@ -15,6 +15,7 @@ from request_parser import resolve_request_context, ResolvedRequestContext
 
 from schemas import DateTimeConstraint, LocationFilter, TransportMode
 from time_module import build_business_hours_index, is_available_in_period, get_trip_days
+from canonical_bakery_schema import normalize_vector_upload_item
 
 from location_module import (
     annotate_admin_areas,
@@ -793,13 +794,57 @@ class BakeryExpertRAG:
         if not items:
             return 0
 
-        documents = [str(item.get("document") or "") for item in items]
-        embeddings = self._embed_documents(documents)
+        normalized_items = [normalize_vector_upload_item(item) for item in items]
 
-        uploaded_count = self.vector_store.upsert_documents(items, embeddings)
+        documents: List[str] = []
+        for item in normalized_items:
+            document = str(item.get("document") or "").strip()
+
+            if not document:
+                meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+                item = normalize_vector_upload_item(meta)
+                document = str(item.get("document") or "").strip()
+
+            if not document:
+                name = str(item.get("name") or "")
+                address = str(item.get("address") or "")
+                region = str(item.get("region") or "")
+                district = str(item.get("district") or "")
+                keywords = ", ".join(((item.get("metadata") or {}).get("keywords") or []))
+                document = "\n".join(
+                    [
+                        f"빵집 이름: {name}" if name else "",
+                        f"주소: {address}" if address else "",
+                        f"지역: {' '.join([x for x in [region, district] if x]).strip()}" if (region or district) else "",
+                        f"키워드: {keywords}" if keywords else "",
+                    ]
+                ).strip()
+
+                item["document"] = document
+
+            documents.append(document)
+
+        logger.info(
+            "upsert_documents normalized | rows=%s | sample=%s",
+            len(normalized_items),
+            [
+                {
+                    "id": x.get("id"),
+                    "name": x.get("name"),
+                    "region": x.get("region"),
+                    "district": x.get("district"),
+                    "document_len": len(str(x.get("document") or "")),
+                    "keywords_count": len(((x.get("metadata") or {}).get("keywords") or [])),
+                    "review_keywords_count": len(((x.get("metadata") or {}).get("review_keywords") or [])),
+                }
+                for x in normalized_items[:5]
+            ],
+        )
+
+        embeddings = self._embed_documents(documents)
+        uploaded_count = self.vector_store.upsert_documents(normalized_items, embeddings)
         self.reload_bakeries_from_source()
         return uploaded_count
-
     # =========================================================
     # Query helpers
     # =========================================================
@@ -887,43 +932,109 @@ class BakeryExpertRAG:
         loc_filter: Optional[LocationFilter],
         step: int = 0,
     ) -> Optional[LocationFilter]:
-        """후보 부족 시 검색 반경을 단계적으로 확장한다.
-        step 0: 원본 / step 1: 구→시 or 반경 2배 / step 2: 시 전체
+        """
+        후보 부족 시 검색 반경을 단계적으로 확장한다.
+        단, 원본 city가 있으면 절대 다른 시로 확장하지 않는다.
+        - district -> 같은 city 전체
+        - dong -> 같은 district / 같은 city
+        - point -> 같은 city 내부 반경 확장
         """
         if loc_filter is None:
             return None
-        kind = str(getattr(loc_filter, "kind", "none")).lower()
+
+        kind = str(getattr(loc_filter, "kind", "none") or "none").lower()
+        city = getattr(loc_filter, "city", None)
+        district = getattr(loc_filter, "district", None)
 
         if step == 0:
             return loc_filter
 
         if step == 1:
             if kind == "district":
-                return LocationFilter(kind="city", city=getattr(loc_filter, "city", None))
+                return LocationFilter(
+                    kind="city",
+                    city=city,
+                    district=None,
+                    name=city,
+                )
+
             if kind == "dong":
                 return LocationFilter(
                     kind="district",
-                    city=getattr(loc_filter, "city", None),
-                    district=getattr(loc_filter, "district", None),
+                    city=city,
+                    district=district,
+                    name=district,
                 )
+
             if kind == "point":
                 radius = float(getattr(loc_filter, "radius_km", None) or 1.5)
                 return LocationFilter(
                     kind="point",
-                    city=getattr(loc_filter, "city", None),
-                    district=getattr(loc_filter, "district", None),
+                    city=city,
+                    district=district,
+                    name=getattr(loc_filter, "name", None),
                     lat=getattr(loc_filter, "lat", None),
                     lon=getattr(loc_filter, "lon", None),
                     radius_km=radius * 2.0,
                 )
 
-        # step >= 2: 시 전체
-        if kind in ("district", "dong", "point"):
-            return LocationFilter(kind="city", city=getattr(loc_filter, "city", None))
-        if kind == "city":
-            return None  # 이미 최대 확장
+        if step >= 2:
+            if city:
+                return LocationFilter(
+                    kind="city",
+                    city=city,
+                    district=None,
+                    name=city,
+                )
+            return loc_filter
 
         return loc_filter
+
+    def _hard_filter_to_original_city(
+        self,
+        candidates: List[Dict[str, Any]],
+        original_loc_filter: Optional[LocationFilter],
+    ) -> List[Dict[str, Any]]:
+        """
+        원본 요청에 city가 명시되어 있으면, 어떤 확장/후처리 이후에도
+        최종 후보는 반드시 같은 city 안에만 남긴다.
+        """
+        if not candidates or original_loc_filter is None:
+            return candidates
+
+        original_city = str(getattr(original_loc_filter, "city", "") or "").strip()
+        if not original_city:
+            return candidates
+
+        filtered: List[Dict[str, Any]] = []
+        for bakery in candidates:
+            bakery_city = str(
+                bakery.get("city")
+                or bakery.get("region")
+                or bakery.get("_city")
+                or ""
+            ).strip()
+
+            address_blob = " ".join(
+                [
+                    str(bakery.get("address") or "").strip(),
+                    str(bakery.get("road_address") or "").strip(),
+                    str(bakery.get("jibun_address") or "").strip(),
+                    str(bakery.get("roadAddress") or "").strip(),
+                    str(bakery.get("jibunAddress") or "").strip(),
+                ]
+            ).strip()
+
+            city_ok = False
+            if bakery_city:
+                city_ok = bakery_city == original_city
+            elif original_city and original_city in address_blob:
+                city_ok = True
+
+            if city_ok:
+                filtered.append(bakery)
+
+        return filtered
 
     def _dedup_candidates(
         self,
@@ -1994,6 +2105,11 @@ class BakeryExpertRAG:
                     loc_filter=effective_loc_filter,
                 )
 
+            filtered_candidates = self._hard_filter_to_original_city(
+                filtered_candidates,
+                loc_filter,
+            )
+
             logs.append(
                 f"📍 위치 필터 적용 후: {len(filtered_candidates)}개 "
                 f"(kind={getattr(effective_loc_filter, 'kind', None)}, "
@@ -2021,6 +2137,11 @@ class BakeryExpertRAG:
                 except Exception:
                     step_error += 1
                     step_available.append(bakery)
+
+            step_available = self._hard_filter_to_original_city(
+                step_available,
+                loc_filter,
+            )
 
             availability_error_count += step_error
 
@@ -2062,6 +2183,35 @@ class BakeryExpertRAG:
                     break
 
         loc_filter = used_loc_filter
+
+        # 영업시간 필터 후 후보가 없으면: 위치 필터 통과한 전체 후보를 fallback으로 사용
+        # (예: 요청 날짜가 월요일인데 해당 지역 매장이 모두 월요일 휴무인 경우)
+        if not available_candidates:
+            all_location_filtered: List[Dict[str, Any]] = []
+            for expand_step in range(3):
+                expanded_filter = self._expand_loc_filter(loc_filter if loc_filter else used_loc_filter, step=expand_step)
+                effective_fb_filter = expanded_filter or LocationFilter(kind="none")
+                if getattr(effective_fb_filter, "kind", "none") == "point":
+                    fb_candidates, _, _ = filter_bakeries_by_location_with_auto_expand(
+                        bakeries=prefiltered_candidates,
+                        loc_filter=effective_fb_filter,
+                        min_results=2,
+                        max_radius_km=2.4,
+                        debug=False,
+                    )
+                else:
+                    fb_candidates = filter_bakeries_by_location(
+                        bakeries=prefiltered_candidates,
+                        loc_filter=effective_fb_filter,
+                    )
+                all_location_filtered.extend(fb_candidates)
+                if len(all_location_filtered) >= min_needed:
+                    break
+            if all_location_filtered:
+                available_candidates = all_location_filtered
+                logs.append(
+                    f"⚠️ 영업 가능 매장 없음 — 영업시간 필터 해제 후 위치 기준 {len(available_candidates)}개 사용"
+                )
 
         logs.append(f"🕒 영업 가능 매장: {len(available_candidates)}개")
         logger.info(
@@ -2123,6 +2273,10 @@ class BakeryExpertRAG:
                 logs=logs,
                 trip_days=trip_days_needed,
             )
+            route_planned_bakeries = self._hard_filter_to_original_city(
+                route_planned_bakeries,
+                loc_filter,
+            )
 
         logs.append(f"🛣️ 경로 최적화 후 후보 수: {len(route_planned_bakeries)}개")
         logger.info("[AfterRoutePlan] count=%d", len(route_planned_bakeries))
@@ -2137,6 +2291,13 @@ class BakeryExpertRAG:
             now_dt=datetime.now(),
         )
 
+        scheduled_bakeries = self._hard_filter_to_original_city(
+            scheduled_bakeries,
+            loc_filter,
+        )
+
+        fallback_scheduled: List[Dict[str, Any]] = []
+
         logs.append(f"🗓️ 방문 스케줄링 후 후보 수: {len(scheduled_bakeries)}개")
         logger.info("[AfterVisitSchedule] count=%d", len(scheduled_bakeries))
 
@@ -2148,6 +2309,11 @@ class BakeryExpertRAG:
                 per_day=per_day,
                 trip_days=trip_days_needed,
             )
+            fallback_scheduled = self._hard_filter_to_original_city(
+                fallback_scheduled,
+                loc_filter,
+            )
+
             if len(fallback_scheduled) > len(scheduled_bakeries):
                 if scheduled_bakeries:
                     logs.append(
@@ -2171,6 +2337,11 @@ class BakeryExpertRAG:
             ranked_bakeries_only = route_planned_bakeries
         else:
             ranked_bakeries_only = scheduled_bakeries
+
+        ranked_bakeries_only = self._hard_filter_to_original_city(
+            ranked_bakeries_only,
+            loc_filter,
+        )
 
         answer_body = self.render_answer(
             user_query=effective_query,
@@ -2223,6 +2394,7 @@ class BakeryExpertRAG:
             "dailySchedules": daily_schedules,
             "tripDays": len(daily_schedules) if daily_schedules else 1,
         }
+    
     def _format_route_header(self, transport_mode: TransportMode) -> str:
         if transport_mode == TransportMode.SUBWAY:
             return "지하철 기준으로 동선을 한 방향에 가깝게 정리했습니다."
@@ -2633,6 +2805,117 @@ class BakeryExpertRAG:
             return float(_safe_rating(bakery))
         except Exception:
             return 0.0
+        
+    def _expand_loc_filter(
+        self,
+        loc_filter: Optional[LocationFilter],
+        step: int = 0,
+    ) -> Optional[LocationFilter]:
+        """
+        후보 부족 시 검색 반경을 단계적으로 확장한다.
+        단, 원본 city가 있으면 절대 다른 시로 확장하지 않는다.
+        - district -> 같은 city 전체
+        - dong -> 같은 district / 같은 city
+        - point -> 같은 city 내부 반경 확장
+        """
+        if loc_filter is None:
+            return None
+
+        kind = str(getattr(loc_filter, "kind", "none") or "none").lower()
+        city = getattr(loc_filter, "city", None)
+        district = getattr(loc_filter, "district", None)
+
+        if step == 0:
+            return loc_filter
+
+        if step == 1:
+            if kind == "district":
+                return LocationFilter(
+                    kind="city",
+                    city=city,
+                    district=None,
+                    name=city,
+                )
+
+            if kind == "dong":
+                return LocationFilter(
+                    kind="district",
+                    city=city,
+                    district=district,
+                    name=district,
+                )
+
+            if kind == "point":
+                radius = float(getattr(loc_filter, "radius_km", None) or 1.5)
+                return LocationFilter(
+                    kind="point",
+                    city=city,
+                    district=district,
+                    name=getattr(loc_filter, "name", None),
+                    lat=getattr(loc_filter, "lat", None),
+                    lon=getattr(loc_filter, "lon", None),
+                    radius_km=radius * 2.0,
+                )
+
+        if step >= 2:
+            # city가 있으면 같은 city 내부 유지
+            if city:
+                return LocationFilter(
+                    kind="city",
+                    city=city,
+                    district=None,
+                    name=city,
+                )
+            return loc_filter
+
+        return loc_filter
+
+
+    def _hard_filter_to_original_city(
+        self,
+        candidates: List[Dict[str, Any]],
+        original_loc_filter: Optional[LocationFilter],
+    ) -> List[Dict[str, Any]]:
+        """
+        원본 요청에 city가 명시되어 있으면, 어떤 확장/후처리 이후에도
+        최종 후보는 반드시 같은 city 안에만 남긴다.
+        """
+        if not candidates or original_loc_filter is None:
+            return candidates
+
+        original_city = str(getattr(original_loc_filter, "city", "") or "").strip()
+        if not original_city:
+            return candidates
+
+        filtered: List[Dict[str, Any]] = []
+        for bakery in candidates:
+            bakery_city = str(
+                bakery.get("city")
+                or bakery.get("region")
+                or bakery.get("_city")
+                or ""
+            ).strip()
+
+            address_blob = " ".join(
+                [
+                    str(bakery.get("address") or "").strip(),
+                    str(bakery.get("road_address") or "").strip(),
+                    str(bakery.get("jibun_address") or "").strip(),
+                    str(bakery.get("roadAddress") or "").strip(),
+                    str(bakery.get("jibunAddress") or "").strip(),
+                ]
+            ).strip()
+
+            city_ok = False
+            if bakery_city:
+                city_ok = bakery_city == original_city
+            elif original_city and original_city in address_blob:
+                city_ok = True
+
+            if city_ok:
+                filtered.append(bakery)
+
+        return filtered
 
 
 if __name__ == "__main__":
