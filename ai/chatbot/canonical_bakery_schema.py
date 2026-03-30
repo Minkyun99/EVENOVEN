@@ -35,17 +35,58 @@ def _safe_int(value: Any, default: Optional[int] = None) -> Optional[int]:
         except Exception:
             return default
 
+import json
+from dataclasses import asdict, dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def _json_unwrap(value: Any, max_depth: int = 3) -> Any:
+    """
+    BigQuery JSON_EXTRACT 결과처럼
+    - '{"a":1}'
+    - '"{\\"a\\":1}"'
+    - '["x","y"]'
+    - '"[\\"x\\", \\"y\\"]"'
+    처럼 들어오는 이중/삼중 JSON 문자열을 안전하게 언랩한다.
+    """
+    cur = value
+    for _ in range(max_depth):
+        if not isinstance(cur, str):
+            return cur
+
+        s = cur.strip()
+        if not s:
+            return s
+
+        try:
+            loaded = json.loads(s)
+        except Exception:
+            return cur
+
+        # 더 이상 문자열이 아니면 종료
+        if not isinstance(loaded, str):
+            return loaded
+
+        # 문자열이면 한 번 더 벗겨본다
+        cur = loaded
+
+    return cur
+
 
 def _safe_dict(value: Any) -> Dict[str, Any]:
     if isinstance(value, dict):
         return value
 
+    value = _json_unwrap(value)
+    if isinstance(value, dict):
+        return value
+
     if isinstance(value, str):
-        value = value.strip()
-        if not value:
+        s = value.strip()
+        if not s:
             return {}
         try:
-            loaded = json.loads(value)
+            loaded = json.loads(s)
             return loaded if isinstance(loaded, dict) else {}
         except Exception:
             return {}
@@ -57,18 +98,21 @@ def _safe_list(value: Any) -> List[Any]:
     if isinstance(value, list):
         return value
 
+    value = _json_unwrap(value)
+    if isinstance(value, list):
+        return value
+
     if isinstance(value, str):
-        value = value.strip()
-        if not value:
+        s = value.strip()
+        if not s:
             return []
         try:
-            loaded = json.loads(value)
+            loaded = json.loads(s)
             return loaded if isinstance(loaded, list) else []
         except Exception:
             return []
 
     return []
-
 
 def _clean_text_tokens(items: Optional[List[Any]]) -> List[str]:
     if not items:
@@ -673,6 +717,16 @@ def normalize_bakery_record(
         raw_data=merged,
     )
 
+    target_name = _safe_str(
+    _first_non_empty(
+        place_name,
+        merged.get("name"),
+        merged.get("place_name"),
+        merged.get("bakery_name"),
+    )
+)
+
+
     return record
 
 
@@ -718,10 +772,56 @@ def normalize_vector_upload_item(item: Dict[str, Any]) -> Dict[str, Any]:
 
     metadata = payload.get("metadata")
     if not isinstance(metadata, dict):
-        metadata = {}
+        metadata = _safe_dict(metadata)
 
-    merged_source = dict(payload)
+    payload_raw_data = _safe_dict(payload.get("raw_data"))
+    metadata_raw_data = _safe_dict(metadata.get("raw_data"))
+
+    merged_source: Dict[str, Any] = {}
+    merged_source.update(payload_raw_data)
+    merged_source.update(metadata_raw_data)
+    merged_source.update(payload)
     merged_source.update(metadata)
+
+    # 키워드 관련 필드는 explicit fallback 우선순위를 다시 태운다.
+    review_keywords_value = _first_non_empty(
+        payload.get("review_keywords"),
+        metadata.get("review_keywords"),
+        payload_raw_data.get("review_keywords"),
+        metadata_raw_data.get("review_keywords"),
+        merged_source.get("review_keywords"),
+    )
+    keywords_value = _first_non_empty(
+        payload.get("keywords"),
+        metadata.get("keywords"),
+        payload_raw_data.get("keywords"),
+        metadata_raw_data.get("keywords"),
+        merged_source.get("keywords"),
+    )
+    keyword_details_value = _first_non_empty(
+        payload.get("keyword_details"),
+        metadata.get("keyword_details"),
+        payload_raw_data.get("keyword_details"),
+        metadata_raw_data.get("keyword_details"),
+        merged_source.get("keyword_details"),
+    )
+    waiting_prediction_value = _first_non_empty(
+        payload.get("waiting_prediction"),
+        payload.get("waiting"),
+        metadata.get("waiting_prediction"),
+        metadata.get("waiting"),
+        payload_raw_data.get("waiting_prediction"),
+        payload_raw_data.get("waiting"),
+        metadata_raw_data.get("waiting_prediction"),
+        metadata_raw_data.get("waiting"),
+        merged_source.get("waiting_prediction"),
+        merged_source.get("waiting"),
+    )
+
+    merged_source["review_keywords"] = review_keywords_value
+    merged_source["keywords"] = keywords_value
+    merged_source["keyword_details"] = keyword_details_value
+    merged_source["waiting_prediction"] = waiting_prediction_value
 
     record = normalize_bakery_record(
         raw_data=merged_source,
@@ -733,9 +833,25 @@ def normalize_vector_upload_item(item: Dict[str, Any]) -> Dict[str, Any]:
             metadata.get("bakery_id"),
             metadata.get("bakeryId"),
         ),
-        batch_id=_first_non_empty(payload.get("batch_id"), metadata.get("batch_id")),
-        place_name=_first_non_empty(payload.get("name"), metadata.get("name"), metadata.get("bakery_name")),
-        source=_safe_str(_first_non_empty(payload.get("source"), metadata.get("source"), "upload_api")),
+        batch_id=_first_non_empty(
+            payload.get("batch_id"),
+            metadata.get("batch_id"),
+            payload_raw_data.get("batch_id"),
+            metadata_raw_data.get("batch_id"),
+        ),
+        place_name=_first_non_empty(
+            payload.get("name"),
+            metadata.get("name"),
+            payload.get("bakery_name"),
+            metadata.get("bakery_name"),
+        ),
+        source=_safe_str(
+            _first_non_empty(
+                payload.get("source"),
+                metadata.get("source"),
+                "upload_api",
+            )
+        ),
         seed=payload,
     )
 

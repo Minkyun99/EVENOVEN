@@ -148,21 +148,20 @@ def _deduplicate_bakeries_by_name_prefer_business_hours(
 
 def _build_keyword_count_map_from_bakery(bakery: Dict[str, Any]) -> Tuple[int, Dict[str, int]]:
     """
-    변경된 스냅샷 구조를 기준으로 키워드 통계를 만든다.
+    키워드 통계를 만든다.
 
-    우선순위:
-    1) keyword_details.keyword_stats[pos_count]  — 가장 정확한 메뉴별 언급수
-    2) keywords/final_keywords 목록              — 키워드 존재 여부만 (count=1)
-    3) review_keywords (네이버 스타일 문장)
+    1) keyword_details.keyword_stats[pos_count] — 정확한 메뉴별 언급수
+    2) keywords/final_keywords 목록             — 키워드 존재 여부 (count=1)
+    3) review_keywords 문장
        - keyword_stats 없으면 count 그대로 사용
-       - 문장 안에서 이미 kw_counts에 있는 키워드 부분매칭으로 언급수 보강
+       - 이미 kw_counts에 있는 키워드가 문장 안에 있으면 count//2 보강
     """
     total = 0
     kw_counts: Dict[str, int] = {}
 
     final_keywords, kw_stats = _get_keywords(bakery)
 
-    # 1) keyword_details.keyword_stats
+    # 1) keyword_stats
     if isinstance(kw_stats, dict) and kw_stats:
         for kw, stat in kw_stats.items():
             kw_name = str(kw or "").strip().strip('"')
@@ -191,16 +190,14 @@ def _build_keyword_count_map_from_bakery(bakery: Dict[str, Any]) -> Tuple[int, D
         for rk in review_kws:
             kw = str((rk or {}).get("keyword") or "").strip().strip('"')
             cnt = _to_int((rk or {}).get("count"), 0)
-            if not kw:
+            if not kw or cnt <= 0:
                 continue
-            if cnt <= 0:
-                cnt = 1
             kw_counts[kw] = kw_counts.get(kw, 0) + cnt
             total += cnt
 
-    # 3b) review_keywords 문장 부분매칭으로 기존 키워드 언급수 보강
-    #     예) "소금빵이 맛있어요" count=50, kw_counts에 "소금빵" 있으면
-    #         kw_counts["소금빵"] += 50//2 = 25
+    # 3b) review_keywords 문장 부분매칭으로 메뉴 키워드 언급수 보강
+    #     예) kw_counts에 "소금빵" 있고, review에 "소금빵이 맛있어요" count=50
+    #         → kw_counts["소금빵"] += 25
     if review_kws and kw_counts:
         for rk in review_kws:
             sentence = str((rk or {}).get("keyword") or "").strip()
@@ -211,82 +208,6 @@ def _build_keyword_count_map_from_bakery(bakery: Dict[str, Any]) -> Tuple[int, D
                 if sentence == kw_name:
                     continue
                 if kw_name in sentence:
-                    boost = max(1, cnt // 2)
-                    kw_counts[kw_name] = kw_counts.get(kw_name, 0) + boost
-                    total += boost
-
-    return total, kw_counts
-    """
-    변경된 스냅샷 구조를 기준으로 키워드 통계를 만든다.
-
-    우선순위:
-    1) keyword_details.keyword_stats[pos_count]  — 가장 정확한 메뉴별 언급수
-    2) keywords/final_keywords 목록              — 키워드 존재 여부만 (count=1)
-    3) review_keywords (네이버 스타일 문장)        — 항상 시도, 문장 안에서 메뉴 키워드 부분매칭
-
-    keyword_stats가 비어 있는 매장이 많으므로
-    review_keywords는 1)과 병합(중복 합산)하지 않고
-    keyword_stats가 없을 때만 count를 채우는 용도로 사용한다.
-    단, 부분매칭으로 추출한 메뉴 키워드는 항상 추가한다.
-    """
-    total = 0
-    kw_counts: Dict[str, int] = {}
-
-    final_keywords, kw_stats = _get_keywords(bakery)
-
-    # 1) keyword_details.keyword_stats — ratio와 pos_count 모두 활용
-    if isinstance(kw_stats, dict) and kw_stats:
-        for kw, stat in kw_stats.items():
-            kw_name = str(kw or "").strip().strip('"')
-            if not kw_name:
-                continue
-            cnt = _to_int((stat or {}).get("pos_count"), 0)
-            if cnt <= 0:
-                cnt = 1
-            kw_counts[kw_name] = kw_counts.get(kw_name, 0) + cnt
-            total += cnt
-
-    # 2) final_keywords만 있을 때 fallback
-    if not kw_counts and final_keywords:
-        for kw in final_keywords:
-            kw_name = str(kw or "").strip().strip('"')
-            if not kw_name:
-                continue
-            kw_counts[kw_name] = kw_counts.get(kw_name, 0) + 1
-            total += 1
-
-    # 3) review_keywords — 두 가지 방식으로 활용
-    #    a) keyword_stats가 완전히 비어 있으면 review_keywords의 count 그대로 사용
-    #    b) review_keywords 문장 안에서 메뉴 키워드 부분매칭 → 언급수 보강
-    review_kws = _parse_review_keywords_raw(bakery)
-
-    if not kw_counts and review_kws:
-        # 3a) keyword_stats 없는 매장: review_keywords count 그대로 사용
-        for rk in review_kws:
-            kw = str((rk or {}).get("keyword") or "").strip().strip('"')
-            cnt = _to_int((rk or {}).get("count"), 0)
-            if not kw:
-                continue
-            if cnt <= 0:
-                cnt = 1
-            kw_counts[kw] = kw_counts.get(kw, 0) + cnt
-            total += cnt
-
-    # 3b) review_keywords 문장 안 부분매칭으로 메뉴 키워드 언급수 보강
-    #     예) "소금빵이 맛있어요" count=50 → kw_counts["소금빵"] += 50
-    #     이렇게 하면 keyword_stats가 없어도 review_keywords에서 메뉴 신호를 얻는다.
-    if review_kws:
-        for rk in review_kws:
-            sentence = str((rk or {}).get("keyword") or "").strip()
-            cnt = _to_int((rk or {}).get("count"), 0)
-            if not sentence or cnt <= 0:
-                continue
-            for kw_name in list(kw_counts.keys()):
-                # 이미 exact key로 있는 경우는 스킵 (중복 방지)
-                if sentence == kw_name:
-                    continue
-                if kw_name in sentence:
-                    # 부분매칭 가중치: review count의 절반 (중복 과장 방지)
                     boost = max(1, cnt // 2)
                     kw_counts[kw_name] = kw_counts.get(kw_name, 0) + boost
                     total += boost
@@ -323,15 +244,20 @@ def compute_popularity_score(
     review_stats_cache: Dict[str, Tuple[int, Dict[str, int]]],
 ) -> float:
     """
-    인기도 점수:
-    - 평점
-    - 키워드 언급 총량(리뷰 수 대용)
+    인기도 점수 (0~10):
+    - 평점 + 키워드 언급 총량(리뷰 수 대용)
+    - rating=0이고 total_reviews=0이면 데이터 없는 매장으로 간주 → 낮은 기본점수
     """
     name = bakery.get("name") or bakery.get("slug_en") or ""
     rating = _parse_rating(bakery)
     total_reviews, _ = review_stats_cache.get(name, (0, {}))
 
-    rating_norm = (rating / 5.0) if rating > 0 else 0.5
+    # 데이터가 전혀 없는 매장: 낮은 기본점수 반환 (상위 랭킹 방지)
+    if rating == 0.0 and total_reviews == 0:
+        return 3.0
+
+    # rating이 0이면 실제 데이터 없음 — 중간값(0.4) 대신 0으로 처리
+    rating_norm = (rating / 5.0) if rating > 0 else 0.0
     max_reviews = 50000.0
     review_norm = log10(total_reviews + 1) / log10(max_reviews + 1)
 
@@ -794,10 +720,14 @@ def rank_bakeries(
                 + 0.8 * (math.log10(total_reviews + 1) / math.log10(50000 + 1))
             )
         else:
+            # 데이터 없는 매장(rating=0, reviews=0)은 하위로 배치
+            has_real_data = (rating > 0) or (total_reviews > 0)
+            data_bonus = 0.0 if has_real_data else -2.0
+
             base_score = (
                 0.60 * (rating / 5.0)
                 + 0.40 * (math.log10(total_reviews + 1) / math.log10(50000 + 1))
-            ) * 10.0
+            ) * 10.0 + data_bonus
 
         if is_flagship_tour and is_flagship:
             base_score += 1.5
