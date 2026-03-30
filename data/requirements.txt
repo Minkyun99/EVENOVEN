@@ -1,0 +1,12 @@
+playwright==1.52.0
+beautifulsoup4==4.12.3
+requests==2.32.3
+urllib3==2.2.2
+google-cloud-storage==2.19.0
+prefect==3.4.1
+google-cloud-storage>=2.14.0
+google-cloud-bigquery>=3.17.0
+psycopg2-binary>=2.9.9
+requests>=2.31.0
+python-dotenv>=1.0.0
+unidecode
