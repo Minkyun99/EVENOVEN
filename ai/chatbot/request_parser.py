@@ -8,24 +8,16 @@ import re
 import requests as _requests
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, TYPE_CHECKING
+from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from schemas import DateTimeConstraint, LocationFilter, TransportMode
-
-if TYPE_CHECKING:
-    from bakery_rag_chatbot import BakeryExpertRAG
-
-
-logger = logging.getLogger("evenoven.ai.request_parser")
-
 from location_module import extract_location_from_query
-
 from region_config import (
     CITY_DISTRICT_MAP,
     DISTRICT_TO_CITY_MAP,
+    infer_city_from_district,
     normalize_city,
     normalize_district,
-    infer_city_from_district,
 )
 
 # =========================================================
@@ -210,70 +202,38 @@ SEOUL_DISTRICTS = {
 }
 
 CITY_ALIASES = {
-    "서울": "서울",
-    "서울시": "서울",
-    "부산": "부산",
-    "부산시": "부산",
-    "대구": "대구",
-    "대구시": "대구",
-    "인천": "인천",
-    "인천시": "인천",
-    "광주": "광주",
-    "광주시": "광주",
-    "대전": "대전",
-    "대전시": "대전",
-    "울산": "울산",
-    "울산시": "울산",
-    "세종": "세종",
-    "세종시": "세종",
-    "경기": "경기",
-    "경기도": "경기",
-    "강원": "강원",
-    "강원도": "강원",
-    "충북": "충북",
-    "충청북도": "충북",
-    "충남": "충남",
-    "충청남도": "충남",
-    "전북": "전북",
-    "전라북도": "전북",
-    "전남": "전남",
-    "전라남도": "전남",
-    "경북": "경북",
-    "경상북도": "경북",
-    "경남": "경남",
-    "경상남도": "경남",
-    "제주": "제주",
-    "제주도": "제주",
-    "제주특별자치도": "제주",
+    "서울": "서울", "서울시": "서울", "서울특별시": "서울",
+    "부산": "부산", "부산시": "부산", "부산광역시": "부산",
+    "대구": "대구", "대구시": "대구", "대구광역시": "대구",
+    "인천": "인천", "인천시": "인천", "인천광역시": "인천",
+    "광주": "광주", "광주시": "광주", "광주광역시": "광주",
+    "대전": "대전", "대전시": "대전", "대전광역시": "대전",
+    "울산": "울산", "울산시": "울산", "울산광역시": "울산",
+    "세종": "세종", "세종시": "세종", "세종특별자치시": "세종",
+    "경기": "경기", "경기도": "경기",
+    "강원": "강원", "강원도": "강원",
+    "충북": "충북", "충청북도": "충북",
+    "충남": "충남", "충청남도": "충남",
+    "전북": "전북", "전라북도": "전북",
+    "전남": "전남", "전라남도": "전남",
+    "경북": "경북", "경상북도": "경북",
+    "경남": "경남", "경상남도": "경남",
+    "제주": "제주", "제주도": "제주", "제주특별자치도": "제주",
 }
 
 KNOWLEDGE_HINTS = (
     "뭐야", "무엇", "설명", "뜻", "유래", "차이", "종류", "레시피", "만드는 법",
     "칼로리", "보관", "역사", "정의", "알려줘",
 )
-
-# 빵집과 무관한 일상/개인 질문 토큰
-OFF_TOPIC_HINTS = (
-    "넌 누구", "너는 누구", "누구야", "누구니", "누구세요",
-    "이름이 뭐", "이름이뭐", "뭘 할 수 있", "뭘할수있",
-    "어떤 ai", "어떤ai", "어떤 모델", "gpt", "claude", "chatgpt", "챗gpt",
-    "날씨", "주식", "환율", "뉴스", "영화 추천", "노래 추천", "책 추천", "게임 추천",
-    "안녕", "하이", "헬로", "hello", "hi",
-    "심심해", "오늘 뭐해", "테스트", "test",
-)
-
-# 베이커리 관련 키워드 (있으면 off_topic 제외)
-BAKERY_HINTS = (
-    "빵", "베이커리", "케이크", "디저트", "소금빵", "크로와상",
-    "에그타르트", "마카롱", "타르트", "도넛", "쿠키", "스콘",
-    "바게트", "휘낭시에", "마들렌", "까눌레", "추천", "맛집", "방문", "코스",
+RECOMMENDATION_HINTS = (
+    "추천", "맛집", "빵집", "베이커리", "카페", "디저트", "코스", "루트", "일정"
 )
 
 CAR_TOKENS = ("자차", "차로", "자동차", "운전", "주차", "렌트", "렌터카", "car")
 WALK_TOKENS = ("도보", "걸어", "걸어서", "산책", "walk")
 BUS_TOKENS = ("버스",)
 SUBWAY_TOKENS = ("지하철", "전철", "subway")
-TRANSIT_TOKENS = ("대중교통", "환승", "버스+지하철", "버스 지하철", "transit")
+TRANSIT_TOKENS = ("대중교통", "환승", "버스+지하철", "버스 지하철", "transit", "transit_mixed")
 
 NOW_WORDS = ("지금", "당장", "바로")
 TODAY_WORDS = ("오늘",)
@@ -291,7 +251,7 @@ DATE_RANGE_PATTERN = re.compile(
 )
 DATE_SINGLE_PATTERN = re.compile(r"(?P<m>\d{1,2})\s*월\s*(?P<d>\d{1,2})\s*일?")
 ISO_DATE_PATTERN = re.compile(r"(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})")
-DISTRICT_PATTERN = re.compile(r"([가-힣]+(?:시|군|구))")
+DISTRICT_PATTERN = re.compile(r"([가-힣]+(?:구|군))")
 DONG_PATTERN = re.compile(r"([가-힣0-9]+(?:동|읍|면|리))")
 
 BLOCKED_DONG_CONTEXT_PATTERNS = [
@@ -308,6 +268,12 @@ BLOCKED_DONG_CONTEXT_PATTERNS = [
 
 GENERIC_DONG_BLOCKLIST = {
     "이동", "도보이동", "대중교통이동", "자차이동", "버스이동", "지하철이동",
+}
+GENERIC_NON_MENU_TOKENS = {
+    "추천", "추천해줘", "추천해주세요", "추천해 주세요",
+    "알려줘", "알려주세요", "찾아줘", "찾아주세요",
+    "맛집", "빵집", "베이커리", "카페", "디저트",
+    "루트", "코스", "일정", "오픈런",
 }
 
 
@@ -487,7 +453,8 @@ def resolve_request_context(
 
     msg_menu, msg_menu_logs = _extract_menu_keywords(
         text=message,
-        menu_keywords_set=menu_keywords_set or set(),
+        menu_keywords_set=menu_kw_set,
+        alias_reverse_map=alias_map,
     )
     logs.extend(msg_menu_logs)
 
@@ -501,34 +468,35 @@ def resolve_request_context(
     kw_dt, kw_dt_logs = _parse_datetime_from_keyword(keyword_dict)
     logs.extend(kw_dt_logs)
 
-    kw_menu, kw_menu_logs = _extract_keyword_menu_list(keyword_dict)
+    kw_menu, kw_menu_logs = _extract_keyword_menu_list(
+        keyword_dict,
+        menu_keywords_set=menu_kw_set,
+        alias_reverse_map=alias_map,
+    )
     logs.extend(kw_menu_logs)
 
     # 3) precedence: message 우선, 없으면 keyword
     if msg_loc is not None:
         loc_filter = msg_loc
-    elif kw_loc is not None:
-        loc_filter = kw_loc
-    else:
-        loc_filter = None
-    transport_mode = msg_transport if msg_transport is not None else kw_transport
-    dt_constraint = _merge_datetime_constraint(primary=msg_dt, fallback=kw_dt)
-    menu_keywords = msg_menu if msg_menu else kw_menu
-
-    if msg_loc is not None:
         logs.append("✅ 위치 결정: message 위치 우선 사용")
     elif kw_loc is not None:
+        loc_filter = kw_loc
         logs.append("✅ 위치 결정: keyword 위치 사용")
     else:
+        loc_filter = None
         logs.append("ℹ️ 위치 결정: 위치 없음")
 
     if msg_transport is not None:
+        transport_mode = msg_transport
         logs.append("✅ 이동수단 결정: message 이동수단 우선 사용")
     elif kw_transport is not None:
+        transport_mode = kw_transport
         logs.append("✅ 이동수단 결정: keyword 이동수단 사용")
     else:
+        transport_mode = None
         logs.append("ℹ️ 이동수단 결정: 기본값 사용")
 
+    dt_constraint = _merge_datetime_constraint(primary=msg_dt, fallback=kw_dt)
     if _has_meaningful_datetime(msg_dt):
         logs.append("✅ 날짜 결정: message 날짜 우선 사용")
     elif _has_meaningful_datetime(kw_dt):
@@ -536,6 +504,7 @@ def resolve_request_context(
     else:
         logs.append("ℹ️ 날짜 결정: 기본값 사용")
 
+    menu_keywords = msg_menu if msg_menu else kw_menu
     if msg_menu:
         logs.append("✅ 키워드 결정: message 키워드 우선 사용")
     elif kw_menu:
@@ -593,6 +562,20 @@ def resolve_request_context(
     )
 
 
+def parse_request(
+    message: str,
+    keyword: Optional[Any] = None,
+    menu_keywords_set: Optional[Iterable[str]] = None,
+    alias_reverse_map: Optional[Dict[str, str]] = None,
+) -> ResolvedRequestContext:
+    return resolve_request_context(
+        message=message,
+        keyword=keyword,
+        menu_keywords_set=menu_keywords_set,
+        alias_reverse_map=alias_reverse_map,
+    )
+
+
 # =========================================================
 # Keyword normalization
 # =========================================================
@@ -600,21 +583,20 @@ def resolve_request_context(
 def _normalize_keyword_dict(keyword: Optional[Any]) -> Dict[str, Any]:
     if keyword is None:
         return {}
-
     if isinstance(keyword, dict):
         return dict(keyword)
 
-    data = {}
+    data: Dict[str, Any] = {}
     for field_name in ("region", "city", "district", "startDate", "endDate", "keywords", "transport"):
         if hasattr(keyword, field_name):
             data[field_name] = getattr(keyword, field_name)
-
     return data
 
 
 # =========================================================
 # Location parsing
 # =========================================================
+
 def _normalize_city_value(value: Any) -> Optional[str]:
     s = _safe_text(value)
     if not s:
@@ -636,26 +618,14 @@ def _infer_city_from_district_safe(district: Optional[str]) -> Optional[str]:
     return infer_city_from_district(district) or DISTRICT_TO_CITY_MAP.get(district)
 
 
-def _infer_district_from_message_context(
-    text: str,
-    city: Optional[str],
-    dong: Optional[str],
-) -> Optional[str]:
-    """
-    message 자체에 district가 직접 없을 때의 보강용.
-    1) 같은 문장에 city 소속 district 토큰이 숨어 있으면 사용
-    2) 없으면 None 반환
-    """
+def _infer_district_from_message_context(text: str, city: Optional[str], dong: Optional[str]) -> Optional[str]:
     if not text or not city or not dong:
         return None
-
     normalized_city = normalize_city(city) or city
     candidates = CITY_DISTRICT_MAP.get(normalized_city, []) or []
-
     for district in candidates:
         if district and district in text:
             return district
-
     return None
 
 
@@ -686,14 +656,15 @@ def _extract_point_location_from_message(message: str) -> tuple[Optional[Locatio
         return None, logs
 
     try:
-        point_filter, point_logs = extract_location_from_query(text)
+        loc_result = extract_location_from_query(text)
     except Exception as e:
         logs.append(f"⚠️ message point 위치 파싱 실패: {e}")
         return None, logs
 
+    point_filter = loc_result[0] if isinstance(loc_result, tuple) else loc_result
+    point_logs = loc_result[1] if isinstance(loc_result, tuple) and len(loc_result) > 1 else []
     if point_logs:
-        for line in point_logs:
-            logs.append(line)
+        logs.extend([str(x) for x in point_logs])
 
     if point_filter and getattr(point_filter, "kind", None) == "point":
         logs.append(
@@ -705,57 +676,6 @@ def _extract_point_location_from_message(message: str) -> tuple[Optional[Locatio
             f"radius_km={getattr(point_filter, 'radius_km', None)}"
         )
         return point_filter, logs
-
-    return None, logs
-
-
-
-def _sanitize_text_for_location_parse(text: str) -> str:
-    cleaned = str(text or "")
-    for pat in BLOCKED_DONG_CONTEXT_PATTERNS:
-        cleaned = pat.sub(" ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    return cleaned
-
-
-def _is_blocked_dong_candidate(token: Optional[str]) -> bool:
-    token = _safe_text(token)
-    if not token:
-        return False
-    compact = re.sub(r"\s+", "", token)
-    if compact in GENERIC_DONG_BLOCKLIST:
-        return True
-    if compact.endswith("이동") and compact in GENERIC_DONG_BLOCKLIST:
-        return True
-    return False
-
-
-def _extract_point_location_from_message(message: str) -> tuple[Optional[LocationFilter], List[str]]:
-    logs: List[str] = []
-    text = (message or "").strip()
-    if not text:
-        return None, logs
-
-    try:
-        point_filter, point_logs = extract_location_from_query(text)
-    except Exception as e:
-        logs.append(f"⚠️ message point 위치 파싱 실패: {e}")
-        return None, logs
-
-    if point_logs:
-        logs.extend(point_logs)
-
-    if point_filter and getattr(point_filter, "kind", None) == "point":
-        logs.append(
-            "📍 message 위치 파싱: "
-            f"kind=point, city={getattr(point_filter, 'city', None)}, "
-            f"district={getattr(point_filter, 'district', None)}, "
-            f"name={getattr(point_filter, 'name', None)}, "
-            f"lat={getattr(point_filter, 'lat', None)}, lon={getattr(point_filter, 'lon', None)}, "
-            f"radius_km={getattr(point_filter, 'radius_km', None)}"
-        )
-        return point_filter, logs
-
     return None, logs
 
 
@@ -766,8 +686,7 @@ def _parse_location_from_message(message: str) -> tuple[Optional[LocationFilter]
         return None, logs
 
     point_loc, point_logs = _extract_point_location_from_message(text)
-    if point_logs:
-        logs.extend(point_logs)
+    logs.extend(point_logs)
     if point_loc is not None:
         return point_loc, logs
 
@@ -791,64 +710,30 @@ def _parse_location_from_message(message: str) -> tuple[Optional[LocationFilter]
 
     if district:
         district = _normalize_district_value(district, city=city)
-
     if district and not city:
         city = _infer_city_from_district_safe(district)
-
     if district in SEOUL_DISTRICTS and not city:
         city = "서울"
-
     if city:
         city = _normalize_city_value(city)
 
     if dong and city and not district:
-        inferred_district = _infer_district_from_message_context(
-            text=parse_text,
-            city=city,
-            dong=dong,
-        )
+        inferred_district = _infer_district_from_message_context(parse_text, city, dong)
         if inferred_district:
             district = inferred_district
-            logs.append(
-                f"📍 message 위치 보강: dong='{dong}' -> district='{district}' (message context)"
-            )
+            logs.append(f"📍 message 위치 보강: dong='{dong}' -> district='{district}' (message context)")
         else:
-            logs.append(
-                f"ℹ️ message 위치 보강 실패: dong='{dong}', city='{city}' -> district 미확정"
-            )
+            logs.append(f"ℹ️ message 위치 보강 실패: dong='{dong}', city='{city}' -> district 미확정")
 
     if dong and city:
-        logs.append(
-            f"📍 message 위치 파싱: kind=dong, city={city}, district={district}, name={dong}"
-        )
-        return _make_location_filter(
-            kind="dong",
-            city=city,
-            district=district,
-            name=dong,
-        ), logs
-
+        logs.append(f"📍 message 위치 파싱: kind=dong, city={city}, district={district}, name={dong}")
+        return _make_location_filter(kind="dong", city=city, district=district, name=dong), logs
     if district:
-        logs.append(
-            f"📍 message 위치 파싱: kind=district, city={city}, district={district}, name={district}"
-        )
-        return _make_location_filter(
-            kind="district",
-            city=city,
-            district=district,
-            name=district,
-        ), logs
-
+        logs.append(f"📍 message 위치 파싱: kind=district, city={city}, district={district}, name={district}")
+        return _make_location_filter(kind="district", city=city, district=district, name=district), logs
     if city:
-        logs.append(
-            f"📍 message 위치 파싱: kind=city, city={city}, district=None, name={city}"
-        )
-        return _make_location_filter(
-            kind="city",
-            city=city,
-            district=None,
-            name=city,
-        ), logs
+        logs.append(f"📍 message 위치 파싱: kind=city, city={city}, district=None, name={city}")
+        return _make_location_filter(kind="city", city=city, district=None, name=city), logs
 
     logs.append("ℹ️ message에서 위치를 찾지 못함")
     return None, logs
@@ -864,28 +749,15 @@ def _parse_location_from_keyword(keyword_dict: Dict[str, Any]) -> tuple[Optional
 
     if district and not city:
         city = _infer_city_from_district_safe(district)
-
     if district and district in SEOUL_DISTRICTS and not city:
         city = "서울"
 
     if district:
         logs.append(f"📍 keyword 위치 보강: kind=district, city={city}, district={district}")
-        return _make_location_filter(
-            kind="district",
-            city=city,
-            district=district,
-            name=district,
-        ), logs
-
+        return _make_location_filter(kind="district", city=city, district=district, name=district), logs
     if city:
         logs.append(f"📍 keyword 위치 보강: kind=city, city={city}")
-        return _make_location_filter(
-            kind="city",
-            city=city,
-            district=None,
-            name=city,
-        ), logs
-
+        return _make_location_filter(kind="city", city=city, district=None, name=city), logs
     return None, logs
 
 
@@ -893,19 +765,13 @@ def _find_city(text: str) -> Optional[str]:
     raw = _safe_text(text)
     if not raw:
         return None
-
     best = None
     best_len = -1
     for alias, canonical in CITY_ALIASES.items():
         if alias and alias in raw and len(alias) > best_len:
             best = canonical
             best_len = len(alias)
-
     return normalize_city(best) if best else None
-
-
-def _safe_city(value: Any) -> Optional[str]:
-    return _normalize_city_value(value)
 
 
 # =========================================================
@@ -915,33 +781,27 @@ def _safe_city(value: Any) -> Optional[str]:
 def _parse_transport_from_message(message: str) -> tuple[Optional[Any], List[str]]:
     logs: List[str] = []
     text = (message or "").strip().lower()
-
     if not text:
         return None, logs
 
     if any(token in text for token in CAR_TOKENS):
         logs.append("🚗 message 이동수단 인식: 자차(car)")
         return _resolve_transport_mode("car"), logs
-
     if any(token in text for token in WALK_TOKENS):
         logs.append("🚶 message 이동수단 인식: 도보(walk)")
         return _resolve_transport_mode("walk"), logs
 
     has_subway = any(token in text for token in SUBWAY_TOKENS)
     has_bus = any(token in text for token in BUS_TOKENS)
-
     if has_subway and has_bus:
         logs.append("🚉🚌 message 이동수단 인식: 지하철+버스 혼합(대중교통)")
         return _resolve_transport_mode("transit_mixed"), logs
-
     if any(token in text for token in TRANSIT_TOKENS):
         logs.append("🚉 message 이동수단 인식: 대중교통(transit_mixed)")
         return _resolve_transport_mode("transit_mixed"), logs
-
     if has_subway:
         logs.append("🚇 message 이동수단 인식: 지하철(subway)")
         return _resolve_transport_mode("subway"), logs
-
     if has_bus:
         logs.append("🚌 message 이동수단 인식: 버스(bus)")
         return _resolve_transport_mode("bus"), logs
@@ -955,7 +815,6 @@ def _parse_transport_from_keyword(keyword_dict: Dict[str, Any]) -> tuple[Optiona
     raw = _safe_text(keyword_dict.get("transport"))
     if not raw:
         return None, logs
-
     norm = raw.lower().replace(" ", "")
     if raw in ("대중교통", "대중 교통") or norm in ("transit", "transit_mixed", "bus+subway", "subway+bus"):
         logs.append("🚉 keyword 이동수단 보강: transit_mixed")
@@ -972,7 +831,6 @@ def _parse_transport_from_keyword(keyword_dict: Dict[str, Any]) -> tuple[Optiona
     if raw in ("자차", "차", "자동차") or norm == "car":
         logs.append("🚗 keyword 이동수단 보강: car")
         return _resolve_transport_mode("car"), logs
-
     logs.append(f"ℹ️ keyword 이동수단 해석 불가: {raw}")
     return None, logs
 
@@ -1005,10 +863,8 @@ def _parse_datetime_from_message(message: str) -> tuple[Optional[DateTimeConstra
 
     range_match = DATE_RANGE_PATTERN.search(text)
     if range_match:
-        sm = int(range_match.group("sm"))
-        sd = int(range_match.group("sd"))
-        em = int(range_match.group("em"))
-        ed = int(range_match.group("ed"))
+        sm = int(range_match.group("sm")); sd = int(range_match.group("sd"))
+        em = int(range_match.group("em")); ed = int(range_match.group("ed"))
         year = today.year
         start_date = _safe_make_date(year, sm, sd)
         end_date = _safe_make_date(year, em, ed)
@@ -1016,18 +872,15 @@ def _parse_datetime_from_message(message: str) -> tuple[Optional[DateTimeConstra
     if start_date is None:
         single_match = DATE_SINGLE_PATTERN.search(text)
         if single_match:
-            m = int(single_match.group("m"))
-            d = int(single_match.group("d"))
+            m = int(single_match.group("m")); d = int(single_match.group("d"))
             start_date = _safe_make_date(today.year, m, d)
             end_date = start_date
 
     for pattern in TIME_RANGE_PATTERNS:
         m = pattern.search(text)
         if m:
-            sh = int(m.group("sh"))
-            eh = int(m.group("eh"))
-            sm = int(m.groupdict().get("sm") or 0)
-            em = int(m.groupdict().get("em") or 0)
+            sh = int(m.group("sh")); eh = int(m.group("eh"))
+            sm = int(m.groupdict().get("sm") or 0); em = int(m.groupdict().get("em") or 0)
             start_time = _safe_make_time(sh, sm)
             end_time = _safe_make_time(eh, em)
             break
@@ -1064,13 +917,10 @@ def _parse_datetime_from_keyword(keyword_dict: Dict[str, Any]) -> tuple[Optional
     logs: List[str] = []
     start_raw = _safe_text(keyword_dict.get("startDate"))
     end_raw = _safe_text(keyword_dict.get("endDate"))
-
     start_date = _parse_date_string(start_raw) if start_raw else None
     end_date = _parse_date_string(end_raw) if end_raw else None
-
     if not start_date and not end_date:
         return None, logs
-
     logs.append("🗓 keyword 날짜 보강 성공")
     return _make_datetime_constraint(
         start_date=start_date,
@@ -1080,17 +930,13 @@ def _parse_datetime_from_keyword(keyword_dict: Dict[str, Any]) -> tuple[Optional
     ), logs
 
 
-def _merge_datetime_constraint(
-    primary: Optional[DateTimeConstraint],
-    fallback: Optional[DateTimeConstraint],
-) -> Optional[DateTimeConstraint]:
+def _merge_datetime_constraint(primary: Optional[DateTimeConstraint], fallback: Optional[DateTimeConstraint]) -> Optional[DateTimeConstraint]:
     if primary is None and fallback is None:
         return None
     if primary is None:
         return fallback
     if fallback is None:
         return primary
-
     return _make_datetime_constraint(
         start_date=getattr(primary, "start_date", None) or getattr(fallback, "start_date", None),
         end_date=getattr(primary, "end_date", None) or getattr(fallback, "end_date", None),
@@ -1102,29 +948,19 @@ def _merge_datetime_constraint(
 def _has_meaningful_datetime(dt_constraint: Optional[DateTimeConstraint]) -> bool:
     if dt_constraint is None:
         return False
-    return any(
-        getattr(dt_constraint, attr, None) is not None
-        for attr in ("start_date", "end_date", "start_time", "end_time")
-    )
+    return any(getattr(dt_constraint, attr, None) is not None for attr in ("start_date", "end_date", "start_time", "end_time"))
 
 
 def _parse_date_string(value: str) -> Optional[date]:
     if not value:
         return None
-
     iso = ISO_DATE_PATTERN.fullmatch(value)
     if iso:
-        return _safe_make_date(
-            int(iso.group("y")),
-            int(iso.group("m")),
-            int(iso.group("d")),
-        )
-
+        return _safe_make_date(int(iso.group("y")), int(iso.group("m")), int(iso.group("d")))
     single = DATE_SINGLE_PATTERN.fullmatch(value)
     if single:
         today = datetime.now().date()
         return _safe_make_date(today.year, int(single.group("m")), int(single.group("d")))
-
     return None
 
 
@@ -1149,43 +985,69 @@ def _safe_make_time(h: int, m: int) -> Optional[time]:
 def _extract_menu_keywords(
     text: str,
     menu_keywords_set: Iterable[str],
+    alias_reverse_map: Optional[Dict[str, str]] = None,
 ) -> tuple[List[str], List[str]]:
     logs: List[str] = []
     msg = (text or "").strip()
     if not msg:
         return [], logs
 
-    normalized_set = sorted(
-        {str(x).strip() for x in menu_keywords_set if str(x).strip()},
-        key=len,
-        reverse=True,
-    )
+    alias_reverse_map = alias_reverse_map or {}
+
+    normalized_msg = msg
+    normalized_msg = re.sub(r"\btransit_mixed\b", " ", normalized_msg, flags=re.IGNORECASE)
+    normalized_msg = re.sub(r"\bsubway\b", " ", normalized_msg, flags=re.IGNORECASE)
+    normalized_msg = re.sub(r"\bbus\b", " ", normalized_msg, flags=re.IGNORECASE)
+    normalized_msg = re.sub(r"\bwalk\b", " ", normalized_msg, flags=re.IGNORECASE)
+    normalized_msg = re.sub(r"\bcar\b", " ", normalized_msg, flags=re.IGNORECASE)
+    normalized_msg = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", " ", normalized_msg)
+    normalized_msg = re.sub(r"\s+", " ", normalized_msg).strip()
+
+    normalized_set = sorted({str(x).strip() for x in menu_keywords_set if str(x).strip()}, key=len, reverse=True)
 
     found: List[str] = []
     for keyword in normalized_set:
-        if keyword and keyword in msg:
-            found.append(keyword)
+        if keyword and keyword in normalized_msg:
+            canonical = alias_reverse_map.get(keyword, keyword)
+            found.append(canonical)
 
-    found = _dedupe_keep_order(found)
+    for alias, canonical in alias_reverse_map.items():
+        if alias and alias in normalized_msg:
+            found.append(canonical)
+
+    found = _dedupe_keep_order([x for x in found if x and x.replace(" ", "") not in {g.replace(" ", "") for g in GENERIC_NON_MENU_TOKENS}])
 
     if found:
         logs.append(f"🍞 message 키워드 인식: {found}")
     else:
         logs.append("ℹ️ message에서 메뉴 키워드를 찾지 못함")
-
     return found, logs
 
 
-def _extract_keyword_menu_list(keyword_dict: Dict[str, Any]) -> tuple[List[str], List[str]]:
+def _extract_keyword_menu_list(
+    keyword_dict: Dict[str, Any],
+    menu_keywords_set: Optional[Iterable[str]] = None,
+    alias_reverse_map: Optional[Dict[str, str]] = None,
+) -> tuple[List[str], List[str]]:
     logs: List[str] = []
     raw = keyword_dict.get("keywords")
-
     if not isinstance(raw, list):
         return [], logs
 
-    found = [str(x).strip() for x in raw if str(x).strip()]
-    found = _dedupe_keep_order(found)
+    menu_set = set(menu_keywords_set or set())
+    alias_reverse_map = alias_reverse_map or {}
 
+    found: List[str] = []
+    for x in raw:
+        token = _safe_text(x)
+        if not token:
+            continue
+        token = alias_reverse_map.get(token, token)
+        if menu_set and token not in menu_set:
+            continue
+        found.append(token)
+
+    found = _dedupe_keep_order(found)
     if found:
         logs.append(f"🍞 keyword 키워드 보강: {found}")
     return found, logs
@@ -1193,19 +1055,6 @@ def _extract_keyword_menu_list(keyword_dict: Dict[str, Any]) -> tuple[List[str],
 
 def _infer_query_type(message: str, menu_keywords: Sequence[str]) -> str:
     text = (message or "").strip()
-    compact = text.replace(" ", "").lower()
-
-    # 베이커리 관련 토큰이 있으면 off_topic 아님
-    has_bakery = any(token in text for token in BAKERY_HINTS)
-
-    if not has_bakery:
-        # off_topic 패턴 감지
-        if any(token in text for token in OFF_TOPIC_HINTS):
-            return "off_topic"
-        # 메뉴 키워드도 없고, 베이커리 관련 단어도 없고, 5자 이하 짧은 질문
-        if len(compact) <= 5 and not menu_keywords:
-            return "off_topic"
-
     if any(token in text for token in KNOWLEDGE_HINTS) and not _contains_recommendation_words(text):
         return "knowledge"
     return "recommendation"
@@ -1214,18 +1063,18 @@ def _infer_query_type(message: str, menu_keywords: Sequence[str]) -> str:
 def _infer_intent_flags(message: str, menu_keywords: Sequence[str]) -> Dict[str, Any]:
     text = (message or "").strip()
     return {
-        "is_flagship_tour": "플래그십" in text or "대표" in text or "시그니처" in text,
+        "is_flagship_tour": bool(re.search(r"성지순례|유명한곳|대표빵집|시그니처", text)),
         "has_menu_focus": len(menu_keywords) > 0,
-        "is_route_request": _contains_recommendation_words(text),
+        "is_route_request": bool(re.search(r"추천|코스|루트|일정|오픈런|투어", text)) or len(menu_keywords) > 0,
     }
 
 
 def _contains_recommendation_words(text: str) -> bool:
-    return any(token in text for token in ("추천", "코스", "루트", "빵지순례", "가볼만", "어디"))
+    return any(token in (text or "") for token in RECOMMENDATION_HINTS)
 
 
 # =========================================================
-# Query build
+# Query builders
 # =========================================================
 
 def _build_effective_query(
@@ -1236,33 +1085,39 @@ def _build_effective_query(
     dt_constraint: DateTimeConstraint,
 ) -> str:
     parts: List[str] = []
+    msg = _safe_text(message)
+    if msg:
+        parts.append(msg)
 
-    location_text = _build_location_text(loc_filter)
-    if location_text:
-        parts.append(location_text)
+    if loc_filter is not None:
+        if getattr(loc_filter, "name", None):
+            name = _safe_text(getattr(loc_filter, "name", None))
+            if name and name not in parts:
+                parts.append(name)
+        else:
+            city = _safe_text(getattr(loc_filter, "city", None))
+            district = _safe_text(getattr(loc_filter, "district", None))
+            if city:
+                parts.append(city)
+            if district and district != city:
+                parts.append(district)
 
     if menu_keywords:
-        parts.append(" ".join(menu_keywords))
+        parts.extend([_safe_text(x) for x in menu_keywords if _safe_text(x)])
 
-    transport_text = _transport_value(transport_mode)
-    if transport_text:
-        parts.append(transport_text)
+    mode_text = _transport_mode_to_query_token(transport_mode)
+    if mode_text:
+        parts.append(mode_text)
 
-    date_text = _build_date_text(dt_constraint)
-    if date_text:
-        parts.append(date_text)
+    sd = getattr(dt_constraint, "start_date", None)
+    ed = getattr(dt_constraint, "end_date", None)
+    if sd and ed:
+        if sd == ed:
+            parts.append(sd.isoformat())
+        else:
+            parts.append(f"{sd.isoformat()}~{ed.isoformat()}")
 
-    raw_message = (message or "").strip()
-    if raw_message and not parts:
-        return raw_message
-
-    if raw_message:
-        for token in ("추천해줘", "추천", "알려줘", "찾아줘"):
-            raw_message = raw_message.replace(token, "").strip()
-        if raw_message and raw_message not in parts:
-            parts.append(raw_message)
-
-    return " ".join([p for p in parts if p]).strip() or (message or "").strip()
+    return re.sub(r"\s+", " ", " ".join([p for p in parts if p])).strip()
 
 
 def _build_search_queries(
@@ -1273,180 +1128,115 @@ def _build_search_queries(
     query_type: str,
 ) -> List[str]:
     queries: List[str] = []
+    if query_type == "knowledge":
+        return [_safe_text(effective_query)] if _safe_text(effective_query) else []
 
-    if effective_query:
-        queries.append(effective_query)
+    loc_parts: List[str] = []
+    if loc_filter is not None:
+        for v in [getattr(loc_filter, "name", None), getattr(loc_filter, "city", None), getattr(loc_filter, "district", None)]:
+            s = _safe_text(v)
+            if s and s not in loc_parts:
+                loc_parts.append(s)
 
-    location_text = _build_location_text(loc_filter)
-    if menu_keywords and location_text:
-        queries.append(f"{location_text} {' '.join(menu_keywords)}")
-    elif menu_keywords:
-        queries.append(" ".join(menu_keywords))
+    menu_text = " ".join([_safe_text(x) for x in menu_keywords if _safe_text(x)])
+    loc_text = " ".join(loc_parts).strip()
 
-    if query_type == "recommendation" and menu_keywords:
-        transport_text = _transport_value(transport_mode)
-        parts = [location_text, " ".join(menu_keywords), transport_text, "빵집 추천"]
-        queries.append(" ".join([p for p in parts if p]).strip())
+    if loc_text and menu_text:
+        queries.append(f"{loc_text} {menu_text} 빵집")
+        queries.append(f"{loc_text} {menu_text} 베이커리")
+    elif loc_text:
+        queries.append(f"{loc_text} 빵집")
+    elif menu_text:
+        queries.append(f"{menu_text} 빵집")
 
-    return _dedupe_keep_order([q for q in queries if q])
+    compact = _safe_text(effective_query)
+    if compact:
+        queries.append(compact)
 
+    mode_text = _transport_mode_to_query_token(transport_mode)
+    if mode_text and not loc_text and not menu_text:
+        queries.append(mode_text)
 
-# =========================================================
-# Generic object factories
-# =========================================================
-
-def _make_location_filter(**kwargs: Any) -> LocationFilter:
-    defaults = {
-        "kind": "none",
-        "city": None,
-        "district": None,
-        "name": None,
-        "lat": None,
-        "lon": None,
-        "radius_km": None,
-    }
-    defaults.update(kwargs)
-    return _instantiate_with_filtered_kwargs(LocationFilter, defaults)
-
-
-def _make_datetime_constraint(**kwargs: Any) -> DateTimeConstraint:
-    defaults = {
-        "start_date": None,
-        "end_date": None,
-        "start_time": None,
-        "end_time": None,
-        "weekdays": [],
-        "is_today_request": False,
-        "is_immediate_request": False,
-        "use_now_if_missing": False,
-        "trip_days": 1,
-    }
-    defaults.update(kwargs)
-
-    if defaults["start_date"] is not None and defaults["end_date"] is None:
-        defaults["end_date"] = defaults["start_date"]
-
-    if defaults["start_date"] == datetime.now().date() and defaults["end_date"] == defaults["start_date"]:
-        defaults["is_today_request"] = True
-
-    if defaults["start_time"] is not None and defaults["end_time"] is None:
-        defaults["use_now_if_missing"] = True
-
-    if defaults["start_date"] and defaults["end_date"]:
-        try:
-            defaults["trip_days"] = (defaults["end_date"] - defaults["start_date"]).days + 1
-        except Exception:
-            defaults["trip_days"] = 1
-
-    return _instantiate_with_filtered_kwargs(DateTimeConstraint, defaults)
-
-
-def _instantiate_with_filtered_kwargs(cls: Any, values: Dict[str, Any]) -> Any:
-    try:
-        sig = inspect.signature(cls)
-        allowed = set(sig.parameters.keys())
-        filtered = {k: v for k, v in values.items() if k in allowed}
-        obj = cls(**filtered)
-    except Exception:
-        try:
-            obj = cls()
-        except Exception:
-            obj = object.__new__(cls)
-
-    for k, v in values.items():
-        if not hasattr(obj, k):
-            try:
-                setattr(obj, k, v)
-            except Exception:
-                pass
-        else:
-            current = getattr(obj, k, None)
-            if current is None:
-                try:
-                    setattr(obj, k, v)
-                except Exception:
-                    pass
-
-    return obj
-
-
-def _resolve_transport_mode(value: Any) -> Any:
-    if value is None:
-        return value
-
-    if isinstance(value, TransportMode):
-        return value
-
-    raw = str(value).strip().lower()
-
-    candidate_names = {
-        "walk": ["WALK"],
-        "car": ["CAR"],
-        "bus": ["BUS"],
-        "subway": ["SUBWAY"],
-        "transit_mixed": ["TRANSIT_MIXED", "TRANSIT", "PUBLIC_TRANSIT"],
-    }.get(raw, [])
-
-    for name in candidate_names:
-        if hasattr(TransportMode, name):
-            return getattr(TransportMode, name)
-
-    try:
-        return TransportMode(raw)
-    except Exception:
-        return raw
+    return _dedupe_keep_order([q for q in queries if _safe_text(q)])[:5]
 
 
 # =========================================================
-# Utils
+# Small helpers
 # =========================================================
 
-def _transport_value(value: Any) -> str:
+def _safe_text(value: Any) -> str:
     if value is None:
         return ""
-    return getattr(value, "value", str(value))
-
-
-def _build_location_text(loc_filter: Optional[LocationFilter]) -> str:
-    if loc_filter is None:
+    try:
+        return str(value).strip()
+    except Exception:
         return ""
 
-    parts = [
-        _safe_text(getattr(loc_filter, "city", None)),
-        _safe_text(getattr(loc_filter, "district", None)),
-        _safe_text(getattr(loc_filter, "name", None)),
-    ]
-    return " ".join([p for p in parts if p]).strip()
+
+def _dedupe_keep_order(items: Iterable[str]) -> List[str]:
+    seen = set()
+    result: List[str] = []
+    for item in items:
+        token = _safe_text(item)
+        if not token or token in seen:
+            continue
+        seen.add(token)
+        result.append(token)
+    return result
 
 
-def _build_date_text(dt_constraint: Optional[DateTimeConstraint]) -> str:
-    if dt_constraint is None:
-        return ""
+def _resolve_transport_mode(raw: str) -> Any:
+    value = (raw or "").strip().lower()
+    enum_map = {
+        "walk": getattr(TransportMode, "WALK", "walk"),
+        "bus": getattr(TransportMode, "BUS", "bus"),
+        "subway": getattr(TransportMode, "SUBWAY", "subway"),
+        "car": getattr(TransportMode, "CAR", "car"),
+        "transit": getattr(TransportMode, "TRANSIT_MIXED", getattr(TransportMode, "TRANSIT", "transit_mixed")),
+        "transit_mixed": getattr(TransportMode, "TRANSIT_MIXED", getattr(TransportMode, "TRANSIT", "transit_mixed")),
+    }
+    return enum_map.get(value, value or "transit_mixed")
 
-    start_date = getattr(dt_constraint, "start_date", None)
-    end_date = getattr(dt_constraint, "end_date", None)
 
-    if start_date and end_date and start_date != end_date:
-        return f"{start_date.isoformat()}~{end_date.isoformat()}"
-    if start_date:
-        return start_date.isoformat()
+def _transport_mode_to_query_token(mode: Any) -> str:
+    value = _safe_text(getattr(mode, "value", mode)).lower()
+    if value in ("transit", "transit_mixed"):
+        return "대중교통"
+    if value == "walk":
+        return "도보"
+    if value == "car":
+        return "자차"
+    if value == "subway":
+        return "지하철"
+    if value == "bus":
+        return "버스"
     return ""
 
 
-def _safe_text(value: Any) -> Optional[str]:
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
+def _make_location_filter(kind: str, city: Optional[str], district: Optional[str], name: Optional[str]) -> LocationFilter:
+    return LocationFilter(
+        kind=kind,
+        city=city,
+        district=district,
+        name=name,
+        lat=None,
+        lon=None,
+        radius_km=None,
+    )
 
 
-def _dedupe_keep_order(items: Sequence[str]) -> List[str]:
-    seen: Set[str] = set()
-    result: List[str] = []
-    for item in items:
-        key = str(item).strip()
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        result.append(key)
-    return result
+def _make_datetime_constraint(
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    start_time: Optional[time] = None,
+    end_time: Optional[time] = None,
+) -> DateTimeConstraint:
+    try:
+        return DateTimeConstraint(
+            start_date=start_date,
+            end_date=end_date,
+            start_time=start_time,
+            end_time=end_time,
+        )
+    except TypeError:
+        return DateTimeConstraint(start_date, end_date, start_time, end_time)

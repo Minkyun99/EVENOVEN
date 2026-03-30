@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-KR-ELECTRA 기반 리뷰 평점 회귀 + 저평점 이진 보조헤드 모델 (안정화 v4)
+KR-ELECTRA 기반 리뷰 평점 회귀 + 저평점 이진 보조헤드 모델 (안정화 v4 + slang features)
 
-핵심 변경점
+핵심 기능
 1) 회귀 출력 범위 제한
    - raw_reg -> sigmoid(raw_reg) * 4 + 1
    - 최종 점수는 항상 1~5 범위
@@ -12,8 +12,16 @@ KR-ELECTRA 기반 리뷰 평점 회귀 + 저평점 이진 보조헤드 모델 (�
    - low_score_pos_weight 상한 적용
 
 3) 평가 집계 수정
-   - Trainer.predict() 사용하지 않음
-   - DataLoader 기반 직접 추론으로 valid/test 전체 샘플 평가
+   - Trainer.predict() 대신 DataLoader 기반 직접 추론으로 valid/test 전체 샘플 평가
+
+4) token_type_ids 대응
+   - forward()가 token_type_ids를 받도록 수정
+   - predict_single()도 안전하게 처리
+
+5) 신조어/강조어 사전 반영
+   - slang_lexicon.json 외부 관리
+   - 전처리 단계에서 태그 삽입
+   - slang feature vector를 별도로 생성하여 CLS 임베딩과 결합
 
 입력
 - jsonl 파일
@@ -30,6 +38,7 @@ python model4.py --mode predict --model_dir ./outputs/kr_electra_rating_v4/best_
 
 import os
 import re
+import sys
 import json
 import math
 import random
@@ -37,7 +46,12 @@ import shutil
 import inspect
 import argparse
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Any, Tuple
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 import numpy as np
 import torch
@@ -61,6 +75,13 @@ from transformers import (
     AutoModel,
     Trainer,
     TrainingArguments,
+)
+
+from utils.slang_utils import (
+    load_slang_lexicon,
+    extract_slang_features,
+    enrich_text_with_slang_tags,
+    build_feature_vector,
 )
 
 
@@ -136,8 +157,9 @@ def ensure_1d(arr_like, dtype=np.float32) -> np.ndarray:
 # =========================================================
 # 데이터 로드
 # =========================================================
-def load_jsonl(path: str) -> List[Dict[str, Any]]:
+def load_jsonl(path: str, slang_lexicon_path: str | None = None) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
+    lexicon = load_slang_lexicon(slang_lexicon_path)
 
     with open(path, "r", encoding="utf-8") as f:
         for line in f:
@@ -167,10 +189,16 @@ def load_jsonl(path: str) -> List[Dict[str, Any]]:
             except Exception:
                 continue
 
+            slang_features = extract_slang_features(text, lexicon)
+            enriched_text = enrich_text_with_slang_tags(text, lexicon)
+            slang_vector = build_feature_vector(slang_features)
+
             rows.append(
                 {
-                    "text": text,
+                    "text": enriched_text,
+                    "raw_text": text,
                     "label": score,
+                    "slang_features": slang_vector,
                     "place_name": obj.get("place_name", ""),
                     "bakery_id": obj.get("bakery_id", ""),
                 }
@@ -196,10 +224,6 @@ def build_regression_weight_map(
     low_score_boost_map: Dict[float, float] | None = None,
     max_weight: float = 2.0,
 ) -> Dict[float, float]:
-    """
-    회귀 loss용 가중치
-    - model2/3보다 더 보수적
-    """
     if low_score_boost_map is None:
         low_score_boost_map = {
             1.0: 1.8,
@@ -439,22 +463,32 @@ class ElectraMultiTaskRegressorV4(nn.Module):
         dropout: float = 0.1,
         aux_loss_alpha: float = 0.15,
         low_score_pos_weight: float = 1.0,
+        slang_feature_dim: int = 10,
     ):
         super().__init__()
         self.backbone = AutoModel.from_pretrained(model_name)
         hidden_size = self.backbone.config.hidden_size
+        self.slang_feature_dim = slang_feature_dim
 
         self.dropout = nn.Dropout(dropout)
 
+        self.feature_proj = nn.Sequential(
+            nn.Linear(slang_feature_dim, 32),
+            nn.GELU(),
+            nn.Dropout(dropout),
+        )
+
+        fused_hidden = hidden_size + 32
+
         self.reg_head = nn.Sequential(
-            nn.Linear(hidden_size, hidden_size),
+            nn.Linear(fused_hidden, hidden_size),
             nn.GELU(),
             nn.Dropout(dropout),
             nn.Linear(hidden_size, 1),
         )
 
         self.low_score_head = nn.Sequential(
-            nn.Linear(hidden_size, hidden_size // 2),
+            nn.Linear(fused_hidden, hidden_size // 2),
             nn.GELU(),
             nn.Dropout(dropout),
             nn.Linear(hidden_size // 2, 1),
@@ -467,31 +501,45 @@ class ElectraMultiTaskRegressorV4(nn.Module):
         )
 
     def scaled_rating(self, raw_reg_logits: torch.Tensor) -> torch.Tensor:
-        """
-        회귀 출력 범위 제한: 1 ~ 5
-        """
         return torch.sigmoid(raw_reg_logits) * 4.0 + 1.0
 
     def forward(
         self,
         input_ids=None,
         attention_mask=None,
+        token_type_ids=None,
+        slang_features=None,
         labels=None,
         sample_weight=None,
         low_score_label=None,
     ):
-        outputs = self.backbone(
-            input_ids=input_ids,
-            attention_mask=attention_mask,
-        )
+        backbone_inputs = {
+            "input_ids": input_ids,
+            "attention_mask": attention_mask,
+        }
+
+        if token_type_ids is not None:
+            backbone_inputs["token_type_ids"] = token_type_ids
+
+        outputs = self.backbone(**backbone_inputs)
 
         cls_output = outputs.last_hidden_state[:, 0, :]
-        x = self.dropout(cls_output)
+        cls_output = self.dropout(cls_output)
 
-        raw_reg_logits = self.reg_head(x).squeeze(-1)
+        if slang_features is None:
+            slang_features = torch.zeros(
+                (cls_output.size(0), self.slang_feature_dim),
+                dtype=cls_output.dtype,
+                device=cls_output.device,
+            )
+
+        slang_hidden = self.feature_proj(slang_features)
+        fused = torch.cat([cls_output, slang_hidden], dim=-1)
+
+        raw_reg_logits = self.reg_head(fused).squeeze(-1)
         reg_scores = self.scaled_rating(raw_reg_logits)
 
-        low_score_logits = self.low_score_head(x).squeeze(-1)
+        low_score_logits = self.low_score_head(fused).squeeze(-1)
 
         loss = None
 
@@ -564,6 +612,7 @@ def build_datasets(rows: List[Dict[str, Any]], tokenizer, max_length: int, low_s
             max_length=max_length,
         )
         enc["labels"] = batch["label"]
+        enc["slang_features"] = batch["slang_features"]
 
         if "sample_weight" in batch:
             enc["sample_weight"] = batch["sample_weight"]
@@ -576,12 +625,21 @@ def build_datasets(rows: List[Dict[str, Any]], tokenizer, max_length: int, low_s
     valid_ds = Dataset.from_list(valid_rows).map(tokenize_fn, batched=True)
     test_ds = Dataset.from_list(test_rows).map(tokenize_fn, batched=True)
 
-    train_keep_cols = ["input_ids", "attention_mask", "labels", "sample_weight", "low_score_label"]
-    eval_keep_cols = ["input_ids", "attention_mask", "labels"]
+    train_keep_cols = ["input_ids", "attention_mask", "labels", "sample_weight", "low_score_label", "slang_features"]
+    if "token_type_ids" in train_ds.column_names:
+        train_keep_cols.append("token_type_ids")
+
+    eval_keep_cols = ["input_ids", "attention_mask", "labels", "slang_features"]
+    if "token_type_ids" in valid_ds.column_names:
+        eval_keep_cols.append("token_type_ids")
 
     train_ds = train_ds.remove_columns([c for c in train_ds.column_names if c not in train_keep_cols])
     valid_ds = valid_ds.remove_columns([c for c in valid_ds.column_names if c not in eval_keep_cols])
-    test_ds = test_ds.remove_columns([c for c in test_ds.column_names if c not in eval_keep_cols])
+
+    test_keep_cols = ["input_ids", "attention_mask", "labels", "slang_features"]
+    if "token_type_ids" in test_ds.column_names:
+        test_keep_cols.append("token_type_ids")
+    test_ds = test_ds.remove_columns([c for c in test_ds.column_names if c not in test_keep_cols])
 
     return (
         train_ds,
@@ -604,7 +662,7 @@ class DataCollatorForMultiTask:
 
         batch = self.tokenizer.pad(
             [
-                {k: v for k, v in f.items() if k not in ["labels", "sample_weight", "low_score_label"]}
+                {k: v for k, v in f.items() if k not in ["labels", "sample_weight", "low_score_label", "slang_features"]}
                 for f in features
             ],
             padding=True,
@@ -621,6 +679,12 @@ class DataCollatorForMultiTask:
         if "low_score_label" in features[0]:
             batch["low_score_label"] = torch.tensor(
                 [f["low_score_label"] for f in features],
+                dtype=torch.float,
+            )
+
+        if "slang_features" in features[0]:
+            batch["slang_features"] = torch.tensor(
+                [f["slang_features"] for f in features],
                 dtype=torch.float,
             )
 
@@ -653,6 +717,7 @@ def save_final_model(
     aux_loss_alpha: float,
     low_score_threshold: float,
     low_score_pos_weight: float,
+    slang_feature_dim: int,
 ):
     ensure_dir(save_dir)
 
@@ -668,6 +733,7 @@ def save_final_model(
         "low_score_threshold": low_score_threshold,
         "low_score_pos_weight": low_score_pos_weight,
         "regression_weight_map": reg_weight_map,
+        "slang_feature_dim": slang_feature_dim,
     }
     save_json(os.path.join(save_dir, "model_meta.json"), meta)
 
@@ -691,6 +757,7 @@ def load_trained_model(model_dir: str):
         dropout=float(meta.get("dropout", 0.1)),
         aux_loss_alpha=float(meta.get("aux_loss_alpha", 0.15)),
         low_score_pos_weight=float(meta.get("low_score_pos_weight", 1.0)),
+        slang_feature_dim=int(meta.get("slang_feature_dim", 10)),
     )
 
     state_path = os.path.join(model_dir, "pytorch_model.bin")
@@ -719,7 +786,6 @@ def build_training_arguments(args) -> TrainingArguments:
     if "overwrite_output_dir" in params:
         kwargs["overwrite_output_dir"] = True
 
-    # 학습 중 eval 집계는 끄고, 학습 후 직접 평가
     if "evaluation_strategy" in params:
         kwargs["evaluation_strategy"] = "no"
     elif "eval_strategy" in params:
@@ -754,11 +820,6 @@ def run_manual_inference(
     batch_size: int,
     device: str,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """
-    returns:
-    - reg_preds: (N,)
-    - low_logits: (N,)
-    """
     collator = DataCollatorForMultiTask(tokenizer)
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, collate_fn=collator)
 
@@ -775,7 +836,7 @@ def run_manual_inference(
         batch.pop("low_score_label", None)
 
         outputs = model(**batch)
-        logits = outputs["logits"].detach().cpu().numpy()  # (B, 2)
+        logits = outputs["logits"].detach().cpu().numpy()
 
         if logits.ndim == 1:
             logits = logits.reshape(-1, 1)
@@ -828,6 +889,7 @@ def save_preview_predictions(
         preview.append(
             {
                 "text": row["text"][:300],
+                "raw_text": row.get("raw_text", row["text"][:300]),
                 "label": float(row["label"]),
                 "pred_raw": float(pred_raw),
                 "pred_clip": float(pred_clip),
@@ -845,7 +907,7 @@ def save_preview_predictions(
 # =========================================================
 # 추론
 # =========================================================
-def predict_single(model_dir: str, text: str, max_length: int = 256) -> Dict[str, float]:
+def predict_single(model_dir: str, text: str, max_length: int = 256, slang_lexicon_path: str | None = None) -> Dict[str, float]:
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     tokenizer = AutoTokenizer.from_pretrained(model_dir)
@@ -855,12 +917,22 @@ def predict_single(model_dir: str, text: str, max_length: int = 256) -> Dict[str
 
     text = normalize_korean_review(text)
 
+    lexicon = load_slang_lexicon(slang_lexicon_path)
+    slang_features = extract_slang_features(text, lexicon)
+    slang_vector = build_feature_vector(slang_features)
+
+    tagged_text = enrich_text_with_slang_tags(text, lexicon)
+
     enc = tokenizer(
-        text,
+        tagged_text,
         truncation=True,
         max_length=max_length,
         return_tensors="pt",
     )
+
+    enc.pop("token_type_ids", None)
+    enc["slang_features"] = torch.tensor([slang_vector], dtype=torch.float)
+
     enc = {k: v.to(device) for k, v in enc.items()}
 
     with torch.no_grad():
@@ -905,7 +977,7 @@ def train(args):
 
     ensure_dir(args.output_dir)
 
-    rows = load_jsonl(args.data_path)
+    rows = load_jsonl(args.data_path, slang_lexicon_path=args.slang_lexicon_path)
     if not rows:
         raise ValueError("유효한 학습 데이터가 없습니다.")
 
@@ -948,6 +1020,7 @@ def train(args):
         dropout=args.dropout,
         aux_loss_alpha=args.aux_loss_alpha,
         low_score_pos_weight=low_score_pos_weight,
+        slang_feature_dim=10,
     )
 
     training_args = build_training_arguments(args)
@@ -1060,6 +1133,7 @@ def train(args):
         aux_loss_alpha=args.aux_loss_alpha,
         low_score_threshold=args.low_score_threshold,
         low_score_pos_weight=low_score_pos_weight,
+        slang_feature_dim=10,
     )
 
     save_preview_predictions(
@@ -1089,6 +1163,7 @@ def predict_mode(args):
         model_dir=args.model_dir,
         text=args.predict_text,
         max_length=args.max_length,
+        slang_lexicon_path=args.slang_lexicon_path,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
@@ -1104,6 +1179,7 @@ def parse_args():
     parser.add_argument("--data_path", type=str, default="./kakao_reviews.jsonl")
     parser.add_argument("--model_name", type=str, default="snunlp/KR-ELECTRA-discriminator")
     parser.add_argument("--output_dir", type=str, default="./outputs/kr_electra_rating_v4")
+    parser.add_argument("--slang_lexicon_path", type=str, default=None)
 
     parser.add_argument("--epochs", type=int, default=5)
     parser.add_argument("--batch_size", type=int, default=16)

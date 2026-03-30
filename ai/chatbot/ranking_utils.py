@@ -185,6 +185,32 @@ def _get_keywords(
     return final_keywords, kw_stats
 
 
+def _parse_review_keywords_raw(bakery: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """review_keywords를 list로 안전하게 파싱."""
+    import json as _json
+
+    def _coerce(raw: Any) -> List[Dict[str, Any]]:
+        if not raw:
+            return []
+        if isinstance(raw, list):
+            return raw
+        if isinstance(raw, str):
+            try:
+                parsed = _json.loads(raw)
+                if isinstance(parsed, list):
+                    return parsed
+            except Exception:
+                pass
+        return []
+
+    result = _coerce(bakery.get("review_keywords"))
+    if not result:
+        meta = bakery.get("metadata") or {}
+        if isinstance(meta, dict):
+            result = _coerce(meta.get("review_keywords"))
+    return result
+
+
 def _extract_menu_match_stats(
     bakery: Dict[str, Any],
     menu_keywords: List[str],
@@ -192,9 +218,13 @@ def _extract_menu_match_stats(
 ) -> Tuple[int, float, int]:
     """
     특정 메뉴 키워드에 대해
-    - menu_count: 언급 절대량(pos_count 기반, 없으면 캐시 fallback)
+    - menu_count: 언급 절대량
+      1) keyword_details.keyword_stats[pos_count]
+      2) review_stats_cache 캐시 (부분매칭 포함)
+      3) review_keywords 문장 부분매칭 (키워드 문자열 직접 스캔)
     - menu_ratio: 전체 키워드 대비 비율
-    - menu_match_cnt: final_keywords/keywords 매칭 개수
+      keyword_stats[ratio] 있으면 우선 사용, 없으면 직접 계산
+    - menu_match_cnt: final_keywords/keywords에 직접 포함된 수
     """
     if not menu_keywords:
         return 0, 0.0, 0
@@ -204,31 +234,64 @@ def _extract_menu_match_stats(
 
     total_reviews, review_kw_counts = _get_review_stats(bakery, review_stats_cache)
 
+    # total_reviews가 0이면 keyword_stats의 pos_count 합산으로 보완
     if total_reviews <= 0:
-        total_reviews = sum(_safe_int(v.get("pos_count"), 0) for v in kw_stats.values())
+        total_reviews = sum(_safe_int(v.get("pos_count"), 0) for v in kw_stats.values()) if kw_stats else 0
+
+    # review_keywords에서 직접 파싱 (부분매칭용)
+    review_kws_raw = _parse_review_keywords_raw(bakery)
+
+    # review_keywords의 총 count 합 — ratio 계산용 분모
+    review_total = sum(_safe_int((rk or {}).get("count"), 0) for rk in review_kws_raw)
+    if review_total <= 0:
+        review_total = max(total_reviews, 1)
 
     menu_count = 0
     menu_ratio_values: List[float] = []
     menu_match_cnt = 0
 
     for mk in menu_keywords:
+        # 1) final_keywords 직접 매칭
         if mk in final_kw_set:
             menu_match_cnt += 1
 
-        stat = kw_stats.get(mk) or {}
+        # 2) keyword_stats에서 pos_count + ratio
+        stat = kw_stats.get(mk) or {} if kw_stats else {}
         pos_count = _safe_int(stat.get("pos_count"), 0)
         ratio = _safe_float(stat.get("ratio"), -1.0)
 
+        # 3) review_stats_cache에서 exact 매칭 보완
         if pos_count <= 0:
             pos_count = _safe_int(review_kw_counts.get(mk), 0)
 
+        # 4) review_keywords 문장 부분매칭 — "소금빵이 맛있어요" → 소금빵 매칭
+        partial_count = 0
+        partial_review_total = 0
+        if review_kws_raw:
+            for rk in review_kws_raw:
+                sentence = str((rk or {}).get("keyword") or "").strip()
+                cnt = _safe_int((rk or {}).get("count"), 0)
+                if not sentence or cnt <= 0:
+                    continue
+                if mk in sentence:
+                    partial_count += cnt
+                    partial_review_total += cnt
+
+        # pos_count가 없을 때만 partial_count 사용 (중복 방지)
+        if pos_count <= 0 and partial_count > 0:
+            pos_count = partial_count
+
         menu_count += pos_count
 
+        # ratio 결정
         if ratio >= 0:
             menu_ratio_values.append(ratio)
+        elif partial_count > 0 and partial_review_total > 0:
+            # review_keywords 부분매칭 기반 ratio
+            menu_ratio_values.append(_clamp(partial_count / review_total, 0.0, 1.0))
         else:
             denom = max(total_reviews, 1)
-            menu_ratio_values.append(pos_count / denom)
+            menu_ratio_values.append(_clamp(pos_count / denom, 0.0, 1.0))
 
     menu_ratio = sum(menu_ratio_values) / len(menu_ratio_values) if menu_ratio_values else 0.0
     menu_ratio = _clamp(menu_ratio, 0.0, 1.0)
