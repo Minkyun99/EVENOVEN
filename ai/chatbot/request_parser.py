@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-import inspect
-import json
 import logging
-import os
 import re
-import requests as _requests
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Sequence
@@ -20,155 +16,7 @@ from region_config import (
     normalize_district,
 )
 
-# =========================================================
-# Gemini 기반 message 파싱
-# =========================================================
-_GEMINI_URL = (
-    "https://gms.ssafy.io/gmsapi/generativelanguage.googleapis.com"
-    "/v1beta/models/gemini-2.0-flash-lite:generateContent"
-)
-
-_GEMINI_PARSE_PROMPT = """\
-아래 사용자 메시지에서 빵집 추천에 필요한 정보를 추출하여 JSON으로만 응답하세요.
-다른 설명 없이 JSON만 출력하세요.
-
-추출 규칙:
-- location_query: 위치/장소 표현을 도시명을 포함하여 추출.
-  예) "부산시 서면 근처" → "부산 서면", "대전역 근처" → "대전역", "서울시 강남구" → "서울 강남구"
-  "근처/주변/인근" 같은 수식어는 제외. 도시가 명시됐으면 반드시 포함. 없으면 null
-- transport: 이동수단 (walk/subway/bus/car/transit_mixed) — 언급 없으면 null
-- date_hint: 날짜 표현 (예: "오늘", "내일", "3월 30일") — 없으면 null
-- keywords: 빵/메뉴/식감/맛/토핑/분위기 관련 키워드 배열.
-  아래 목록에서만 선택(목록에 없으면 제외):
-  메뉴: 개성주악,까눌레,꽈배기,도넛,롤케이크,마들렌,마카롱,맘모스빵,머핀,몽블랑,바게트,버터떡,베이글,브라우니,뺑오쇼콜라,산도,상하이 버터떡,샌드베이글,샌드위치,서울버터떡,소금빵,수플레,슈,스콘,식빵,앙버터,에그타르트,쫀득빵,쫀득쿠키,초코바게트,치아바타,케이크,쿠키,크로와상,크루키,크룽지,타르트,파운드,파이,페스츄리,푸딩,프레첼,프렌치토스트,휘낭시에,두쫀쿠
-  식감: 겉바속쫀,겉바속촉,결이 살아있는,구운,꾸덕,꾸덕한,눅진,말랑,바삭,바삭한,부드러운,부들부들,쫀득,쫀득한,쫄깃,쫄깃한,촉촉한,파사삭,폭신한,흐물한
-  맛: 건강한,고소꼬소,고소한,꿀조합,단짠,달달한,달콤한,담백한,매콤한,상큼한,새콤달콤한,새콤한,씁쓸한,은은한,진득한,진한,향긋한,짭짤한
-  토핑: 감자,고구마,귤,그릭 요거트,단호박,딸기,땅콩,레몬,마늘,마시멜로우,말차,말차초코,말차크림,망고,메밀,메이플,모찌,무화과,바나나,바닐라,바질,밤,블루베리,사과,샤인머스캣,소시지,쏠티카라멜,앙버터,얼그레이,오렌지,올리브,우유 크림,우유크림,자몽,체리,초코,초코크림,초콜릿,치즈,카다이프,커스터드,코코아 번,크림,크림치즈,티코,팥,포도,피스타치오,피스타치오 크림,피스타치오 페이스트,피칸,헤이즐넛
-  편의/분위기: SNS 감성,SNS 화제,가성비 좋아요,감성,넓은 좌석 공간,분위기 좋아요,사진 예뻐요,애견동반,웨이팅,인기,인스타그래머블,재방문 의사,주차 가능,쾌적한 공간,트렌드,핫플레이스
-  없으면 []
-
-사용자 메시지: "{message}"
-
-JSON 출력:"""
-
-
-def _call_gemini_parse(message: str) -> Optional[Dict[str, Any]]:
-    gms_key = os.getenv("GMS_KEY", "").strip()
-    if not gms_key:
-        return None
-    prompt = _GEMINI_PARSE_PROMPT.format(message=message.replace('"', "'"))
-    try:
-        resp = _requests.post(
-            _GEMINI_URL,
-            headers={"Content-Type": "application/json", "x-goog-api-key": gms_key},
-            json={
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
-            },
-            timeout=5,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        raw_text = (
-            data.get("candidates", [{}])[0]
-            .get("content", {})
-            .get("parts", [{}])[0]
-            .get("text", "")
-            .strip()
-        )
-        raw_text = re.sub(r"^```(?:json)?\s*", "", raw_text)
-        raw_text = re.sub(r"\s*```$", "", raw_text)
-        parsed = json.loads(raw_text)
-        if isinstance(parsed, dict):
-            logger.info("[GeminiParse] 결과: %s", parsed)
-            return parsed
-    except Exception as e:
-        logger.warning("[GeminiParse] 실패: %s", e)
-    return None
-
-
-def _apply_gemini_result(
-    gemini: Dict[str, Any],
-    message: str,
-    menu_keywords_set: Iterable[str],
-    alias_reverse_map: Optional[Dict[str, str]] = None,
-) -> tuple[Optional[LocationFilter], Optional[Any], Optional[DateTimeConstraint], List[str], List[str]]:
-    logs: List[str] = []
-    alias_map = alias_reverse_map or {}
-
-    # 위치
-    loc_filter: Optional[LocationFilter] = None
-    location_query = (gemini.get("location_query") or "").strip()
-    if location_query:
-        logs.append(f"🤖 Gemini 위치 추출: '{location_query}'")
-        try:
-            lf, lf_logs = extract_location_from_query(location_query)
-            logs.extend(lf_logs)
-            kind = getattr(lf, "kind", "none") or "none"
-            if kind != "none":
-                loc_filter = lf
-                logs.append(f"✅ Gemini 위치 파싱 성공: {loc_filter}")
-            else:
-                logs.append("⚠️ Gemini 위치 파싱 결과 없음 (kind=none)")
-        except Exception as e:
-            logs.append(f"⚠️ Gemini 위치 파싱 실패: {e}")
-
-    # 이동수단
-    transport_mode = None
-    transport_raw = (gemini.get("transport") or "").strip().lower()
-    if transport_raw:
-        transport_mode = _resolve_transport_mode(transport_raw)
-        logs.append(f"🤖 Gemini 이동수단: {transport_raw}")
-
-    # 날짜
-    dt_constraint: Optional[DateTimeConstraint] = None
-    date_hint = (gemini.get("date_hint") or "").strip()
-    if date_hint:
-        dt_constraint, dt_logs = _parse_datetime_from_message(date_hint)
-        if dt_constraint is None:
-            dt_constraint, dt_logs = _parse_datetime_from_message(message)
-        logs.extend(dt_logs)
-        if dt_constraint:
-            logs.append(f"🤖 Gemini 날짜 힌트: '{date_hint}'")
-
-    # 키워드 — alias 정규화 포함
-    menu_keywords: List[str] = []
-    raw_kws = gemini.get("keywords") or []
-    if isinstance(raw_kws, list):
-        all_kw_set = {str(x).strip() for x in menu_keywords_set if str(x).strip()}
-        for kw in raw_kws:
-            kw = str(kw).strip()
-            if not kw:
-                continue
-            kw = alias_map.get(kw, kw)  # alias → canonical
-            if kw in all_kw_set:
-                menu_keywords.append(kw)
-            else:
-                for candidate in sorted(all_kw_set, key=len, reverse=True):
-                    if candidate in kw or kw in candidate:
-                        if candidate not in menu_keywords:
-                            menu_keywords.append(candidate)
-                        break
-        if menu_keywords:
-            logs.append(f"🤖 Gemini 키워드: {menu_keywords}")
-
-    return loc_filter, transport_mode, dt_constraint, menu_keywords, logs
-
-
-def _message_has_location_hint(message: str) -> bool:
-    text = (message or "").strip()
-    if not text:
-        return False
-    for aliases in CITY_ALIASES.values():
-        if any(a in text for a in aliases):
-            return True
-    if re.search(r"[가-힣]+(?:구|군)", text):
-        return True
-    if re.search(r"[가-힣0-9A-Za-z]+역", text):
-        return True
-    if re.search(r"[가-힣0-9A-Za-z].{1,20}?(?:근처|주변|인근|부근)", text):
-        return True
-    return False
+logger = logging.getLogger("evenoven.ai.request_parser")
 
 
 # =========================================================
@@ -219,6 +67,41 @@ CITY_ALIASES = {
     "경북": "경북", "경상북도": "경북",
     "경남": "경남", "경상남도": "경남",
     "제주": "제주", "제주도": "제주", "제주특별자치도": "제주",
+    # 시 단위 도시 — _find_city가 "청주시"를 city로 인식하도록
+    "청주": "청주시", "청주시": "청주시",
+    "수원": "수원시", "수원시": "수원시",
+    "성남": "성남시", "성남시": "성남시",
+    "고양": "고양시", "고양시": "고양시",
+    "용인": "용인시", "용인시": "용인시",
+    "안산": "안산시", "안산시": "안산시",
+    "안양": "안양시", "안양시": "안양시",
+    "부천": "부천시", "부천시": "부천시",
+    "남양주": "남양주시", "남양주시": "남양주시",
+    "화성": "화성시", "화성시": "화성시",
+    "평택": "평택시", "평택시": "평택시",
+    "의정부": "의정부시", "의정부시": "의정부시",
+    "파주": "파주시", "파주시": "파주시",
+    "천안": "천안시", "천안시": "천안시",
+    "아산": "아산시", "아산시": "아산시",
+    "충주": "충주시", "충주시": "충주시",
+    "제천": "제천시", "제천시": "제천시",
+    "창원": "창원시", "창원시": "창원시",
+    "김해": "김해시", "김해시": "김해시",
+    "진주": "진주시", "진주시": "진주시",
+    "양산": "양산시", "양산시": "양산시",
+    "포항": "포항시", "포항시": "포항시",
+    "경주": "경주시", "경주시": "경주시",
+    "전주": "전주시", "전주시": "전주시",
+    "군산": "군산시", "군산시": "군산시",
+    "익산": "익산시", "익산시": "익산시",
+    "목포": "목포시", "목포시": "목포시",
+    "여수": "여수시", "여수시": "여수시",
+    "순천": "순천시", "순천시": "순천시",
+    "춘천": "춘천시", "춘천시": "춘천시",
+    "원주": "원주시", "원주시": "원주시",
+    "강릉": "강릉시", "강릉시": "강릉시",
+    "제주시": "제주시",
+    "서귀포": "서귀포시", "서귀포시": "서귀포시",
 }
 
 KNOWLEDGE_HINTS = (
@@ -292,154 +175,6 @@ def resolve_request_context(
     keyword_dict = _normalize_keyword_dict(keyword)
     menu_kw_set = set(menu_keywords_set or set())
     alias_map = alias_reverse_map or {}
-
-    # ── 0) Gemini 1차 파싱 ───────────────────────────────────
-    gemini_loc: Optional[LocationFilter] = None
-    gemini_transport = None
-    gemini_dt: Optional[DateTimeConstraint] = None
-    gemini_menu: List[str] = []
-
-    gemini_result = _call_gemini_parse(message)
-    if gemini_result:
-        logs.append("🤖 Gemini 파싱 성공 — message 구조 분석 완료")
-        gemini_loc, gemini_transport, gemini_dt, gemini_menu, g_logs = _apply_gemini_result(
-            gemini_result, message, menu_kw_set, alias_map
-        )
-        logs.extend(g_logs)
-    else:
-        logs.append("ℹ️ Gemini 파싱 미사용 — 규칙 기반 파싱으로 진행")
-
-    # ── 1) message 규칙 기반 파싱 (Gemini 미결 항목 보완) ───
-    if gemini_loc is None:
-        msg_loc, msg_loc_logs = _parse_location_from_message(message)
-        logs.extend(msg_loc_logs)
-    else:
-        msg_loc = gemini_loc
-
-    if gemini_transport is None:
-        msg_transport, msg_transport_logs = _parse_transport_from_message(message)
-        logs.extend(msg_transport_logs)
-    else:
-        msg_transport = gemini_transport
-
-    if gemini_dt is None:
-        msg_dt, msg_dt_logs = _parse_datetime_from_message(message)
-        logs.extend(msg_dt_logs)
-    else:
-        msg_dt = gemini_dt
-
-    if gemini_menu:
-        msg_menu = gemini_menu
-    else:
-        msg_menu, msg_menu_logs = _extract_menu_keywords(
-            text=message,
-            menu_keywords_set=menu_kw_set,
-        )
-        logs.extend(msg_menu_logs)
-
-    # ── 2) keyword fallback ──────────────────────────────────
-    kw_loc, kw_loc_logs = _parse_location_from_keyword(keyword_dict)
-    logs.extend(kw_loc_logs)
-
-    kw_transport, kw_transport_logs = _parse_transport_from_keyword(keyword_dict)
-    logs.extend(kw_transport_logs)
-
-    kw_dt, kw_dt_logs = _parse_datetime_from_keyword(keyword_dict)
-    logs.extend(kw_dt_logs)
-
-    kw_menu, kw_menu_logs = _extract_keyword_menu_list(keyword_dict)
-    logs.extend(kw_menu_logs)
-
-    # ── 3) 우선순위 결정 ─────────────────────────────────────
-    msg_has_location_hint = _message_has_location_hint(message)
-
-    if msg_loc is not None:
-        loc_filter = msg_loc
-        logs.append("✅ 위치 결정: message 위치 우선 사용")
-    elif msg_has_location_hint:
-        loc_filter = None
-        logs.append("⚠️ 위치 결정: message에 위치 단서 있으나 파싱 실패 — keyword 위치 무시")
-    elif kw_loc is not None:
-        loc_filter = kw_loc
-        logs.append("✅ 위치 결정: keyword 위치 사용")
-    else:
-        loc_filter = None
-        logs.append("ℹ️ 위치 결정: 위치 없음")
-
-    if msg_transport is not None:
-        transport_mode = msg_transport
-        logs.append("✅ 이동수단 결정: message 이동수단 우선 사용")
-    elif kw_transport is not None:
-        transport_mode = kw_transport
-        logs.append("✅ 이동수단 결정: keyword 이동수단 사용")
-    else:
-        transport_mode = None
-        logs.append("ℹ️ 이동수단 결정: 기본값 사용")
-
-    dt_constraint = _merge_datetime_constraint(primary=msg_dt, fallback=kw_dt)
-    if _has_meaningful_datetime(msg_dt):
-        logs.append("✅ 날짜 결정: message 날짜 우선 사용")
-    elif _has_meaningful_datetime(kw_dt):
-        logs.append("✅ 날짜 결정: keyword 날짜 사용")
-    else:
-        logs.append("ℹ️ 날짜 결정: 기본값 사용")
-
-    menu_keywords = msg_menu if msg_menu else kw_menu
-    if msg_menu:
-        logs.append("✅ 키워드 결정: message 키워드 우선 사용")
-    elif kw_menu:
-        logs.append("✅ 키워드 결정: keyword 키워드 사용")
-    else:
-        logs.append("ℹ️ 키워드 결정: 명시 키워드 없음")
-
-    if transport_mode is None:
-        transport_mode = _resolve_transport_mode("transit_mixed")
-        logs.append("🚉 기본 이동수단 적용: 대중교통(transit_mixed)")
-
-    if dt_constraint is None:
-        dt_constraint = _make_datetime_constraint()
-        logs.append("🗓 기본 날짜 조건 적용: 제한 없음")
-
-    query_type = _infer_query_type(message=message, menu_keywords=menu_keywords)
-    intent_flags = _infer_intent_flags(message=message, menu_keywords=menu_keywords)
-
-    effective_query = _build_effective_query(
-        message=message,
-        loc_filter=loc_filter,
-        menu_keywords=menu_keywords,
-        transport_mode=transport_mode,
-        dt_constraint=dt_constraint,
-    )
-    search_queries = _build_search_queries(
-        effective_query=effective_query,
-        loc_filter=loc_filter,
-        menu_keywords=menu_keywords,
-        transport_mode=transport_mode,
-        query_type=query_type,
-    )
-
-    logs.append(f"🧾 최종 location_filter: {loc_filter}")
-    logs.append(
-        "🕒 시간/날짜 파싱 결과: "
-        f"start_date={getattr(dt_constraint, 'start_date', None)}, "
-        f"end_date={getattr(dt_constraint, 'end_date', None)}, "
-        f"start_time={getattr(dt_constraint, 'start_time', None)}, "
-        f"end_time={getattr(dt_constraint, 'end_time', None)}"
-    )
-
-    return ResolvedRequestContext(
-        original_message=message,
-        keyword_dict=keyword_dict,
-        effective_query=effective_query,
-        loc_filter=loc_filter,
-        dt_constraint=dt_constraint,
-        transport_mode=transport_mode,
-        menu_keywords=menu_keywords,
-        search_queries=search_queries,
-        query_type=query_type,
-        intent_flags=intent_flags,
-        logs=logs,
-    )
 
     # 1) message 우선 파싱
     msg_loc, msg_loc_logs = _parse_location_from_message(message)
@@ -751,6 +486,18 @@ def _parse_location_from_keyword(keyword_dict: Dict[str, Any]) -> tuple[Optional
         city = _infer_city_from_district_safe(district)
     if district and district in SEOUL_DISTRICTS and not city:
         city = "서울"
+
+    # city가 있는데 district의 실제 소속 city와 다르면 district를 무시한다.
+    # 예) region=청주, district=중구 → DISTRICT_TO_CITY_MAP["중구"]="대전" (청주 소속 아님)
+    #     → district 무시하고 city=청주시만 사용
+    if city and district:
+        district_city = _infer_city_from_district_safe(district)
+        if district_city and district_city != city:
+            logs.append(
+                f"⚠️ keyword district='{district}'는 city='{city}' 소속이 아님"
+                f"(실제 소속: {district_city}) → district 무시"
+            )
+            district = None
 
     if district:
         logs.append(f"📍 keyword 위치 보강: kind=district, city={city}, district={district}")

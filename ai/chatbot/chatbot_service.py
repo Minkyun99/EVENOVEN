@@ -304,18 +304,28 @@ class VectorDBService:
         items = [normalize_vector_upload_item(item) for item in raw_items]
 
         logger.info(
-            "VectorDB upload normalized | requested=%s | normalized=%s | sample=%s",
+            "VectorDB upload normalized | requested=%s | normalized=%s | raw_sample=%s | normalized_sample=%s",
             len(raw_items),
             len(items),
             [
                 {
                     "id": x.get("id"),
                     "name": x.get("name"),
-                    "region": x.get("region"),
-                    "district": x.get("district"),
+                    "review_keywords_raw": x.get("review_keywords"),
+                    "keywords_raw": x.get("keywords"),
+                    "keyword_details_raw": x.get("keyword_details"),
+                    "waiting_prediction_raw": x.get("waiting_prediction"),
+                }
+                for x in raw_items[:3]
+            ],
+            [
+                {
+                    "id": x.get("id"),
+                    "name": x.get("name"),
                     "keywords_count": len((x.get("metadata") or {}).get("keywords") or []),
                     "review_keywords_count": len((x.get("metadata") or {}).get("review_keywords") or []),
                     "final_keywords_count": len((((x.get("metadata") or {}).get("keyword_details") or {}).get("final_keywords") or [])),
+                    "keyword_details_keys": sorted(list((((x.get("metadata") or {}).get("keyword_details") or {}).keys()))),
                 }
                 for x in items[:3]
             ],
