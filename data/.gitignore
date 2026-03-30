@@ -1,0 +1,12 @@
+﻿data/logs/
+data/raw/
+data/state/
+docker-compose.yml
+run.ps1
+run-all.ps1
+keys/
+__pycache__/
+*.pyc
+data/seed/*.backup*
+franchise_agent.py
+schema/
