@@ -648,6 +648,68 @@ export default function ChatPage() {
     });
   };
 
+  const handleRegionToggle = (selectedRegion: string) => {
+    setSearchKeywords((prev) => {
+      const base: ChatKeywords = prev ?? {
+        keywords: [],
+        region: undefined,
+        district: undefined,
+        startDate: undefined,
+        endDate: undefined,
+        transport: undefined,
+      };
+
+      const isSameRegion = base.region === selectedRegion;
+
+      return {
+        ...base,
+        region: isSameRegion ? undefined : selectedRegion,
+        district: isSameRegion ? undefined : base.district,
+      };
+    });
+
+    if (searchKeywords?.region === selectedRegion) {
+      setIsDistrictDropdownOpen(false);
+    }
+  };
+
+  const handleDistrictToggle = (selectedDistrict: string) => {
+    setSearchKeywords((prev) => {
+      const base: ChatKeywords = prev ?? {
+        keywords: [],
+        region: undefined,
+        district: undefined,
+        startDate: undefined,
+        endDate: undefined,
+        transport: undefined,
+      };
+
+      return {
+        ...base,
+        district: base.district === selectedDistrict ? undefined : selectedDistrict,
+      };
+    });
+  };
+
+  const handleTransportToggle = (selectedTransport: string) => {
+    setSearchKeywords((prev) => {
+      const base: ChatKeywords = prev ?? {
+        keywords: [],
+        region: undefined,
+        district: undefined,
+        startDate: undefined,
+        endDate: undefined,
+        transport: undefined,
+      };
+
+      return {
+        ...base,
+        transport:
+          base.transport === selectedTransport ? undefined : selectedTransport,
+      };
+    });
+  };
+
   const handleSendMessage = async (textOverride?: string) => {
     if (guardGuestAction()) return;
 
@@ -1092,7 +1154,7 @@ export default function ChatPage() {
                     };
 
                     return (
-                      <div className="w-full max-w-[85%] space-y-4">
+                      <div className="max-w-[85%] space-y-4">
                         {/* ✅ 추가: 안내 메시지 */}
                         <div className="bg-white border-2 border-primary/20 rounded-lg px-4 py-3 text-sm text-primary">
                           요청하신 방문 기간을 고려해서 아래와 같이 코스를 구성했습니다.
@@ -1373,7 +1435,10 @@ export default function ChatPage() {
       </div>
 
       <div className="bg-white/95 backdrop-blur-md border-t border-primary/10 sticky bottom-0 z-30">
-        <div className="max-w-4xl mx-auto px-4 py-3 relative">
+        <div
+          className="max-w-4xl mx-auto px-4 py-3 relative"
+          style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))" }}
+        >
 
           {/* Menu Trigger & Modal */}
           <div className="absolute bottom-[calc(100%+8px)] right-4 z-50 flex flex-col gap-2">
@@ -1431,13 +1496,7 @@ export default function ChatPage() {
                               {Object.keys(districts).map((city) => (
                                 <button
                                   key={city}
-                                  onClick={() =>
-                                    setSearchKeywords((prev) => ({
-                                      ...(prev ?? { keywords: [] }),
-                                      region: city,
-                                      district: undefined,
-                                    }))
-                                  }
+                                  onClick={() => handleRegionToggle(city) }
                                   className={`px-1 py-1.5 rounded-md text-[10px] transition-all border font-bold ${searchKeywords?.region === city
                                     ? "bg-primary/40 text-white border-primary/40"
                                     : "bg-transparent text-primary/70 border-primary/20"
@@ -1484,10 +1543,7 @@ export default function ChatPage() {
                                           <button
                                             key={d}
                                             onClick={() => {
-                                              setSearchKeywords((prev) => ({
-                                                ...(prev ?? { keywords: [] }),
-                                                district: d,
-                                              }));
+                                              handleDistrictToggle(d);
                                               setIsDistrictDropdownOpen(false);
                                             }}
                                             className={`w-full text-left px-3 py-2 text-xs rounded transition-colors ${searchKeywords?.district === d
@@ -1568,12 +1624,7 @@ export default function ChatPage() {
                             {["도보", "자동차", "대중교통"].map((t) => (
                               <button
                                 key={t}
-                                onClick={() =>
-                                  setSearchKeywords((prev) => ({
-                                    ...(prev ?? { keywords: [] }),
-                                    transport: t,
-                                  }))
-                                }
+                                onClick={() => handleTransportToggle(t)}
                                 className={`px-1 py-3 rounded-md text-xs transition-all border font-bold ${searchKeywords?.transport === t
                                   ? "bg-primary/40 text-white border-primary/40"
                                   : "bg-transparent text-primary/80 border-primary/40"
@@ -1588,7 +1639,6 @@ export default function ChatPage() {
                         <div className="mt-4">
                           <button
                             onClick={() => {
-                              clearSelectedKeywords();
                               closeAllSelectionMenus();
                             }}
                             className="w-full py-2.5 bg-primary/40 text-white text-[10px] font-bold uppercase tracking-widest rounded-md hover:bg-primary/30 transition-colors"
