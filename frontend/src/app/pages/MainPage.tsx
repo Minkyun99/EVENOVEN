@@ -120,11 +120,11 @@ export default function MainPage() {
             className="text-center mb-15 pt-10"
           >
             <div className="inline-block relative">
-              <h1 className="text-4xl font-black text-primary mb-2 tracking-tighter">
+              <h1 className="text-3xl font-black text-primary mb-2 tracking-tighter">
                 EVENOVEN
               </h1>
               <div className="h-0.5 b-1 bg-primary/20 w-full rounded-full"></div>
-              <p className="text-primary/70 mt-2 mb-6 tracking-widest text-sm italic">
+              <p className="text-primary/70 mt-2 mb-6 tracking-widest text-xs italic">
                 오브니와 함께 나만의 디저트를 쌓아보세요!
               </p>
             </div>
@@ -145,7 +145,7 @@ export default function MainPage() {
                 whileHover={{ scale: 1.02 }}
                 className="flex items-center gap-8 group cursor-pointer"
               >
-                <div className="w-40 h-40 shrink-0 relative">
+                <div className="w-32 h-32 shrink-0 relative">
                   <div className="absolute inset-0 bg-stone-200/20 rounded-full blur-2xl group-hover:bg-primary/5 transition-colors" />
                   <div
                     className="w-full h-full relative z-10 drop-shadow-xl group-hover:rotate-6 transition-transform"
@@ -159,12 +159,12 @@ export default function MainPage() {
                 </div>
                 <div className="flex-1 border-b-2 border-dotted border-primary/30 pb-4">
                   <div className="flex justify-between items-end mb-1">
-                    <h3 className="text-xl font-bold">빵집 루트 추천</h3>
+                    <h3 className="text-lg font-bold">빵집 루트 추천</h3>
                     <span className="mr-2 text-lg font-black text-primary/40">
                       01
                     </span>
                   </div>
-                  <p className="text-primary/70 text-sm italic">
+                  <p className="text-primary/70 text-[12px]">
                     오브니가 추천하는 빵 코스
                   </p>
                 </div>
@@ -185,7 +185,7 @@ export default function MainPage() {
                 whileHover={{ scale: 1.02 }}
                 className="flex flex-row-reverse items-center gap-8 group cursor-pointer text-right mt-10"
               >
-                <div className="w-40 h-40 shrink-0 relative">
+                <div className="w-32 h-32 shrink-0 relative">
                   <div className="absolute inset-0 bg-stone-200/20 rounded-full blur-2xl group-hover:bg-primary/5 transition-colors" />
                   <div
                     className="w-full h-full relative z-10 drop-shadow-xl group-hover:-rotate-6 transition-transform"
@@ -199,12 +199,12 @@ export default function MainPage() {
                 </div>
                 <div className="flex-1 border-b-2 border-dotted border-primary/30 pb-4">
                   <div className="flex flex-row-reverse justify-between items-end mb-1">
-                    <h3 className="text-xl font-bold">나의 지도</h3>
+                    <h3 className="text-lg font-bold">나의 지도</h3>
                     <span className="ml-2 text-lg font-black text-primary/40">
                       02
                     </span>
                   </div>
-                  <p className="text-primary/70 text-sm italic">
+                  <p className="text-primary/70 text-[12px]">
                     나만의 달콤한 빵집 저장소
                   </p>
                 </div>
@@ -225,11 +225,11 @@ export default function MainPage() {
             >
               <div className="text-center mb-15">
                 <div className="inline-block relative">
-                  <h1 className="text-4xl font-black text-primary mb-2 uppercase tracking-tighter">
+                  <h1 className="text-3xl font-black text-primary mb-2 uppercase tracking-tighter">
                     From OVUNI
                   </h1>
                   <div className="h-0.5 b-1 bg-primary/20 w-full rounded-full"></div>
-                  <p className="text-primary/70 mt-2 mb-6 tracking-widest text-sm uppercase">
+                  <p className="text-primary/70 mt-2 mb-2 tracking-widest text-xs uppercase">
                     오브니가 키워드를 기반으로 추천해드릴게요!
                   </p>
                 </div>
@@ -249,7 +249,7 @@ export default function MainPage() {
                       className={`flex ${index % 2 !== 0 ? "flex-row-reverse text-right" : ""
                         } items-center gap-8 group cursor-pointer px-2`}
                     >
-                      <div className="w-24 h-24 shrink-0 relative group-hover:scale-110 transition-transform">
+                      <div className="w-20 h-20 shrink-0 relative group-hover:scale-110 transition-transform">
                         <div
                           className="w-full h-full bg-primary/5 rounded-full shadow-sm overflow-hidden flex items-center justify-center p-2"
                           onClick={(e) => {
@@ -270,17 +270,17 @@ export default function MainPage() {
                           className={`flex ${index % 2 !== 0 ? "flex-row-reverse" : ""
                             } justify-between items-end mb-1`}
                         >
-                          <h3 className="text-xl font-bold">{bakery.name}</h3>
+                          <h3 className="text-lg font-bold">{bakery.name}</h3>
                           <span className="text-lg font-black text-primary/40">
                             {String(index + 1).padStart(2, "0")}
                           </span>
                         </div>
 
-                        <p className="text-primary/70 text-sm italic">
-                          {keywordText} · ★ {typeof bakery.rating === "number" ? bakery.rating.toFixed(1) : "0.0"}
+                        <p className="text-primary/70 text-[12px]">
+                          ★ {typeof bakery.rating === "number" ? bakery.rating.toFixed(1) : "0.0"}
                         </p>
 
-                        <p className="text-primary/50 text-xs mt-1">
+                        <p className="text-primary/50 text-[12px] mt-1">
                           {getBakeryAddress(bakery)}
                         </p>
                       </div>
