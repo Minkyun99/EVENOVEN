@@ -38,8 +38,13 @@ export interface ParsedBakeryRouteCard {
 export interface ParsedBakeryRouteDay {
   day: number;
   date?: string;
+  /** 매장 간 이동 시간 합계 (AI 텍스트 파싱값, 전체 소요 시간 아님) */
   totalMoveMinutes?: number;
   totalWaitMinutes?: number;
+  /** 실제 총 소요 시간(분): assumedStartTime ~ 마지막 빵집 nextDepartureTime */
+  totalDurationMinutes?: number;
+  /** "5시간 44분" 또는 "44분" 형태 표시용 */
+  durationText?: string;
   bakeries: ParsedBakeryRouteCard[];
 }
 
@@ -53,6 +58,10 @@ export interface ParsedBakeryRouteResponse {
   routeReason?: string[];
   totalMoveMinutes?: number;
   totalWaitMinutes?: number;
+  /** 실제 총 소요 시간(분) */
+  totalDurationMinutes?: number;
+  /** "5시간 44분" 또는 "44분" 형태 표시용 */
+  durationText?: string;
   /** 단일 답변 호환용 flat 배열 (days[0].bakeries와 동일) */
   bakeries: ParsedBakeryRouteCard[];
   /** 다일차 루트. 1일짜리도 days.length === 1 */
@@ -213,6 +222,40 @@ function applyComputedTimesToDay(
   });
 }
 
+// ── 소요 시간 계산 ────────────────────────────────────────────────────────────
+
+/** 분 → "5시간 44분" / "44분" / "1시간" */
+function formatDuration(minutes: number): string {
+  if (minutes < 60) return `${minutes}분`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `${h}시간` : `${h}시간 ${m}분`;
+}
+
+/**
+ * 총 소요 시간 계산
+ * = assumedStartTime(출발) ~ 마지막 bakery.nextDepartureTime
+ * ex) 10:00 ~ 15:44 → 344분 → "5시간 44분"
+ */
+function computeDayDuration(
+  bakeries: ParsedBakeryRouteCard[],
+  startTime?: string
+): { totalDurationMinutes?: number; durationText?: string } {
+  if (!startTime || bakeries.length === 0) return {};
+  const lastBakery = bakeries[bakeries.length - 1];
+  const endTimeStr = lastBakery.nextDepartureTime ?? lastBakery.arrivalTime;
+  if (!endTimeStr) return {};
+  const toMin = (t: string) => {
+    const [h, m] = t.split(":").map(Number);
+    return Number.isNaN(h) || Number.isNaN(m) ? undefined : h * 60 + m;
+  };
+  const startMin = toMin(startTime);
+  const endMin = toMin(endTimeStr);
+  if (startMin === undefined || endMin === undefined) return {};
+  const diff = endMin >= startMin ? endMin - startMin : endMin + 1440 - startMin;
+  return { totalDurationMinutes: diff, durationText: formatDuration(diff) };
+}
+
 // ── 메인 파서 ─────────────────────────────────────────────────────────────────
 
 export function parseBakeryRouteResponse(
@@ -279,18 +322,27 @@ export function parseBakeryRouteResponse(
         result.assumedStartTime
       );
 
+      const { totalDurationMinutes, durationText } = computeDayDuration(
+        enrichedBakeries,
+        result.assumedStartTime
+      );
+
       result.days.push({
         day: Number(header[1]),
         date,
         totalMoveMinutes,
         totalWaitMinutes,
-        bakeries: enrichedBakeries
+        totalDurationMinutes,
+        durationText,
+        bakeries: enrichedBakeries,
       });
     });
 
     result.bakeries = result.days[0]?.bakeries ?? [];
     result.totalMoveMinutes = result.days[0]?.totalMoveMinutes;
     result.totalWaitMinutes = result.days[0]?.totalWaitMinutes;
+    result.totalDurationMinutes = result.days[0]?.totalDurationMinutes;
+    result.durationText = result.days[0]?.durationText;
   } else {
     // 단일일 (기존 형식)
     const { totalMoveMinutes, totalWaitMinutes } = parseDaySummary(text);
@@ -302,13 +354,20 @@ export function parseBakeryRouteResponse(
       result.assumedStartTime
     );
 
+    const { totalDurationMinutes: singleDur, durationText: singleText } =
+      computeDayDuration(enrichedBakeries, result.assumedStartTime);
+
     result.bakeries = enrichedBakeries;
+    result.totalDurationMinutes = singleDur;
+    result.durationText = singleText;
     result.days = [{
       day: 1,
       date: result.visitDate,
       totalMoveMinutes,
       totalWaitMinutes,
-      bakeries: enrichedBakeries
+      totalDurationMinutes: singleDur,
+      durationText: singleText,
+      bakeries: enrichedBakeries,
     }];
   }
 

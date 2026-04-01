@@ -150,14 +150,25 @@ function resolveRouteRegionTitle(params: {
   const fromParsed = params.parsedRegion?.trim();
   if (fromParsed) return fromParsed;
 
-  if (params.searchRegion && params.searchDistrict) {
-    return `${params.searchRegion} ${params.searchDistrict}`;
-  }
-
   const fromUserText = extractRegionTitleFromText(params.userText);
   if (fromUserText) return fromUserText;
 
-  if (params.searchRegion) return params.searchRegion;
+  const hasExplicitSearchRegion =
+    params.searchRegion &&
+    params.searchDistrict &&
+    !(params.searchRegion === "서울" && params.searchDistrict === "중구");
+
+  if (hasExplicitSearchRegion) {
+    return `${params.searchRegion} ${params.searchDistrict}`;
+  }
+
+  if (params.searchRegion && params.searchRegion !== "서울") {
+    return params.searchRegion;
+  }
+
+  if (params.searchRegion && params.searchDistrict) {
+    return `${params.searchRegion} ${params.searchDistrict}`;
+  }
 
   return "서울";
 }
@@ -331,12 +342,44 @@ export default function ChatPage() {
   const [savedRoutes, setSavedRoutes] = useState<RouteItem[]>([]);
   const [savedDayRouteKeys, setSavedDayRouteKeys] = useState<Record<string, boolean>>({});
 
-  const buildDefaultKeywords = (): ChatKeywords => {
+function extractRegionDistrictFromText(text?: string): {
+  region?: string;
+  district?: string;
+  } {
+    if (!text) return {};
+
+    const normalized = text.replace(/\s+/g, " ").trim();
+
+    const fullMatch = normalized.match(
+      /([가-힣]+(?:특별시|광역시|자치시|도|시))\s+([가-힣]+(?:구|군|시))/
+    );
+    if (fullMatch) {
+      return {
+        region: fullMatch[1],
+        district: fullMatch[2],
+      };
+    }
+
+    const shortMatch = normalized.match(
+      /([가-힣]+)\s+([가-힣]+(?:구|군|시))/
+    );
+    if (shortMatch) {
+      return {
+        region: shortMatch[1],
+        district: shortMatch[2],
+      };
+    }
+
+    return {};
+  }
+
+  const buildDefaultKeywords = (messageText?: string): ChatKeywords => {
     const today = new Date().toISOString().split("T")[0];
+    const parsedFromText = extractRegionDistrictFromText(messageText);
 
     return {
-      region: searchKeywords?.region || "서울",
-      district: searchKeywords?.district || "중구",
+      region: searchKeywords?.region || parsedFromText.region || "서울",
+      district: searchKeywords?.district || parsedFromText.district || "중구",
       startDate: searchKeywords?.startDate || today,
       endDate: searchKeywords?.endDate || today,
       keywords: searchKeywords?.keywords || [],
@@ -380,8 +423,8 @@ export default function ChatPage() {
         parsedRoute.assumedStartTime
           ? `${parsedRoute.assumedStartTime} 출발 기준`
           : "",
-        typeof parsedRoute.totalMoveMinutes === "number"
-          ? `총 이동시간 약 ${parsedRoute.totalMoveMinutes}분`
+        parsedRoute.durationText
+          ? `총 소요 시간 약 ${parsedRoute.durationText}`
           : "",
         "",
         ...routeLines,
@@ -725,7 +768,7 @@ export default function ChatPage() {
       return;
     }
 
-    const finalKeywords = buildDefaultKeywords();
+    const finalKeywords = buildDefaultKeywords(messageText);
     setSearchKeywords(finalKeywords);
 
     const userMessage: Message = {
@@ -813,21 +856,29 @@ export default function ChatPage() {
     }
 
     const targetMsg = messages.find((m) => m.id === messageId);
-    if (!targetMsg) return;
+      if (!targetMsg) return;
 
-    const parsedForTitle = parseBakeryRouteResponse(targetMsg.text);
-    const targetDay = parsedForTitle.days.find((d) => d.day === day);
-    if (!targetDay || targetDay.bakeries.length === 0) {
-      alert("저장할 빵집 루트 정보를 찾을 수 없습니다.");
-      return;
-    }
+      const targetIndex = messages.findIndex((m) => m.id === messageId);
+      const lastUserMessage =
+        targetIndex > 0
+          ? [...messages.slice(0, targetIndex)]
+              .reverse()
+              .find((m) => m.role === "user")
+          : undefined;
 
-    const regionTitle = resolveRouteRegionTitle({
-      parsedRegion: parsedForTitle?.region,
-      searchRegion: searchKeywords?.region,
-      searchDistrict: searchKeywords?.district,
-      userText: targetMsg.text,
-    });
+      const parsedForTitle = parseBakeryRouteResponse(targetMsg.text);
+      const targetDay = parsedForTitle.days.find((d) => d.day === day);
+      if (!targetDay || targetDay.bakeries.length === 0) {
+        alert("저장할 빵집 루트 정보를 찾을 수 없습니다.");
+        return;
+      }
+
+      const regionTitle = resolveRouteRegionTitle({
+        parsedRegion: parsedForTitle?.region,
+        searchRegion: searchKeywords?.region,
+        searchDistrict: searchKeywords?.district,
+        userText: lastUserMessage?.text,
+      });
 
     setSavingRouteTarget({ messageId, day });
     setRouteName(`${regionTitle} ${day}일차 빵집 투어`);
@@ -887,11 +938,19 @@ export default function ChatPage() {
       return;
     }
 
+    const targetIndex = messages.findIndex((m) => m.id === savingRouteTarget.messageId);
+    const lastUserMessage =
+      targetIndex > 0
+        ? [...messages.slice(0, targetIndex)]
+            .reverse()
+            .find((m) => m.role === "user")
+        : undefined;
+
     const regionFallback = resolveRouteRegionTitle({
       parsedRegion: parsedRoute.region,
       searchRegion: searchKeywords?.region,
       searchDistrict: searchKeywords?.district,
-      userText: targetMessage.text,
+      userText: lastUserMessage?.text,
     });
 
     const title =
@@ -1119,7 +1178,6 @@ export default function ChatPage() {
                     if (message.role !== "bot") return null;
                     try {
                       const res = parseBakeryRouteResponse(message.text);
-
                       return res;
                     } catch (error) {
                       console.error("parseBakeryRouteResponse 실패:", error);
@@ -1153,15 +1211,31 @@ export default function ChatPage() {
                       return matched;
                     };
 
+                    const regionTitle = resolveRouteRegionTitle({
+                      parsedRegion: parsedRoute.region,
+                      searchRegion: searchKeywords?.region,
+                      searchDistrict: searchKeywords?.district,
+                      userText: (() => {
+                        const targetIndex = messages.findIndex((m) => m.id === message.id);
+                        const lastUserMessage =
+                          targetIndex > 0
+                            ? [...messages.slice(0, targetIndex)]
+                                .reverse()
+                                .find((m) => m.role === "user")
+                            : undefined;
+
+                        return lastUserMessage?.text;
+                      })(),
+                    });
+
                     return (
                       <div className="max-w-[85%] space-y-4">
                         {/* ✅ 추가: 안내 메시지 */}
                         <div className="bg-white border-2 border-primary/20 rounded-lg px-4 py-3 text-sm text-primary">
-                          요청하신 방문 기간을 고려해서 아래와 같이 코스를 구성했습니다.
+                          요청하신 방문 기간을 고려해서 {regionTitle} 코스를 구성했습니다.
                           <br />
                           {parsedRoute.assumedStartTime && `${parsedRoute.assumedStartTime} 출발 기준, `}
-                          {typeof parsedRoute.totalMoveMinutes === "number" &&
-                            `총 이동시간 약 ${parsedRoute.totalMoveMinutes}분입니다.`}
+                          {parsedRoute.durationText && `총 소요 시간은 약 ${parsedRoute.durationText}입니다.`}
                         </div>
                         {parsedRoute.days.map((dayRoute) => {
                           const routeCardKey = `${message.id}-${dayRoute.day}`;
